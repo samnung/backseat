@@ -1,0 +1,148 @@
+package app.carapp.child
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import app.carapp.child.core.Source
+import app.carapp.child.ui.LibraryScreen
+import app.carapp.child.ui.PlayerScreen
+import app.carapp.protocol.BRIGHTNESS_MAX
+import app.carapp.protocol.Command
+import app.carapp.protocol.LibraryResponse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * The only activity: binds to [PlayerService], sets up the window (landscape, full screen, screen
+ * on while playing, the app's brightness) and shows the library or the player.
+ */
+class MainActivity : ComponentActivity() {
+
+    private var service by mutableStateOf<PlayerService.LocalBinder?>(null)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            service = binder as PlayerService.LocalBinder
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+        }
+    }
+
+    // Whatever the answer, the library is rescanned: a granted video permission fills it, a denied
+    // one leaves the empty state; a denied notification permission changes nothing.
+    private val permissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { service?.rescan() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        hideSystemBars()
+
+        val intent = Intent(this, PlayerService::class.java)
+        startForegroundService(intent)
+        bindService(intent, connection, Context.BIND_AUTO_CREATE)
+
+        val missing = wantedPermissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    service?.let { Screens(it) }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        service?.rescan() // on first start the service scans by itself
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars() // bars can come back after a dialog, e.g. the permission request
+    }
+
+    override fun onDestroy() {
+        unbindService(connection)
+        service = null
+        super.onDestroy()
+    }
+
+    private fun hideSystemBars() {
+        val controller = window.insetsController ?: return
+        controller.hide(WindowInsets.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    private fun wantedPermissions(): List<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    @Composable
+    private fun Screens(service: PlayerService.LocalBinder) {
+        val controller = service.controller
+        val state by controller.state.collectAsState()
+
+        LaunchedEffect(state.playing) {
+            if (state.playing) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        LaunchedEffect(state.brightness) {
+            window.attributes = window.attributes.apply {
+                screenBrightness = maxOf(0.01f, state.brightness / BRIGHTNESS_MAX.toFloat())
+            }
+        }
+
+        val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
+        if (state.videoId == null) {
+            // Read again whenever the library is shown or changes: Continue and positions move on
+            // without a revision change.
+            val library by produceState<LibraryResponse?>(null, state.libraryRevision) {
+                value = withContext(Dispatchers.Default) { controller.library() }
+            }
+            library?.let { LibraryScreen(it, service.thumbnails, onPlay = { id -> send(Command.PlayVideo(id)) }) }
+        } else {
+            PlayerScreen(state, service.exoPlayer, send)
+        }
+    }
+}
