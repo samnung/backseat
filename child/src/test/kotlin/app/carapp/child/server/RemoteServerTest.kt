@@ -1,6 +1,7 @@
 package app.carapp.child.server
 
 import app.carapp.child.core.CarController
+import app.carapp.child.core.FakeCamera
 import app.carapp.child.core.FakeDevice
 import app.carapp.child.core.FakeEngine
 import app.carapp.child.core.FakeSource
@@ -57,16 +58,18 @@ class RemoteServerTest {
     private val thumbRequests = mutableListOf<String>()
 
     private val engine = FakeEngine()
+    private val camera = FakeCamera()
 
     private val controller = CarController(
         engine = engine,
         device = FakeDevice(volume = 5, volumeMax = 15),
         store = FakeStore(),
         source = FakeSource(),
+        camera = camera,
         scope = scope,
     )
 
-    private val server = RemoteServer(controller, thumb = { id ->
+    private val server = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { id ->
         synchronized(thumbRequests) { thumbRequests += id }
         thumbs[id]
     })
@@ -249,7 +252,7 @@ class RemoteServerTest {
     }
 
     @Test fun failingThumbLookupIs404AndServerSurvives() {
-        val failing = RemoteServer(controller, thumb = { throw IllegalStateException("boom") })
+        val failing = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { throw IllegalStateException("boom") })
         testApplication {
             application { with(failing) { routes() } }
             assertEquals(HttpStatusCode.NotFound, client.get("/thumb/a").status)
@@ -388,6 +391,7 @@ class RemoteServerTest {
             device = FakeDevice(volume = 5, volumeMax = 15),
             store = FakeStore(),
             source = FakeSource(listOf(video("a").copy(displayName = "t".repeat(4_000) + ".mp4"))),
+            camera = camera,
             scope = scope,
         )
         kotlinx.coroutines.runBlocking { big.refreshLibrary() }
@@ -397,7 +401,7 @@ class RemoteServerTest {
     @Test fun remoteThatNeverReadsDoesNotDelayOthers() {
         val big = bigStateController()
         val port = freePort()
-        val real = RemoteServer(big, thumb = { null })
+        val real = RemoteServer(big, camera, big.cameraWatchers, thumb = { null })
         real.start(port)
         var silent: Socket? = null
         var healthy: Peer? = null
@@ -423,7 +427,7 @@ class RemoteServerTest {
 
     @Test fun remoteThatStopsAnsweringPingsIsDroppedAndOthersKeepWorking() {
         val port = freePort()
-        val real = RemoteServer(controller, thumb = { null }, pingPeriod = 100.milliseconds, pingTimeout = 300.milliseconds)
+        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, pingPeriod = 100.milliseconds, pingTimeout = 300.milliseconds)
         real.start(port)
         var silent: Socket? = null
         var healthy: Peer? = null
@@ -445,7 +449,7 @@ class RemoteServerTest {
 
     @Test fun quietSocketGetsTheSameStateAgainEveryHeartbeat() {
         val port = freePort()
-        val real = RemoteServer(controller, thumb = { null }, heartbeat = 100.milliseconds)
+        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, heartbeat = 100.milliseconds)
         real.start(port)
         var peer: Peer? = null
         try {
@@ -472,7 +476,7 @@ class RemoteServerTest {
         val port = freePort()
         // 150 ms heartbeat, a change every 40 ms: a heartbeat that fired regardless of changes would
         // add several duplicates over the 12 steps (about 500 ms).
-        val real = RemoteServer(controller, thumb = { null }, heartbeat = 150.milliseconds)
+        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, heartbeat = 150.milliseconds)
         real.start(port)
         var peer: Peer? = null
         try {

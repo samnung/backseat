@@ -1,6 +1,7 @@
 package app.carapp.child
 
 import app.carapp.child.core.CarController
+import app.carapp.child.core.FakeCamera
 import app.carapp.child.core.FakeDevice
 import app.carapp.child.core.FakeEngine
 import app.carapp.child.core.FakeSource
@@ -49,14 +50,16 @@ import java.net.ServerSocket
 class EndToEndTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val camera = FakeCamera()
     private val controller = CarController(
         engine = FakeEngine(),
         device = FakeDevice(volume = 5, volumeMax = 15),
         store = FakeStore(),
         source = FakeSource(),
+        camera = camera,
         scope = scope,
     )
-    private val server = RemoteServer(controller, thumb = { null })
+    private val server = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null })
     private val port = ServerSocket(0).use { it.localPort }
     private val connector = KtorConnector(CIO.create(), port)
     private val extraConnectors = mutableListOf<KtorConnector>()

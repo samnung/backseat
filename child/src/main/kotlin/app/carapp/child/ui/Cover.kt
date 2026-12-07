@@ -5,13 +5,15 @@ package app.carapp.child.ui
  * covered screens' own Back handling is off whenever anything covers them ([screensGetBack]), so Back
  * never falls through to them, whichever was composed last.
  */
-enum class Cover { None, Lock, Setup, Settings }
+enum class Cover { None, Sleep, Lock, Setup, Settings }
 
 /**
- * The lock beats everything; then setup, while incomplete or run again; then parent settings.
- * [setupComplete] is null until the setup status has been read.
+ * Sleep beats everything (its black layer is over the lock); then the lock; then setup, while
+ * incomplete or run again; then parent settings. [setupComplete] is null until the setup status has
+ * been read.
  */
-fun coverOf(locked: Boolean, setupComplete: Boolean?, setupAgain: Boolean, settingsOpen: Boolean): Cover = when {
+fun coverOf(sleeping: Boolean, locked: Boolean, setupComplete: Boolean?, setupAgain: Boolean, settingsOpen: Boolean): Cover = when {
+    sleeping -> Cover.Sleep
     locked -> Cover.Lock
     setupComplete == null -> Cover.None
     !setupComplete || setupAgain -> Cover.Setup

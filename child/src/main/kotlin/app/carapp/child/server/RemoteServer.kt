@@ -1,5 +1,7 @@
 package app.carapp.child.server
 
+import app.carapp.child.camera.CameraFeed
+import app.carapp.child.camera.CameraWatchers
 import app.carapp.child.core.CarController
 import app.carapp.child.core.Source
 import app.carapp.protocol.Codec
@@ -28,6 +30,7 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,10 +46,13 @@ import kotlin.time.Duration.Companion.seconds
  * the player. No android.* here, so it runs in plain JVM tests.
  *
  * Every `/control` socket has its own coroutine that sends the newest state; a socket that does not
- * read only delays itself.
+ * read only delays itself. Every `/camera` socket likewise sends the newest JPEG of [camera], one binary
+ * message each, and counts as a watcher in [watchers] for as long as it is open.
  */
 class RemoteServer(
     private val controller: CarController,
+    private val camera: CameraFeed,
+    private val watchers: CameraWatchers,
     private val thumb: suspend (videoId: String) -> ByteArray?,
     /** A remote that answers no ping for [pingTimeout] is dropped. Tests shorten both. */
     private val pingPeriod: Duration = 5.seconds,
@@ -76,6 +82,7 @@ class RemoteServer(
             library()
             thumbnail()
             control()
+            camera()
         }
     }
 
@@ -138,6 +145,7 @@ class RemoteServer(
             coroutineContext.job.invokeOnCompletion { sockets.decrementAndGet() }
             val lastSent = LastSent()
             val sender = launch { sendStates(lastSent) }
+            controller.onRemoteConnected()
             try {
                 for (frame in incoming) {
                     if (frame is Frame.Text) onText(frame.readText(), lastSent)
@@ -146,6 +154,54 @@ class RemoteServer(
             } finally {
                 sender.cancel() // or the handler would wait for it, and a reconnecting remote would leak one
             }
+        }
+    }
+
+    /**
+     * The camera picture: each frame as one binary message. The socket watches from the handshake until
+     * its handler ends, however it ends (a close frame, a dropped connection, a missed ping), so
+     * [CameraWatchers.joined] and [CameraWatchers.left] come exactly once each. Nothing the remote
+     * sends matters.
+     */
+    private fun Route.camera() {
+        webSocket("/camera") {
+            watchers.joined()
+            try {
+                val sender = launch { sendFrames() }
+                try {
+                    // Read only to notice the end; what the remote sends is dropped.
+                    while (incoming.receiveCatching().isSuccess) continue
+                } finally {
+                    sender.cancel()
+                }
+            } finally {
+                watchers.left()
+            }
+        }
+    }
+
+    /**
+     * Holds only the newest frame for this socket: a slow remote skips frames, and never makes this
+     * or any other socket queue them. A frame over the frame limit is dropped, not split. A failed send
+     * ends this socket only.
+     */
+    private suspend fun DefaultWebSocketServerSession.sendFrames() {
+        val newest = Channel<ByteArray>(Channel.CONFLATED)
+        val listener = launch { camera.frames.collect { newest.trySend(it) } }
+        try {
+            for (jpeg in newest) {
+                if (jpeg.size > MAX_FRAME_BYTES) continue
+                send(Frame.Binary(true, jpeg))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            try {
+                close() // the remote is gone; nothing to report
+            } catch (_: Exception) {
+            }
+        } finally {
+            listener.cancel()
         }
     }
 

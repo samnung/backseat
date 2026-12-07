@@ -1,10 +1,13 @@
 package app.carapp.child.core
 
+import app.carapp.child.camera.CameraFeed
 import app.carapp.child.library.VideoFile
 import app.carapp.child.library.VideoSource
 import java.io.IOException
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 
 class FakeEngine : PlayerEngine {
     private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 64)
@@ -135,6 +138,56 @@ class FakeStore : StateStore {
         unplayable += id
     }
     override fun unplayable(): Set<String> = unplayable.toSet()
+}
+
+/** A camera that records what it was asked; [emitFrame] and [fail] act as the real feed would. */
+class FakeCamera : CameraFeed {
+    private val _frames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val frames: SharedFlow<ByteArray> = _frames
+    private val _failures = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    override val failures: Flow<Unit> = _failures
+
+    /** True between a successful [start] and [stop] (or [fail]). */
+    @Volatile var running = false
+        private set
+    @Volatile var starts = 0
+        private set
+    @Volatile var stops = 0
+        private set
+    /** The `useBackCamera` of the last successful [start]. */
+    @Volatile var backCamera: Boolean? = null
+        private set
+
+    /** When set, the next [start] throws, as the real feed does without the camera permission. */
+    @Volatile var failNextStart = false
+
+    /** Collectors of [frames] right now: the `/camera` sockets that are listening. */
+    val frameCollectors: Int get() = _frames.subscriptionCount.value
+
+    override fun start(useBackCamera: Boolean) {
+        if (failNextStart) {
+            failNextStart = false
+            throw SecurityException("no camera permission")
+        }
+        starts++
+        running = true
+        backCamera = useBackCamera
+    }
+
+    override fun stop() {
+        stops++
+        running = false
+    }
+
+    fun emitFrame(bytes: ByteArray) {
+        check(_frames.tryEmit(bytes))
+    }
+
+    /** The feed stopped by itself (the camera was taken by another app). */
+    fun fail() {
+        running = false
+        check(_failures.tryEmit(Unit))
+    }
 }
 
 class FakeSource(var files: List<VideoFile> = listOf(video("a"), video("b"), video("c"))) : VideoSource {

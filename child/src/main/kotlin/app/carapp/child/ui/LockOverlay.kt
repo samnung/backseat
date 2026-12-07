@@ -37,7 +37,8 @@ import app.carapp.child.lock.Point
 import kotlinx.coroutines.delay
 
 /**
- * Covers the screen while locked: every touch ends here, and only shows a lock icon for a moment.
+ * Covers the screen while locked: every touch ends here, and only shows a lock icon for a moment
+ * (unless not [showsTouches]: under Sleep, a touch shows nothing at all).
  * One finger held in a corner area for `CORNER_HOLD_MS` opens [PinDialog]; a right PIN goes to
  * [unlockWithPin], which unlocks, and this overlay goes away with the lock. [attempts] is shared with
  * the parent-settings entry, so the cool-down holds across both.
@@ -46,7 +47,7 @@ import kotlinx.coroutines.delay
  * reached when a zip tie lies over the physical corner.
  */
 @Composable
-fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean) {
+fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean, showsTouches: Boolean = true) {
     var padOpen by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
     var iconShown by remember { mutableStateOf(false) }
@@ -87,7 +88,7 @@ fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolea
                                 }
                                 continue
                             }
-                            if (event.changes.any { it.changedToDown() }) touches++
+                            if (showsTouches && event.changes.any { it.changedToDown() }) touches++
                             val pressed = event.changes.filter { it.pressed }.map { Point(it.position.x, it.position.y) }
                             event.changes.forEach { it.consume() }
                             hold.onPointers(pressed, SystemClock.uptimeMillis())

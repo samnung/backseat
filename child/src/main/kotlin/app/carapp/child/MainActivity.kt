@@ -48,6 +48,7 @@ import app.carapp.child.ui.ParentSettingsScreen
 import app.carapp.child.ui.PlayerScreen
 import app.carapp.child.ui.SetupScreen
 import app.carapp.child.ui.SideMargin
+import app.carapp.child.ui.SleepOverlay
 import app.carapp.child.ui.coverOf
 import app.carapp.child.ui.screensGetBack
 import app.carapp.protocol.BRIGHTNESS_MAX
@@ -59,9 +60,9 @@ import kotlinx.coroutines.withContext
 /**
  * The only activity, and the phone's home screen: binds to [PlayerService], sets up the window
  * (landscape, full screen, shown over the keyguard, screen on while playing, the app's brightness)
- * and shows the library or the player, under the lock overlay while locked. While unlocked, the setup
- * screen covers them until setup is complete (or when run again), and parent settings open from
- * the corner hold. While locked it also swallows the volume and Back keys and tells the service's
+ * and shows the library or the player, under the lock overlay while locked and under the black Sleep
+ * overlay while sleeping. While unlocked, the setup screen covers them until setup is complete (or when
+ * run again), and parent settings open from the corner hold. While locked it also swallows the volume and Back keys and tells the service's
  * [app.carapp.child.lock.LockGuard] when it is left.
  */
 class MainActivity : ComponentActivity() {
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (hasWindowFocus()) service?.lockGuard?.activityBack()
+        service?.appInFront()
         refreshSetup()
     }
 
@@ -141,6 +143,7 @@ class MainActivity : ComponentActivity() {
         unboundBack.isEnabled = false
         // The guard learns where the activity is now; until bound, nothing could tell it.
         if (isInFront()) binder.lockGuard.activityBack() else binder.lockGuard.activityLeft()
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) binder.appInFront()
         setupChecks = SetupChecks(this, binder.store)
         sideInsetDp = SideMargin.inRange(binder.store.sideInsetDp)
         refreshSetup()
@@ -258,7 +261,7 @@ class MainActivity : ComponentActivity() {
         }
         val status = setupStatus
         val checks = setupChecks
-        val cover = coverOf(state.locked, status?.complete, setupAgain, settingsOpen)
+        val cover = coverOf(state.sleeping, state.locked, status?.complete, setupAgain, settingsOpen)
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
         ParentEntry(
@@ -299,8 +302,12 @@ class MainActivity : ComponentActivity() {
         }
         // Above everything, from the first frame the screens are shown in. While locked the library
         // or player is shown under it even if setup is incomplete (only possible with a PIN set), so a
-        // locked phone never offers the setup buttons.
-        if (state.locked) LockOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
+        // locked phone never offers the setup buttons. Sleep (always locked) is the lock in black.
+        when (cover) {
+            Cover.Sleep -> SleepOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
+            Cover.Lock -> LockOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
+            else -> Unit
+        }
     }
 
     private companion object {

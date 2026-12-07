@@ -1,10 +1,10 @@
 package app.carapp.child.setup
 
-import app.carapp.child.core.CarController
+import app.carapp.child.core.isAcceptablePin
 
 /**
  * A new PIN is typed twice: [Step.Enter], then [Step.Repeat]. A PIN the controller would refuse
- * ([CarController.isAcceptablePin]) is refused at once; a repeat that differs starts again.
+ * ([isAcceptablePin]) is refused at once; a repeat that differs starts again.
  */
 class NewPinEntry {
     enum class Step { Enter, Repeat }
@@ -31,7 +31,7 @@ class NewPinEntry {
     fun entered(pin: String): Outcome {
         val firstPin = first
         if (firstPin == null) {
-            if (!CarController.isAcceptablePin(pin)) return Outcome.Refused
+            if (!isAcceptablePin(pin)) return Outcome.Refused
             first = pin
             step = Step.Repeat
             return Outcome.Repeat

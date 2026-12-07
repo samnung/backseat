@@ -36,7 +36,7 @@ class CarControllerPlaybackTest {
         scope: CoroutineScope = backgroundScope,
         refresh: Boolean = true,
     ): CarController {
-        val controller = CarController(engine, device, store, source, scope, onError = { errors += it })
+        val controller = CarController(engine, device, store, source, FakeCamera(), scope, onError = { errors += it })
         if (refresh) controller.refreshLibrary()
         runCurrent()
         return controller
@@ -747,12 +747,5 @@ class CarControllerPlaybackTest {
         val controller = controller()
         assertEquals("a-uri", controller.uriOf("a"))
         assertNull(controller.uriOf("zzz"))
-    }
-
-    @Test fun sleepAndCameraAreIgnoredForNow() = runTest {
-        val controller = controller()
-        val before = controller.state.value
-        send(controller, Command.SetSleep(true), Command.SetCamera(true))
-        assertEquals(before, controller.state.value)
     }
 }

@@ -1,5 +1,6 @@
 package app.carapp.child
 
+import android.Manifest
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.net.wifi.WifiManager
@@ -17,7 +19,11 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.media3.exoplayer.ExoPlayer
+import app.carapp.child.camera.CameraStreamer
 import app.carapp.child.core.CarController
 import app.carapp.child.core.StateStore
 import app.carapp.child.device.AndroidDeviceControls
@@ -48,6 +54,10 @@ import kotlinx.coroutines.runBlocking
 /**
  * Owns the player and the [CarController] for as long as the app runs. It is started and bound by
  * [MainActivity] and keeps playing in the foreground while the activity is away.
+ *
+ * It also owns the camera feed, which must keep running with the screen off. It starts in the
+ * foreground as media playback only (with the camera type and no camera permission, Android 14+ throws);
+ * once the permission is granted and the activity is in front, it adds the camera type.
  */
 class PlayerService : Service() {
 
@@ -67,6 +77,12 @@ class PlayerService : Service() {
 
         /** The saved settings, for the setup and parent settings screens. */
         val store: StateStore get() = this@PlayerService.store
+
+        /**
+         * The activity is in front: the one moment the camera may be added to the foreground types
+         * (never from the background). Does nothing without the camera permission, or once added.
+         */
+        fun appInFront() = this@PlayerService.addCameraToForeground()
     }
 
     private val binder = LocalBinder()
@@ -78,6 +94,15 @@ class PlayerService : Service() {
     private lateinit var thumbnails: Thumbnails
     private lateinit var lockGuard: LockGuard
     private lateinit var store: StateStore
+    private lateinit var camera: CameraStreamer
+    /** True once the foreground types include the camera. */
+    private var cameraInForeground = false
+
+    /** The camera's lifecycle: resumed from [onCreate] to [onDestroy], so CameraX lets go of the camera with the service. */
+    private val cameraLifecycle = object : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
     private var rescanJob: Job? = null
     private val libraryLoaded = MutableStateFlow(false)
     private var server: RemoteServer? = null
@@ -95,11 +120,14 @@ class PlayerService : Service() {
         startInForeground()
         engine = ExoPlayerEngine(this)
         store = PrefsStateStore(this)
+        cameraLifecycle.registry.currentState = Lifecycle.State.RESUMED
+        camera = CameraStreamer(this, cameraLifecycle)
         controller = CarController(
             engine = engine,
             device = AndroidDeviceControls(this),
             store = store,
             source = MediaStoreVideoSource(this),
+            camera = camera,
             scope = scope,
             onError = { Log.e(TAG, "player call failed", it) },
         )
@@ -134,6 +162,10 @@ class PlayerService : Service() {
         runBlocking { serverJob?.cancelAndJoin() }
         server?.stop()
         scope.cancel()
+        if (::camera.isInitialized) camera.close()
+        if (cameraLifecycle.registry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+            cameraLifecycle.registry.currentState = Lifecycle.State.DESTROYED
+        }
         if (::engine.isInitialized) engine.release() // onCreate may have failed before creating it
         if (::thumbnails.isInitialized) thumbnails.close()
         if (::lockGuard.isInitialized) lockGuard.close()
@@ -144,7 +176,7 @@ class PlayerService : Service() {
 
     /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
     private fun startServer() {
-        val remote = RemoteServer(controller, thumb = { thumbnails.jpeg(it) })
+        val remote = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { thumbnails.jpeg(it) })
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
@@ -202,7 +234,16 @@ class PlayerService : Service() {
         }
     }
 
-    private fun startInForeground() {
+    /** See [LocalBinder.appInFront]. */
+    private fun addCameraToForeground() {
+        if (cameraInForeground) return
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        cameraInForeground = true
+        if (!startInForeground()) cameraInForeground = false // stays media playback only; logged
+    }
+
+    /** Goes (or stays) in the foreground, with the camera type once [addCameraToForeground] added it. False if refused. */
+    private fun startInForeground(): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW),
@@ -218,13 +259,21 @@ class PlayerService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .build()
-        try {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        if (cameraInForeground) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        return try {
+            startForeground(NOTIFICATION_ID, notification, types)
+            true
         } catch (e: ForegroundServiceStartNotAllowedException) {
             // A restart from the background may not go foreground. The service still runs, and the
             // next startForegroundService (when the activity opens) reaches onStartCommand, which
             // calls this again.
             Log.e(TAG, "cannot start in the foreground", e)
+            false
+        } catch (e: SecurityException) {
+            // The camera type without the camera permission, or without the app in front (Android 14+).
+            Log.w(TAG, "cannot add the camera to the foreground service", e)
+            false
         }
     }
 

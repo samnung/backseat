@@ -1,5 +1,7 @@
 package app.carapp.child.core
 
+import app.carapp.child.camera.CameraFeed
+import app.carapp.child.camera.CameraWatchers
 import app.carapp.child.library.LibraryBuilder
 import app.carapp.child.library.VideoFile
 import app.carapp.child.library.VideoSource
@@ -34,17 +36,29 @@ import kotlinx.coroutines.launch
  * remotes and playback work as usual. The PIN calls go through the same queue.
  *
  * With no PIN set the phone cannot be locked at all, so it is never locked with no way to unlock it
- * on the device: no PIN matches, `SetLock(true)` is ignored, and a saved lock is dropped at start.
+ * on the device: no PIN matches, `SetLock(true)` and `SetSleep(true)` are ignored, and a saved lock
+ * is dropped at start.
+ *
+ * Sleep pauses, blacks the screen out (brightness 0), locks and turns the camera on; the brightness
+ * and lock from before are kept here only (not in the store), and restored when Sleep ends: by
+ * `SetSleep(false)`, by a remote command that plays or stops, or by the right PIN on the phone (which
+ * also unlocks). While sleeping, nothing starts playing unless a remote asks. The camera is turned on
+ * and off only here; [cameraWatchers] turns it off through the queue when nobody has watched for a while.
  */
 class CarController(
     private val engine: PlayerEngine,
     private val device: DeviceControls,
     private val store: StateStore,
     private val source: VideoSource,
+    private val camera: CameraFeed,
     private val scope: CoroutineScope,
     /** Receives anything an engine, device or store call throws; the controller carries on. */
     private val onError: (Throwable) -> Unit = {},
+    cameraIdleMs: Long = CameraWatchers.IDLE_MS,
 ) {
+    /** The `/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
+    val cameraWatchers = CameraWatchers(scope, cameraIdleMs) { handle(Command.SetCamera(false), Source.Remote) }
+
     private val _state = MutableStateFlow(
         PlayerState(volume = device.volume, volumeMax = device.volumeMax, locked = startsLocked()),
     )
@@ -65,6 +79,8 @@ class CarController(
         data object Tick : Input
         data class Scanned(val files: List<VideoFile>, val applied: CompletableDeferred<Unit>) : Input
         data class Pin(val request: PinRequest, val pin: String, val answer: CompletableDeferred<Boolean>) : Input
+        data object RemoteConnected : Input
+        data object CameraFailed : Input
     }
 
     private enum class PinRequest { Unlock, Check, Set }
@@ -81,6 +97,10 @@ class CarController(
     private var ticksSinceSave = 0
     /** What we last asked the engine for; [PlayerState.playing] is what the engine reports. */
     private var playRequested = false
+    /** While sleeping: what to restore when Sleep ends. Null while awake. */
+    private var beforeSleep: BeforeSleep? = null
+
+    private data class BeforeSleep(val brightness: Int, val locked: Boolean)
 
     private val processor: Job
 
@@ -91,6 +111,9 @@ class CarController(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             device.volumeChanges.collect { inbox.trySend(Input.VolumeChanged(it)) }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            camera.failures.collect { inbox.trySend(Input.CameraFailed) }
         }
         processor = scope.launch {
             try {
@@ -125,8 +148,14 @@ class CarController(
 
     fun uriOf(videoId: String): String? = catalog.byId[videoId]?.uri
 
+    /** A remote opened `/control`. While sleeping it gets the camera picture back, if it went off. */
+    fun onRemoteConnected() {
+        inbox.trySend(Input.RemoteConnected)
+    }
+
     /**
-     * True when [pin] is the PIN, and then unlocks. When not locked it only checks, like [checkPin].
+     * True when [pin] is the PIN, and then unlocks, leaving Sleep too: whoever typed it wants the phone
+     * back. When neither locked nor sleeping it only checks, like [checkPin].
      * Like every PIN call it is applied after everything queued before it, and returns once applied.
      */
     suspend fun unlockWithPin(pin: String): Boolean = ask(PinRequest.Unlock, pin)
@@ -178,6 +207,8 @@ class CarController(
                     input.answer.complete(answer) // never leave a PIN call waiting
                 }
             }
+            Input.RemoteConnected -> if (beforeSleep != null) setCamera(true)
+            Input.CameraFailed -> if (_state.value.cameraOn) setCamera(false)
         }
     }
 
@@ -193,6 +224,7 @@ class CarController(
     }
 
     private fun applyCommand(command: Command) {
+        if (leavesSleep(command)) leaveSleep()
         when (command) {
             Command.Play -> {
                 wake()
@@ -217,27 +249,33 @@ class CarController(
                 device.setVolume(volume)
                 update { copy(volume = volume) }
             }
-            is Command.BrightnessStep ->
+            is Command.BrightnessStep -> if (beforeSleep == null) {
                 update { copy(brightness = (brightness + command.delta).coerceIn(0, BRIGHTNESS_MAX)) }
+            }
             is Command.SetLock -> setLocked(command.locked)
-            // Task 13.
-            is Command.SetSleep, is Command.SetCamera -> Unit
+            is Command.SetSleep -> if (command.sleeping) sleep() else leaveSleep()
+            is Command.SetCamera -> setCamera(command.on)
         }
     }
 
     // --- Lock ---
 
-    /** Remotes may do anything. The child's screen has no lock control, and is ignored while locked. */
+    /**
+     * Remotes may do anything. The child's screen has no lock control, and is ignored while locked or
+     * sleeping.
+     */
     private fun accepts(command: Command, from: Source): Boolean = when (from) {
         Source.Remote -> true
-        Source.Touch -> !_state.value.locked && command !is Command.SetLock
+        Source.Touch -> !_state.value.locked && beforeSleep == null && command !is Command.SetLock
     }
 
+    /** While sleeping the screen stays locked; the lock set here is the one Sleep ends with. */
     private fun setLocked(locked: Boolean) {
-        if (_state.value.locked == locked) return
+        val asleep = beforeSleep
+        if ((asleep?.locked ?: _state.value.locked) == locked) return
         if (locked && store.pin == null) return // nothing could unlock it on the phone
         store.locked = locked
-        update { copy(locked = locked) }
+        if (asleep != null) beforeSleep = asleep.copy(locked = locked) else update { copy(locked = locked) }
     }
 
     /**
@@ -253,19 +291,66 @@ class CarController(
     }
 
     private fun answerPin(request: PinRequest, pin: String): Boolean = when (request) {
-        PinRequest.Check -> pinMatches(pin)
-        PinRequest.Unlock -> pinMatches(pin).also { if (it) setLocked(false) }
+        PinRequest.Check -> pinMatches(store.pin, pin)
+        PinRequest.Unlock -> pinMatches(store.pin, pin).also {
+            if (it) {
+                leaveSleep()
+                setLocked(false)
+            }
+        }
         PinRequest.Set -> isAcceptablePin(pin).also { if (it) store.pin = pin }
     }
 
-    /** Compares every character whatever the result so far, so the time taken does not tell where they differ. */
-    private fun pinMatches(pin: String): Boolean {
-        val expected = store.pin ?: return false
-        var difference = pin.length xor expected.length
-        for (i in expected.indices) {
-            difference = difference or (expected[i].code xor pin.getOrElse(i) { '\u0000' }.code)
+    // --- Sleep ---
+
+    /** Commands from a remote that end Sleep before they act: they play, or leave the video. */
+    private fun leavesSleep(command: Command): Boolean = when (command) {
+        Command.Play, Command.TogglePlay, is Command.PlayVideo, Command.Stop, Command.Next, Command.Previous -> true
+        else -> false
+    }
+
+    /** Puts the brightness and lock aside, then black, locked, camera on, paused. Needs a PIN, as a lock does. */
+    private fun sleep() {
+        if (beforeSleep != null || store.pin == null) return
+        val now = _state.value
+        beforeSleep = BeforeSleep(now.brightness, now.locked)
+        update { copy(sleeping = true, locked = true, brightness = 0) }
+        setCamera(true)
+        pause()
+    }
+
+    /** Restores the brightness and lock from before Sleep and turns the camera off; the video stays as it is. */
+    private fun leaveSleep() {
+        val asleep = beforeSleep ?: return
+        beforeSleep = null
+        update { copy(sleeping = false, locked = asleep.locked, brightness = asleep.brightness) }
+        setCamera(false)
+    }
+
+    // --- Camera ---
+
+    /**
+     * Starts or stops the feed. A feed that cannot start leaves the camera off; it has logged why, and
+     * it is not an error for the child, so it does not go to [onError].
+     */
+    private fun setCamera(on: Boolean) {
+        if (_state.value.cameraOn == on) return
+        if (on) {
+            val back = store.useBackCamera
+            try {
+                camera.start(back)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return
+            }
+            update { copy(cameraOn = true) }
+            cameraWatchers.cameraStarted()
+        } else {
+            cameraWatchers.cameraStopped()
+            update { copy(cameraOn = false) }
+            camera.stop() // after a failure too, so the feed and the state agree whatever came first
         }
-        return difference == 0
     }
 
     private fun onEngineEvent(event: EngineEvent) {
@@ -356,12 +441,15 @@ class CarController(
 
     private fun next() = advance(saveCurrent = true)
 
-    /** Moves on to the next playable video in the section, or stops on the library. */
+    /**
+     * Moves on to the next playable video in the section, or stops on the library. While sleeping
+     * (only an engine event gets here then) the next video is loaded but not played.
+     */
     private fun advance(saveCurrent: Boolean) {
         val current = loaded ?: return
         if (saveCurrent) savePosition()
         val next = neighbour(current, step = 1)
-        if (next != null) load(next) else stopOnLibrary()
+        if (next != null) load(next, play = beforeSleep == null) else stopOnLibrary()
     }
 
     /** Saves the current video's position and plays [id], if it can be played. */
@@ -371,8 +459,8 @@ class CarController(
         load(id)
     }
 
-    /** Loads and plays [id] at its saved position. The caller has checked it is playable. */
-    private fun load(id: String) {
+    /** Loads [id] at its saved position and plays it if [play]. The caller has checked it is playable. */
+    private fun load(id: String, play: Boolean = true) {
         val file = catalog.byId.getValue(id)
         val saved = store.position(id)
         val nearEnd = file.durationMs > 0 && file.durationMs - saved <= NEAR_END_MS
@@ -389,8 +477,8 @@ class CarController(
                 durationMs = file.durationMs,
             )
         }
-        playRequested = true
-        engine.play()
+        playRequested = play
+        if (play) engine.play()
         store.lastVideoId = id
     }
 
@@ -459,20 +547,10 @@ class CarController(
         _wakeRequests.tryEmit(Unit)
     }
 
-    companion object {
-        /** Digits in a PIN. */
-        const val PIN_LENGTH = 4
-
-        /**
-         * True for exactly four digits 0-9 that are not all the same: a child resting a finger in a
-         * corner and then pressing one key four times must not hit the PIN.
-         */
-        fun isAcceptablePin(pin: String): Boolean =
-            pin.length == PIN_LENGTH && pin.all { it in '0'..'9' } && pin.toSet().size > 1
-
-        private const val TICK_MS = 1_000L
-        private const val SAVE_EVERY_TICKS = 5
-        private const val RESTART_THRESHOLD_MS = 3_000L
-        private const val NEAR_END_MS = 10_000L
+    private companion object {
+        const val TICK_MS = 1_000L
+        const val SAVE_EVERY_TICKS = 5
+        const val RESTART_THRESHOLD_MS = 3_000L
+        const val NEAR_END_MS = 10_000L
     }
 }

@@ -8,31 +8,46 @@ import org.junit.Test
 class CoverTest {
 
     @Test fun nothingCoversAFinishedSetup() {
-        assertEquals(Cover.None, coverOf(locked = false, setupComplete = true, setupAgain = false, settingsOpen = false))
+        assertEquals(Cover.None, coverOf(sleeping = false, locked = false, setupComplete = true, setupAgain = false, settingsOpen = false))
     }
 
     @Test fun nothingIsShownBeforeTheStatusIsRead() {
-        assertEquals(Cover.None, coverOf(locked = false, setupComplete = null, setupAgain = false, settingsOpen = false))
+        assertEquals(Cover.None, coverOf(sleeping = false, locked = false, setupComplete = null, setupAgain = false, settingsOpen = false))
     }
 
     @Test fun incompleteSetupCovers() {
-        assertEquals(Cover.Setup, coverOf(locked = false, setupComplete = false, setupAgain = false, settingsOpen = false))
-        assertEquals(Cover.Setup, coverOf(locked = false, setupComplete = false, setupAgain = false, settingsOpen = true))
+        assertEquals(Cover.Setup, coverOf(sleeping = false, locked = false, setupComplete = false, setupAgain = false, settingsOpen = false))
+        assertEquals(Cover.Setup, coverOf(sleeping = false, locked = false, setupComplete = false, setupAgain = false, settingsOpen = true))
     }
 
     @Test fun setupRunAgainCoversAndHidesSettings() {
-        assertEquals(Cover.Setup, coverOf(locked = false, setupComplete = true, setupAgain = true, settingsOpen = true))
+        assertEquals(Cover.Setup, coverOf(sleeping = false, locked = false, setupComplete = true, setupAgain = true, settingsOpen = true))
     }
 
     @Test fun settingsCover() {
-        assertEquals(Cover.Settings, coverOf(locked = false, setupComplete = true, setupAgain = false, settingsOpen = true))
+        assertEquals(Cover.Settings, coverOf(sleeping = false, locked = false, setupComplete = true, setupAgain = false, settingsOpen = true))
     }
 
     @Test fun theLockBeatsEverything() {
         listOf(null, true, false).forEach { complete ->
             listOf(true, false).forEach { again ->
                 listOf(true, false).forEach { settings ->
-                    assertEquals(Cover.Lock, coverOf(locked = true, setupComplete = complete, setupAgain = again, settingsOpen = settings))
+                    assertEquals(Cover.Lock, coverOf(sleeping = false, locked = true, setupComplete = complete, setupAgain = again, settingsOpen = settings))
+                }
+            }
+        }
+    }
+
+    @Test fun sleepBeatsEverythingEvenTheLock() {
+        listOf(null, true, false).forEach { complete ->
+            listOf(true, false).forEach { again ->
+                listOf(true, false).forEach { settings ->
+                    listOf(true, false).forEach { locked ->
+                        assertEquals(
+                            Cover.Sleep,
+                            coverOf(sleeping = true, locked = locked, setupComplete = complete, setupAgain = again, settingsOpen = settings),
+                        )
+                    }
                 }
             }
         }

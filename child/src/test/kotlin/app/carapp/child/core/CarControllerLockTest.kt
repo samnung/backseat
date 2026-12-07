@@ -23,7 +23,7 @@ class CarControllerLockTest {
     private val errors = mutableListOf<Throwable>()
 
     private suspend fun TestScope.controller(): CarController {
-        val controller = CarController(engine, device, store, FakeSource(), backgroundScope, onError = { errors += it })
+        val controller = CarController(engine, device, store, FakeSource(), FakeCamera(), backgroundScope, onError = { errors += it })
         controller.refreshLibrary()
         runCurrent()
         return controller

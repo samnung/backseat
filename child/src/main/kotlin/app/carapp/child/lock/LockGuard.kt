@@ -1,6 +1,5 @@
 package app.carapp.child.lock
 
-import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -25,7 +24,6 @@ import kotlinx.coroutines.flow.StateFlow
 class LockGuard(private val context: Context, scope: CoroutineScope, locked: StateFlow<Boolean>) {
 
     private val power = context.getSystemService(PowerManager::class.java)
-    private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val schedule = RelaunchSchedule(
         scope,
         locked,
@@ -64,9 +62,10 @@ class LockGuard(private val context: Context, scope: CoroutineScope, locked: Sta
     fun close() = context.unregisterReceiver(screen)
 
     private fun relaunch() {
-        // With the keyguard up (or the screen off before its broadcast arrived) the activity cannot come
-        // to the front: wait for the next try.
-        if (!power.isInteractive || keyguard.isKeyguardLocked) return
+        // With the screen off (before its broadcast arrived) the activity cannot come to the front: wait
+        // for the next try. The keyguard is no reason to wait: the activity shows over it, and the
+        // keyguard stays "locked" under it, so waiting for it could skip every try.
+        if (!power.isInteractive) return
         if (!warned && !Settings.canDrawOverlays(context)) {
             warned = true
             Log.w(TAG, "\"Display over other apps\" is not allowed: the app may not come back while locked")
