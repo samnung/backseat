@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+*.xcodeproj
+Local.xcconfig
+.idea/
+.DS_Store
+xcuserdata/
+.nodeterm/
+.superpowers/
