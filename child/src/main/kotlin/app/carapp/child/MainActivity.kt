@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -33,10 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
 import app.carapp.child.core.Source
 import app.carapp.child.ui.DefaultSideInset
 import app.carapp.child.ui.LibraryScreen
 import app.carapp.child.ui.LocalSideInset
+import app.carapp.child.ui.LockOverlay
 import app.carapp.child.ui.PlayerScreen
 import app.carapp.protocol.BRIGHTNESS_MAX
 import app.carapp.protocol.Command
@@ -46,7 +49,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * The only activity: binds to [PlayerService], sets up the window (landscape, full screen, screen
- * on while playing, the app's brightness) and shows the library or the player.
+ * on while playing, the app's brightness) and shows the library or the player, under the lock
+ * overlay while locked. While locked it also swallows the volume and Back keys and tells the
+ * service's [app.carapp.child.lock.LockGuard] when it is left.
  */
 class MainActivity : ComponentActivity() {
 
@@ -96,12 +101,38 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         service?.rescan() // on first start the service scans by itself
+        if (hasWindowFocus()) service?.lockGuard?.activityBack()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars() // bars can come back after a dialog, e.g. the permission request
+        if (hasFocus) {
+            hideSystemBars() // bars can come back after a dialog, e.g. the permission request
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) service?.lockGuard?.activityBack()
+        } else if (locked) {
+            // Recents, the notification shade or a system dialog: the guard brings the app back.
+            service?.lockGuard?.activityLeft()
+        }
     }
+
+    override fun onStop() {
+        super.onStop()
+        if (locked) service?.lockGuard?.activityLeft()
+    }
+
+    // While locked the volume, mute and Back keys do nothing, down or up. These run before the window's
+    // own handling (which would change the volume). Back still goes to the back handlers: the lock
+    // overlay's ignores it, and the PIN pad's closes the pad.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        if (locked && keyCode in LOCKED_KEYS) true else super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (!locked || keyCode !in LOCKED_KEYS) return super.onKeyUp(keyCode, event)
+        if (keyCode == KeyEvent.KEYCODE_BACK && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
+        return true
+    }
+
+    private val locked: Boolean get() = service?.controller?.state?.value?.locked == true
 
     override fun onDestroy() {
         unbindService(connection)
@@ -152,7 +183,8 @@ class MainActivity : ComponentActivity() {
         }
         val gridState = rememberLazyGridState()
         // The grid keeps its first visible item across a video. If that was the very top, stay at the
-        // very top: otherwise a Continue tile that appears meanwhile would sit above the screen.
+        // very top: otherwise a Continue tile that appears meanwhile would sit above the screen. Once
+        // done, later library changes leave the grid where it is.
         var leftAtTop by remember { mutableStateOf(true) }
         LaunchedEffect(showingLibrary) {
             if (!showingLibrary) {
@@ -160,7 +192,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(library, showingLibrary) {
-            if (showingLibrary && library != null && leftAtTop) gridState.scrollToItem(0)
+            if (showingLibrary && library != null && leftAtTop) {
+                gridState.scrollToItem(0)
+                leftAtTop = false
+            }
         }
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
@@ -169,5 +204,17 @@ class MainActivity : ComponentActivity() {
         } else {
             PlayerScreen(state, service.exoPlayer, send)
         }
+        // Above both screens, from the first frame they are shown in.
+        if (state.locked) LockOverlay(unlockWithPin = controller::unlockWithPin)
+    }
+
+    private companion object {
+        val LOCKED_KEYS = setOf(
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_MUTE,
+            KeyEvent.KEYCODE_BACK,
+        )
     }
 }

@@ -22,6 +22,7 @@ import app.carapp.child.core.CarController
 import app.carapp.child.device.AndroidDeviceControls
 import app.carapp.child.engine.ExoPlayerEngine
 import app.carapp.child.library.MediaStoreVideoSource
+import app.carapp.child.lock.LockGuard
 import app.carapp.child.server.Nsd
 import app.carapp.child.server.RemoteServer
 import app.carapp.child.store.PrefsStateStore
@@ -35,7 +36,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -56,6 +60,9 @@ class PlayerService : Service() {
 
         /** Rescans the video library soon. */
         fun rescan() = this@PlayerService.rescan()
+
+        /** Brings the activity back while locked; the activity reports to it. */
+        val lockGuard: LockGuard get() = this@PlayerService.lockGuard
     }
 
     private val binder = LocalBinder()
@@ -65,6 +72,7 @@ class PlayerService : Service() {
     private lateinit var engine: ExoPlayerEngine
     private lateinit var controller: CarController
     private lateinit var thumbnails: Thumbnails
+    private lateinit var lockGuard: LockGuard
     private var rescanJob: Job? = null
     private val libraryLoaded = MutableStateFlow(false)
     private var server: RemoteServer? = null
@@ -90,6 +98,8 @@ class PlayerService : Service() {
             onError = { Log.e(TAG, "player call failed", it) },
         )
         thumbnails = Thumbnails(this, controller)
+        val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
+        lockGuard = LockGuard(this, scope, locked)
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
         scope.launch {
             controller.refreshLibrary()

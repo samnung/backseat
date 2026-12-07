@@ -29,6 +29,9 @@ import kotlinx.coroutines.launch
  * Commands, engine events, outside volume changes, position ticks and new scan results all go
  * into one queue, and one coroutine in [scope] applies them strictly in arrival order. That
  * coroutine is the only place where state changes, so nothing can interleave with a command.
+ *
+ * While locked, commands from [Source.Touch] are ignored and outside volume changes are undone;
+ * remotes and playback work as usual. The PIN calls go through the same queue.
  */
 class CarController(
     private val engine: PlayerEngine,
@@ -39,7 +42,9 @@ class CarController(
     /** Receives anything an engine, device or store call throws; the controller carries on. */
     private val onError: (Throwable) -> Unit = {},
 ) {
-    private val _state = MutableStateFlow(PlayerState(volume = device.volume, volumeMax = device.volumeMax))
+    private val _state = MutableStateFlow(
+        PlayerState(volume = device.volume, volumeMax = device.volumeMax, locked = store.locked),
+    )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
     private val _wakeRequests = MutableSharedFlow<Unit>(
@@ -56,7 +61,10 @@ class CarController(
         data class VolumeChanged(val volume: Int) : Input
         data object Tick : Input
         data class Scanned(val files: List<VideoFile>, val applied: CompletableDeferred<Unit>) : Input
+        data class Pin(val request: PinRequest, val pin: String, val answer: CompletableDeferred<Boolean>) : Input
     }
+
+    private enum class PinRequest { Unlock, Check, Set }
 
     private val inbox = Channel<Input>(Channel.UNLIMITED)
 
@@ -114,14 +122,33 @@ class CarController(
 
     fun uriOf(videoId: String): String? = catalog.byId[videoId]?.uri
 
+    /**
+     * True when [pin] is the PIN, and then unlocks. When not locked it only checks, like [checkPin].
+     * Like every PIN call it is applied after everything queued before it, and returns once applied.
+     */
+    suspend fun unlockWithPin(pin: String): Boolean = ask(PinRequest.Unlock, pin)
+
+    /** True when [pin] is the PIN: the one set with [setPin], or [DEFAULT_PIN] until one is set. */
+    suspend fun checkPin(pin: String): Boolean = ask(PinRequest.Check, pin)
+
+    /** Sets the PIN; false, and nothing changes, unless [pin] is exactly four digits 0-9. */
+    suspend fun setPin(pin: String): Boolean = ask(PinRequest.Set, pin)
+
+    private suspend fun ask(request: PinRequest, pin: String): Boolean {
+        // A child of the processor, so it is cancelled (and this call ends) if the processor is gone.
+        val answer = CompletableDeferred<Boolean>(parent = processor)
+        inbox.trySend(Input.Pin(request, pin, answer))
+        return answer.await()
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Everything below runs only in the processing coroutine.
 
     private fun process(input: Input) {
         when (input) {
-            is Input.Cmd -> applyCommand(input.command)
+            is Input.Cmd -> if (accepts(input.command, input.from)) applyCommand(input.command)
             is Input.Engine -> onEngineEvent(input.event)
-            is Input.VolumeChanged -> update { copy(volume = input.volume) }
+            is Input.VolumeChanged -> onOutsideVolume(input.volume)
             Input.Tick -> onTick()
             is Input.Scanned ->
                 try {
@@ -129,6 +156,14 @@ class CarController(
                 } finally {
                     input.applied.complete(Unit) // never leave refreshLibrary() waiting
                 }
+            is Input.Pin -> {
+                var answer = false
+                try {
+                    answer = answerPin(input.request, input.pin)
+                } finally {
+                    input.answer.complete(answer) // never leave a PIN call waiting
+                }
+            }
         }
     }
 
@@ -170,10 +205,55 @@ class CarController(
             }
             is Command.BrightnessStep ->
                 update { copy(brightness = (brightness + command.delta).coerceIn(0, BRIGHTNESS_MAX)) }
-            // Tasks 11 and 13.
-            is Command.SetLock, is Command.SetSleep, is Command.SetCamera -> Unit
+            is Command.SetLock -> setLocked(command.locked)
+            // Task 13.
+            is Command.SetSleep, is Command.SetCamera -> Unit
         }
     }
+
+    // --- Lock ---
+
+    /** Remotes may do anything. The child's screen has no lock control, and is ignored while locked. */
+    private fun accepts(command: Command, from: Source): Boolean = when (from) {
+        Source.Remote -> true
+        Source.Touch -> !_state.value.locked && command !is Command.SetLock
+    }
+
+    private fun setLocked(locked: Boolean) {
+        if (_state.value.locked == locked) return
+        store.locked = locked
+        update { copy(locked = locked) }
+    }
+
+    /**
+     * Follows a volume change made outside the app; while locked, sets the volume back instead. Setting
+     * it back is reported here again, equal to the state's volume, so it is not undone a second time.
+     */
+    private fun onOutsideVolume(volume: Int) {
+        val current = _state.value
+        when {
+            !current.locked -> update { copy(volume = volume) }
+            volume != current.volume -> device.setVolume(current.volume)
+        }
+    }
+
+    private fun answerPin(request: PinRequest, pin: String): Boolean = when (request) {
+        PinRequest.Check -> pinMatches(pin)
+        PinRequest.Unlock -> pinMatches(pin).also { if (it) setLocked(false) }
+        PinRequest.Set -> isValidPin(pin).also { if (it) store.pin = pin }
+    }
+
+    /** Compares every character whatever the result so far, so the time taken does not tell where they differ. */
+    private fun pinMatches(pin: String): Boolean {
+        val expected = store.pin ?: DEFAULT_PIN
+        var difference = pin.length xor expected.length
+        for (i in expected.indices) {
+            difference = difference or (expected[i].code xor pin.getOrElse(i) { '\u0000' }.code)
+        }
+        return difference == 0
+    }
+
+    private fun isValidPin(pin: String): Boolean = pin.length == PIN_LENGTH && pin.all { it in '0'..'9' }
 
     private fun onEngineEvent(event: EngineEvent) {
         when (event) {
@@ -366,24 +446,13 @@ class CarController(
         _wakeRequests.tryEmit(Unit)
     }
 
-    /** One scan result, indexed for lookups. */
-    private class Catalog(val files: List<VideoFile>) {
-        val byId: Map<String, VideoFile> = files.associateBy { it.id }
-
-        /** For each video id, the ids of its section in the order the library shows them. */
-        val sectionOrder: Map<String, List<String>> =
-            LibraryBuilder.build(files, emptyMap(), emptySet(), null, 0).sections
-                .flatMap { section ->
-                    val ids = section.videos.map { it.id }
-                    ids.map { it to ids }
-                }
-                .toMap()
-    }
-
-    private companion object {
-        const val TICK_MS = 1_000L
-        const val SAVE_EVERY_TICKS = 5
-        const val RESTART_THRESHOLD_MS = 3_000L
-        const val NEAR_END_MS = 10_000L
+    companion object {
+        /** The PIN until one is set (by the setup screen). */
+        const val DEFAULT_PIN = "0000"
+        private const val PIN_LENGTH = 4
+        private const val TICK_MS = 1_000L
+        private const val SAVE_EVERY_TICKS = 5
+        private const val RESTART_THRESHOLD_MS = 3_000L
+        private const val NEAR_END_MS = 10_000L
     }
 }

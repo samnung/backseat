@@ -59,6 +59,7 @@ import kotlin.math.roundToInt
 /**
  * The video, full screen, with an overlay of controls that hides [OVERLAY_HIDE_MS] after the last
  * touch; a tap shows it again. Everything shown comes from [state]; every control goes to [send].
+ * While locked the controls are hidden (and stay hidden after unlocking until a tap).
  */
 @Composable
 fun PlayerScreen(state: PlayerState, player: ExoPlayer, send: (Command) -> Unit) {
@@ -72,7 +73,10 @@ fun PlayerScreen(state: PlayerState, player: ExoPlayer, send: (Command) -> Unit)
             overlayShown = false
         }
     }
-    BackHandler { send(Command.Stop) }
+    LaunchedEffect(state.locked) {
+        if (state.locked) overlayShown = false
+    }
+    BackHandler(enabled = !state.locked) { send(Command.Stop) }
 
     Box(
         Modifier
@@ -95,7 +99,7 @@ fun PlayerScreen(state: PlayerState, player: ExoPlayer, send: (Command) -> Unit)
                 .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { overlayShown = true } },
         )
-        AnimatedVisibility(visible = overlayShown, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = overlayShown && !state.locked, enter = fadeIn(), exit = fadeOut()) {
             Overlay(state, send)
         }
     }

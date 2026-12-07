@@ -79,7 +79,11 @@ class FakeDevice(volume: Int = 5, override val volumeMax: Int = 15) : DeviceCont
     override var volume: Int = volume
         private set
 
+    /** Every value passed to [setVolume], in order. */
+    val volumeSets = mutableListOf<Int>()
+
     override fun setVolume(v: Int) {
+        volumeSets += v
         volume = v
     }
 
@@ -108,8 +112,22 @@ class FakeStore : StateStore {
     override fun positions(): Map<String, Long> = positions.toMap()
 
     override var lastVideoId: String? = null
+    /** How many times [locked] and [pin] were written. */
+    var lockedWrites = 0
+        private set
+    var pinWrites = 0
+        private set
+
     override var locked: Boolean = false
+        set(value) {
+            field = value
+            lockedWrites++
+        }
     override var pin: String? = null
+        set(value) {
+            field = value
+            pinWrites++
+        }
     override var useBackCamera: Boolean = false
 
     override fun markUnplayable(id: String) {

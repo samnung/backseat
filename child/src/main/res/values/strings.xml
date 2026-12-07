@@ -14,4 +14,7 @@
     <string name="forward_10">Forward 10 seconds</string>
     <string name="volume">Volume</string>
     <string name="brightness">Brightness</string>
+    <string name="locked">Locked</string>
+    <string name="pin_backspace">Delete</string>
+    <string name="pin_cancel">Cancel</string>
 </resources>

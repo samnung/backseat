@@ -749,10 +749,10 @@ class CarControllerPlaybackTest {
         assertNull(controller.uriOf("zzz"))
     }
 
-    @Test fun lockSleepAndCameraAreIgnoredForNow() = runTest {
+    @Test fun sleepAndCameraAreIgnoredForNow() = runTest {
         val controller = controller()
         val before = controller.state.value
-        send(controller, Command.SetLock(true), Command.SetSleep(true), Command.SetCamera(true))
+        send(controller, Command.SetSleep(true), Command.SetCamera(true))
         assertEquals(before, controller.state.value)
     }
 }
