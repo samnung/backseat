@@ -27,7 +27,10 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -41,14 +44,21 @@ import kotlin.time.Duration.Companion.seconds
 class RemoteServer(
     private val controller: CarController,
     private val thumb: suspend (videoId: String) -> ByteArray?,
+    /** A remote that answers no ping for [pingTimeout] is dropped. Tests shorten both. */
+    private val pingPeriod: Duration = 5.seconds,
+    private val pingTimeout: Duration = 10.seconds,
 ) {
     private var engine: EmbeddedServer<*, *>? = null
+    private val sockets = AtomicInteger()
+
+    /** `/control` sockets whose handler, sender included, has not finished yet. */
+    val controlSockets: Int get() = sockets.get()
 
     /** Installs everything; tests call it directly, [start] calls it for the real server. */
     fun Application.routes() {
         install(WebSockets) {
-            pingPeriod = PING_PERIOD
-            timeout = PING_TIMEOUT
+            pingPeriod = this@RemoteServer.pingPeriod
+            timeout = pingTimeout
             maxFrameSize = MAX_FRAME_BYTES
         }
         routing {
@@ -113,6 +123,9 @@ class RemoteServer(
 
     private fun Route.control() {
         webSocket("/control") {
+            sockets.incrementAndGet()
+            // Completes only when the handler and every coroutine it started have ended.
+            coroutineContext.job.invokeOnCompletion { sockets.decrementAndGet() }
             val sender = launch { sendStates() }
             try {
                 for (frame in incoming) {
@@ -155,8 +168,6 @@ class RemoteServer(
     }
 
     private companion object {
-        val PING_PERIOD = 5.seconds
-        val PING_TIMEOUT = 10.seconds
         const val MAX_FRAME_BYTES = 64L * 1024
         const val GRACE_MS = 100L
         const val TIMEOUT_MS = 500L

@@ -25,112 +25,98 @@ class Nsd(context: Context, private val port: Int = DEFAULT_PORT) {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val main = Handler(Looper.getMainLooper())
+    private val listeners = mutableMapOf<Int, NsdManager.RegistrationListener>()
+    private var watching = false
 
-    private var wifiUp = false
-    private var stopped = true
-    private var listener: NsdManager.RegistrationListener? = null
-    private var unregistering = false
+    private val state: DiscoveryState = DiscoveryState(object : DiscoveryState.Actions {
+        override fun register(id: Int) {
+            val info = NsdServiceInfo().apply {
+                serviceName = SERVICE_NAME
+                serviceType = SERVICE_TYPE
+                port = this@Nsd.port
+            }
+            val listener = listener(id)
+            listeners[id] = listener
+            try {
+                nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+            } catch (e: RuntimeException) {
+                listeners.remove(id)
+                Log.e(TAG, "bonjour registration failed", e)
+                throw e
+            }
+        }
+
+        override fun unregister(id: Int) {
+            val listener = listeners[id] ?: return
+            try {
+                nsd.unregisterService(listener)
+            } catch (e: IllegalArgumentException) {
+                // Registration had not completed, so there is nothing to unregister.
+                Log.w(TAG, "bonjour unregister: $e")
+                listeners.remove(id)
+                throw e
+            }
+        }
+
+        override fun retryLater() {
+            main.postDelayed({ state.sync() }, RETRY_MS)
+        }
+    })
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            wifiUp = true
-            sync()
-        }
-
-        override fun onLost(network: Network) {
-            wifiUp = false
-            sync()
-        }
+        override fun onAvailable(network: Network) = state.wifiAvailable(network)
+        override fun onLost(network: Network) = state.wifiLost(network)
     }
 
     fun start() {
-        if (!stopped) return
-        stopped = false
+        if (watching) return
+        watching = true
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
         try {
             connectivity.registerNetworkCallback(request, networkCallback, main)
         } catch (e: RuntimeException) {
             // Without the callback, register at once and hope for the best.
             Log.e(TAG, "cannot watch the network", e)
-            wifiUp = true
-            sync()
+            state.wifiAvailable(Unit)
         }
+        state.start()
     }
 
     fun stop() {
-        if (stopped) return
-        stopped = true
+        if (!watching) return
+        watching = false
         try {
             connectivity.unregisterNetworkCallback(networkCallback)
         } catch (_: IllegalArgumentException) {
             // was never registered
         }
-        wifiUp = false
-        sync()
+        state.stop()
     }
 
-    /** Brings the registration in line with [wifiUp] and [stopped], one step at a time. */
-    private fun sync() {
-        val wanted = wifiUp && !stopped
-        val current = listener
-        if (current != null) {
-            if (wanted || unregistering) return // registered as wanted, or waiting for onServiceUnregistered
-            unregistering = true
-            try {
-                nsd.unregisterService(current)
-            } catch (e: IllegalArgumentException) {
-                // Registration had not completed, so there is nothing to unregister.
-                Log.w(TAG, "bonjour unregister: $e")
-                listener = null
-                unregistering = false
-                sync()
-            }
-            return
+    private fun listener(id: Int) = object : NsdManager.RegistrationListener {
+        override fun onServiceRegistered(info: NsdServiceInfo) {
+            main.post { Log.i(TAG, "bonjour registered as '${info.serviceName}'") }
         }
-        if (!wanted) return
-        val info = NsdServiceInfo().apply {
-            serviceName = SERVICE_NAME
-            serviceType = SERVICE_TYPE
-            port = this@Nsd.port
-        }
-        val next = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(info: NsdServiceInfo) {
-                main.post { Log.i(TAG, "bonjour registered as '${info.serviceName}'") }
-            }
 
-            override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                main.post {
-                    Log.e(TAG, "bonjour registration failed, error $errorCode")
-                    if (listener === this) {
-                        listener = null
-                        main.postDelayed({ sync() }, RETRY_MS)
-                    }
-                }
-            }
-
-            override fun onServiceUnregistered(info: NsdServiceInfo) = released(this)
-
-            override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                Log.e(TAG, "bonjour unregistration failed, error $errorCode")
-                released(this)
+        override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
+            main.post {
+                Log.e(TAG, "bonjour registration failed, error $errorCode")
+                listeners.remove(id)
+                state.failed(id)
             }
         }
-        listener = next
-        try {
-            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, next)
-        } catch (e: RuntimeException) {
-            Log.e(TAG, "bonjour registration failed", e)
-            listener = null
-            main.postDelayed({ sync() }, RETRY_MS)
-        }
-    }
 
-    private fun released(done: NsdManager.RegistrationListener) {
-        main.post {
-            if (listener === done) {
-                listener = null
-                unregistering = false
-                sync() // the wish may have changed meanwhile
+        override fun onServiceUnregistered(info: NsdServiceInfo) = gone()
+
+        override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {
+            Log.e(TAG, "bonjour unregistration failed, error $errorCode")
+            gone()
+        }
+
+        private fun gone() {
+            main.post {
+                listeners.remove(id)
+                state.released(id)
             }
         }
     }

@@ -9,12 +9,12 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.net.wifi.WifiManager
 import android.provider.MediaStore
 import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,18 +26,19 @@ import app.carapp.child.server.Nsd
 import app.carapp.child.server.RemoteServer
 import app.carapp.child.store.PrefsStateStore
 import app.carapp.child.ui.Thumbnails
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Owns the player and the [CarController] for as long as the app runs. It is started and bound by
@@ -125,7 +126,7 @@ class PlayerService : Service() {
 
     /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
     private fun startServer() {
-        val remote = RemoteServer(controller) { thumbnails.jpeg(it) }
+        val remote = RemoteServer(controller, thumb = { thumbnails.jpeg(it) })
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
@@ -133,7 +134,9 @@ class PlayerService : Service() {
                     remote.start()
                     Log.i(TAG, "remote server listening")
                     return@launch
-                } catch (e: Exception) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
                     Log.e(TAG, "remote server cannot start, retrying", e)
                 }
                 delay(SERVER_RETRY_MS)
