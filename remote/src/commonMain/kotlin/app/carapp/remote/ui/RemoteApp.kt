@@ -1,0 +1,52 @@
+package app.carapp.remote.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.carapp.protocol.Command
+import app.carapp.remote.ConnectionStatus
+import app.carapp.remote.Haptics
+import app.carapp.remote.RemoteViewModel
+import androidx.compose.runtime.collectAsState
+
+/**
+ * Both screens and the move between them. The platform host calls `vm.start()` and `vm.stop()`;
+ * this only reads `vm.ui` and passes presses on, each with a haptic tick.
+ */
+@Composable
+fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
+    val ui by vm.ui.collectAsState()
+    var onVideos by remember { mutableStateOf(false) }
+    val connected = ui.status == ConnectionStatus.Connected
+
+    // Leaving Connected while the list is open goes back to the driving screen.
+    LaunchedEffect(connected) { if (!connected) onVideos = false }
+
+    val send: (Command) -> Unit = { haptics.tick(); vm.send(it) }
+
+    // Thumbnails belong to one connected host: a new one starts empty.
+    val host = if (connected) vm.host else null
+    val thumbs = remember(host) { Thumbs(fetch = { vm.thumb(it) }) }
+    DisposableEffect(thumbs) { onDispose { thumbs.close() } }
+
+    if (onVideos && connected) {
+        VideosScreen(
+            ui = ui,
+            thumb = { vm.thumb(it) },
+            onCommand = send,
+            onBack = { haptics.tick(); onVideos = false },
+            thumbs = thumbs,
+        )
+    } else {
+        MainScreen(
+            ui = ui,
+            cameraFrame = null, // a later task feeds the camera picture
+            onCommand = send,
+            onVideos = { haptics.tick(); onVideos = true },
+        )
+    }
+}

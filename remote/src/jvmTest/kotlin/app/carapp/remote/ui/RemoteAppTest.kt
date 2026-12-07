@@ -1,0 +1,95 @@
+package app.carapp.remote.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import app.carapp.protocol.Command
+import app.carapp.remote.FakeConnector
+import app.carapp.remote.FakeHostStore
+import app.carapp.remote.Haptics
+import app.carapp.remote.RemoteViewModel
+import app.carapp.remote.net.Discovery
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class RemoteAppTest {
+    private class CountingHaptics : Haptics {
+        @Volatile var ticks = 0
+        override fun tick() { ticks++ }
+    }
+
+    private class Rig {
+        val connector = FakeConnector().apply {
+            answering = setOf("h")
+            libraryResult = library("Animals" to listOf(video("a"), video("x", playable = false)))
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val vm = RemoteViewModel(connector, Discovery(connector, listOf("h")), FakeHostStore(), scope)
+        val haptics = CountingHaptics()
+        val link get() = connector.links.last()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.connect(rig: Rig) {
+        rig.vm.start()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.links.isNotEmpty() }
+        rig.link.push(playing())
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null && rig.vm.ui.value.library != null }
+    }
+
+    @Test fun pressSendsCommandAndTicksOnceAndChangesNothingUntilAndroidReplies() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock off")
+        onNodeWithTag("btn_lock").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.link.sent.isNotEmpty() }
+        assertEquals(listOf<Command>(Command.SetLock(true)), rig.link.sent.toList())
+        assertEquals(1, rig.haptics.ticks)
+        onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock off")
+        rig.link.push(playing(locked = true))
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player?.locked == true }
+        onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock on")
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun videosFlowPlaysAVideoAndReturnsToMain() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("video_row_a").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.link.sent.isNotEmpty() }
+        assertEquals(listOf<Command>(Command.PlayVideo("a")), rig.link.sent.toList())
+        onNodeWithTag("btn_videos").assertExists() // back on the main screen
+        assertEquals(3, rig.haptics.ticks) // Videos, the row, and the return
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun leavingConnectedClosesTheVideosScreen() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("video_row_a").assertExists()
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount("btn_videos") == 1 }
+        onNodeWithTag("status_line").assertExists()
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.onAllNodesWithTagCount(tag: String) =
+        onAllNodesWithTag(tag).fetchSemanticsNodes().size
+}
