@@ -68,7 +68,10 @@ class CarController(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
-    /** One item for each `Play`, `TogglePlay` and `PlayVideo`: the screen should turn on. */
+    /**
+     * One item for each `Play`, `TogglePlay` and `PlayVideo`, and for each remote command that ends
+     * Sleep: the screen should turn on.
+     */
     val wakeRequests: SharedFlow<Unit> = _wakeRequests.asSharedFlow()
 
     /** Everything that can change state. Only [process] consumes these. */
@@ -224,26 +227,21 @@ class CarController(
     }
 
     private fun applyCommand(command: Command) {
-        if (leavesSleep(command)) leaveSleep()
+        // Leaving Sleep by a remote command lights the screen, whatever the command does next: it may
+        // have timed out meanwhile. One request per command, also for those that ask anyway.
+        val leaving = beforeSleep != null && leavesSleep(command)
+        if (leaving) leaveSleep()
+        if (leaving || asksForTheScreen(command)) wake()
         when (command) {
-            Command.Play -> {
-                wake()
-                play()
-            }
-            Command.TogglePlay -> {
-                wake()
-                if (loaded != null && playRequested) pause() else play()
-            }
+            Command.Play -> play()
+            Command.TogglePlay -> if (loaded != null && playRequested) pause() else play()
             Command.Pause -> pause()
             Command.Stop -> stop()
             Command.Next -> next()
             Command.Previous -> previous()
             is Command.SeekTo -> seekTo(command.positionMs)
             is Command.SeekBy -> if (loaded != null) seekTo(engine.positionMs + command.deltaMs)
-            is Command.PlayVideo -> {
-                wake()
-                switchTo(command.videoId)
-            }
+            is Command.PlayVideo -> switchTo(command.videoId)
             is Command.VolumeStep -> {
                 val volume = (device.volume + command.delta).coerceIn(0, device.volumeMax)
                 device.setVolume(volume)
@@ -303,11 +301,16 @@ class CarController(
 
     // --- Sleep ---
 
-    /** Commands from a remote that end Sleep before they act: they play, or leave the video. */
+    /** Commands from a remote that end Sleep before they act: they play, or leave the video, or end Sleep itself. */
     private fun leavesSleep(command: Command): Boolean = when (command) {
         Command.Play, Command.TogglePlay, is Command.PlayVideo, Command.Stop, Command.Next, Command.Previous -> true
+        is Command.SetSleep -> !command.sleeping
         else -> false
     }
+
+    /** Commands that ask for the screen even while awake: they start playback. */
+    private fun asksForTheScreen(command: Command): Boolean =
+        command == Command.Play || command == Command.TogglePlay || command is Command.PlayVideo
 
     /** Puts the brightness and lock aside, then black, locked, camera on, paused. Needs a PIN, as a lock does. */
     private fun sleep() {
@@ -330,8 +333,9 @@ class CarController(
     // --- Camera ---
 
     /**
-     * Starts or stops the feed. A feed that cannot start leaves the camera off; it has logged why, and
-     * it is not an error for the child, so it does not go to [onError].
+     * Starts or stops the feed. A feed that cannot start leaves the camera off and never stops what the
+     * caller is doing (Sleep still pauses and locks). Without the permission the feed has logged why;
+     * anything else it throws is unexpected and goes to [onError], once, and the feed is stopped.
      */
     private fun setCamera(on: Boolean) {
         if (_state.value.cameraOn == on) return
@@ -339,9 +343,13 @@ class CarController(
             val back = store.useBackCamera
             try {
                 camera.start(back)
+            } catch (e: SecurityException) {
+                return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                onError(e)
+                reportingErrors { camera.stop() }
                 return
             }
             update { copy(cameraOn = true) }

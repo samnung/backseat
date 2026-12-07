@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
@@ -136,14 +137,39 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (hasWindowFocus()) service?.lockGuard?.activityBack()
         service?.appInFront()
+        // A turn between the two landscapes changes no configuration; only the display tells.
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
+        reportRotation()
         refreshSetup()
+    }
+
+    override fun onPause() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        super.onPause()
+    }
+
+    /** While resumed: the display's rotation changes. */
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == display?.displayId) reportRotation()
+        }
+    }
+
+    /** Tells the service how the display is turned; called only while the activity is in front. */
+    private fun reportRotation() {
+        display?.let { service?.displayRotation(it.rotation) }
     }
 
     private fun onBound(binder: PlayerService.LocalBinder) {
         unboundBack.isEnabled = false
         // The guard learns where the activity is now; until bound, nothing could tell it.
         if (isInFront()) binder.lockGuard.activityBack() else binder.lockGuard.activityLeft()
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) binder.appInFront()
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            binder.appInFront()
+            reportRotation()
+        }
         setupChecks = SetupChecks(this, binder.store)
         sideInsetDp = SideMargin.inRange(binder.store.sideInsetDp)
         refreshSetup()

@@ -15,8 +15,9 @@ interface CameraFeed {
     val frames: SharedFlow<ByteArray>
 
     /**
-     * Starts the feed with the back camera when [useBackCamera], else the front one. Throws when it
-     * cannot start at all (no camera permission); it has logged why before throwing.
+     * Starts the feed with the back camera when [useBackCamera], else the front one. Throws
+     * [SecurityException] without the camera permission, after logging why. Anything else it throws is
+     * unexpected: the caller reports it and calls [stop].
      */
     fun start(useBackCamera: Boolean)
 

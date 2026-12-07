@@ -164,7 +164,14 @@ class FakeCamera : CameraFeed {
     /** Collectors of [frames] right now: the `/camera` sockets that are listening. */
     val frameCollectors: Int get() = _frames.subscriptionCount.value
 
+    /** When set, the next [start] throws it: a failure the feed did not expect (a bug, a CameraX surprise). */
+    @Volatile var nextStartError: Exception? = null
+
     override fun start(useBackCamera: Boolean) {
+        nextStartError?.let {
+            nextStartError = null
+            throw it
+        }
         if (failNextStart) {
             failNextStart = false
             throw SecurityException("no camera permission")

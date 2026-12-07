@@ -83,6 +83,9 @@ class PlayerService : Service() {
          * (never from the background). Does nothing without the camera permission, or once added.
          */
         fun appInFront() = this@PlayerService.addCameraToForeground()
+
+        /** The display's rotation while the activity is in front, so the camera knows how the phone is mounted. */
+        fun displayRotation(rotation: Int) = this@PlayerService.camera.displayRotationSeen(rotation)
     }
 
     private val binder = LocalBinder()

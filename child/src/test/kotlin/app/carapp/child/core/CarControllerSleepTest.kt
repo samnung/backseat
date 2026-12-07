@@ -509,6 +509,104 @@ class CarControllerSleepTest {
         assertEquals(1, camera.starts)
     }
 
+    // --- A camera start that throws something unexpected ---
+
+    @Test fun unexpectedCameraStartErrorIsReportedOnceAndPlaybackGoesOn() = runTest {
+        val controller = controller()
+        remote(controller, Command.PlayVideo("a"))
+        val before = controller.now
+        val boom = IllegalStateException("CameraX surprise")
+        camera.nextStartError = boom
+        remote(controller, Command.SetCamera(true))
+        assertEquals(before, controller.now) // cameraOn still false, the video untouched
+        assertTrue(engine.playing)
+        assertFalse(camera.running)
+        assertEquals(1, camera.stops) // the feed is left stopped
+        assertEquals(listOf<Throwable>(boom), errors)
+        advance(60_000) // no idle timer for a camera that is off
+        assertEquals(1, camera.stops)
+        assertEquals(listOf<Throwable>(boom), errors)
+    }
+
+    @Test fun unexpectedCameraStartErrorDuringSleepStillSleeps() = runTest {
+        val controller = controller()
+        remote(controller, Command.PlayVideo("a"), Command.BrightnessStep(-4))
+        val boom = IllegalStateException("CameraX surprise")
+        camera.nextStartError = boom
+        remote(controller, Command.SetSleep(true))
+        val state = controller.now
+        assertTrue(state.sleeping)
+        assertFalse(state.playing)
+        assertFalse(engine.playing)
+        assertTrue(state.locked)
+        assertEquals(0, state.brightness)
+        assertFalse(state.cameraOn)
+        assertFalse(camera.running)
+        assertEquals(listOf<Throwable>(boom), errors)
+        remote(controller, Command.SetSleep(false))
+        assertEquals(6, controller.now.brightness)
+        assertFalse(controller.now.locked)
+    }
+
+    // --- Waking the screen ---
+
+    /** Collects every wake request of [controller] from now on. */
+    private fun TestScope.wakesOf(controller: CarController): MutableList<Unit> {
+        val wakes = mutableListOf<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.wakeRequests.collect { wakes += it } }
+        return wakes
+    }
+
+    @Test fun everyRemoteCommandThatLeavesSleepWakesTheScreenOnce() = runTest {
+        val leaving = listOf(
+            Command.SetSleep(false), Command.Play, Command.TogglePlay, Command.PlayVideo("b"),
+            Command.Next, Command.Previous, Command.Stop,
+        )
+        for (command in leaving) {
+            val controller = controller()
+            remote(controller, Command.PlayVideo("a"), Command.SetSleep(true))
+            val wakes = wakesOf(controller)
+            remote(controller, command)
+            assertFalse("$command", controller.now.sleeping)
+            assertEquals("$command", 1, wakes.size)
+        }
+    }
+
+    @Test fun enteringSleepAndWhatHappensDuringItNeverWakeTheScreen() = runTest {
+        val controller = controller()
+        remote(controller, Command.PlayVideo("a"))
+        val wakes = wakesOf(controller)
+        remote(controller, Command.SetSleep(true))
+        remote(controller, Command.SetSleep(true), Command.SetCamera(false), Command.SetCamera(true), Command.SeekTo(5_000))
+        advance(40_000) // the idle timer turns the camera off
+        assertFalse(controller.now.cameraOn)
+        controller.onRemoteConnected()
+        runCurrent()
+        assertTrue(controller.now.cameraOn)
+        camera.fail()
+        runCurrent()
+        engine.emitEnded()
+        runCurrent()
+        assertTrue(controller.now.sleeping)
+        assertTrue(wakes.isEmpty())
+    }
+
+    @Test fun leavingSleepByThePinDoesNotAskForTheScreen() = runTest {
+        val controller = sleepingWhilePlaying()
+        val wakes = wakesOf(controller)
+        assertTrue(controller.unlockWithPin(PIN))
+        assertFalse(controller.now.sleeping)
+        assertTrue(wakes.isEmpty())
+    }
+
+    @Test fun commandsThatDoNotPlayWakeNothingWhileAwake() = runTest {
+        val controller = controller()
+        remote(controller, Command.PlayVideo("a"))
+        val wakes = wakesOf(controller)
+        remote(controller, Command.SetSleep(false), Command.Next, Command.Previous, Command.Stop)
+        assertTrue(wakes.isEmpty())
+    }
+
     private companion object {
         const val PIN = "1234"
     }

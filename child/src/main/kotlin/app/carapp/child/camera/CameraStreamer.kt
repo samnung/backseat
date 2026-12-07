@@ -35,8 +35,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 /**
  * [CameraFeed] on CameraX image analysis: about 640×480 (the nearest size the camera has), the newest
  * frame only, at most one every [FRAME_INTERVAL_MS], JPEG quality [JPEG_QUALITY], upright for the
- * display rotation when the feed starts. No preview, no audio, nothing written to disk: each frame is
- * encoded in memory and handed to [frames].
+ * display rotation when the feed starts ([feedRotation]). No preview, no audio, nothing written to
+ * disk: each frame is encoded in memory and handed to [frames].
  *
  * [start] and [stop] run on the main thread (the controller's); frames are converted on a thread of
  * their own. The camera is bound to [lifecycleOwner], the service's, so it is released when the service
@@ -58,6 +58,8 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
     /** Bumped by every [start] and [stop]: a provider that arrives for an older session is not used. */
     private var session = 0
     private var bound: Bound? = null
+    /** The last landscape rotation the display reported; the fallback while it reads portrait. */
+    private var lastLandscape: Int? = null
 
     private class Bound(
         val provider: ProcessCameraProvider,
@@ -74,7 +76,9 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
             throw SecurityException("no camera permission")
         }
         val current = ++session
-        val rotation = landscapeRotation()
+        val display = displayRotation()
+        lastLandscape = rememberLandscape(lastLandscape, display)
+        val rotation = feedRotation(display, lastLandscape)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
             {
@@ -97,6 +101,14 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
         was.camera.cameraInfo.cameraState.removeObserver(was.stateObserver)
         was.analysis.clearAnalyzer()
         was.provider.unbind(was.analysis)
+    }
+
+    /**
+     * The display's rotation, reported while the app is in front (main thread). Landscape ones are
+     * remembered, so a feed started with the screen off is still upright for the way the phone is mounted.
+     */
+    fun displayRotationSeen(rotation: Int) {
+        lastLandscape = rememberLandscape(lastLandscape, rotation)
     }
 
     /** Stops the feed and ends the conversion thread. Nothing may be called afterwards. */
@@ -143,14 +155,12 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
     }
 
     /**
-     * The display's rotation when it is landscape. The activity is landscape-only, so the display is
-     * portrait only without it (a keyguard, the screen just switched off); then the usual landscape.
+     * The display's rotation now. The activity is landscape-only, so it reads portrait only without the
+     * activity (a keyguard, the screen just switched off); [feedRotation] then uses the last landscape.
      */
-    private fun landscapeRotation(): Int {
-        val rotation = context.getSystemService(DisplayManager::class.java)
-            ?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
-        return if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) rotation else Surface.ROTATION_90
-    }
+    private fun displayRotation(): Int =
+        context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+            ?: Surface.ROTATION_0
 
     /** Runs on [worker] only. Skips frames inside [FRAME_INTERVAL_MS]; reuses its bitmap and output buffer. */
     private inner class Encoder : ImageAnalysis.Analyzer {
