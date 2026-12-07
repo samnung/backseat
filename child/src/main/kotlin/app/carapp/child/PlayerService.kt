@@ -136,6 +136,7 @@ class PlayerService : Service() {
         scope.cancel()
         if (::engine.isInitialized) engine.release() // onCreate may have failed before creating it
         if (::thumbnails.isInitialized) thumbnails.close()
+        if (::lockGuard.isInitialized) lockGuard.close()
         wifiLock?.release()
         wakeLock?.release()
         super.onDestroy()

@@ -12,6 +12,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -72,7 +73,16 @@ class MainActivity : ComponentActivity() {
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
+            unboundBack.isEnabled = true
         }
+    }
+
+    /**
+     * Until the service is bound nobody knows whether the phone is locked, so Back does nothing (the
+     * keys are swallowed too, see [keysSwallowed]). The screens' own back handlers come later and win.
+     */
+    private val unboundBack = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() = Unit
     }
 
     /** Wrong PINs, shared by the lock's pad and the parent-settings entry, so one cool-down holds for both. */
@@ -94,6 +104,7 @@ class MainActivity : ComponentActivity() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         hideSystemBars()
+        onBackPressedDispatcher.addCallback(this, unboundBack)
 
         val intent = Intent(this, PlayerService::class.java)
         startForegroundService(intent)
@@ -110,14 +121,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Here, not in onResume: the shade or a system dialog pauses and resumes the activity (and so
+        // does every try of the lock guard) without stopping it, and none of that changes the videos.
+        service?.rescan() // on first start the service scans by itself
+    }
+
     override fun onResume() {
         super.onResume()
-        service?.rescan() // on first start the service scans by itself
         if (hasWindowFocus()) service?.lockGuard?.activityBack()
         refreshSetup()
     }
 
     private fun onBound(binder: PlayerService.LocalBinder) {
+        unboundBack.isEnabled = false
+        // The guard learns where the activity is now; until bound, nothing could tell it.
+        if (isInFront()) binder.lockGuard.activityBack() else binder.lockGuard.activityLeft()
         setupChecks = SetupChecks(this, binder.store)
         sideInsetDp = SideMargin.inRange(binder.store.sideInsetDp)
         refreshSetup()
@@ -135,35 +155,37 @@ class MainActivity : ComponentActivity() {
         service?.store?.sideInsetDp = sideInsetDp
     }
 
+    // The guard is told every time the activity leaves or comes back, locked or not: a lock that arrives
+    // while it is away (Recents, another app, the shade) must still bring it back. While unlocked this
+    // costs nothing.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            hideSystemBars() // bars can come back after a dialog, e.g. the permission request
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) service?.lockGuard?.activityBack()
-        } else if (locked) {
-            // Recents, the notification shade or a system dialog: the guard brings the app back.
-            service?.lockGuard?.activityLeft()
-        }
+        if (hasFocus) hideSystemBars() // bars can come back after a dialog, e.g. the permission request
+        if (isInFront()) service?.lockGuard?.activityBack() else service?.lockGuard?.activityLeft()
     }
 
     override fun onStop() {
         super.onStop()
-        if (locked) service?.lockGuard?.activityLeft()
+        service?.lockGuard?.activityLeft()
     }
 
-    // While locked the volume, mute and Back keys do nothing, down or up. These run before the window's
-    // own handling (which would change the volume). Back still goes to the back handlers: the lock
-    // overlay's ignores it, and the PIN pad's closes the pad.
+    private fun isInFront(): Boolean = hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    // While locked (or not yet known, before the service is bound) the volume, mute and Back keys do
+    // nothing, down or up. These run before the window's own handling (which would change the volume).
+    // Back still goes to the back handlers: the lock overlay's ignores it, the PIN pad's closes the pad,
+    // and before binding [unboundBack] ignores it.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        if (locked && keyCode in LOCKED_KEYS) true else super.onKeyDown(keyCode, event)
+        if (keysSwallowed && keyCode in LOCKED_KEYS) true else super.onKeyDown(keyCode, event)
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (!locked || keyCode !in LOCKED_KEYS) return super.onKeyUp(keyCode, event)
+        if (!keysSwallowed || keyCode !in LOCKED_KEYS) return super.onKeyUp(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_BACK && !event.isCanceled) onBackPressedDispatcher.onBackPressed()
         return true
     }
 
-    private val locked: Boolean get() = service?.controller?.state?.value?.locked == true
+    /** Locked, or not yet known: the controller is the only one who knows, and it is not bound yet. */
+    private val keysSwallowed: Boolean get() = service?.controller?.state?.value?.locked ?: true
 
     override fun onDestroy() {
         unbindService(connection)

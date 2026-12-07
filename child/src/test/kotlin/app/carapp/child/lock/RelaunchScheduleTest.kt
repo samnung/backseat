@@ -19,10 +19,31 @@ class RelaunchScheduleTest {
     /** Virtual times at which the activity was started again. */
     private val relaunches = mutableListOf<Long>()
 
-    private fun TestScope.schedule(): RelaunchSchedule {
-        val schedule = RelaunchSchedule(backgroundScope, locked, relaunch = { relaunches += currentTime })
+    /** Virtual times and try counts at which the schedule reported that the app is still away. */
+    private val stillAway = mutableListOf<Pair<Long, Int>>()
+
+    private fun TestScope.schedule(screenOn: Boolean = true): RelaunchSchedule {
+        val schedule = RelaunchSchedule(
+            backgroundScope,
+            locked,
+            relaunch = { relaunches += currentTime },
+            onStillAway = { stillAway += currentTime to it },
+            screenOn = screenOn,
+        )
         runCurrent()
         return schedule
+    }
+
+    /** True when no timer is pending: running everything left does not move the virtual clock. */
+    private fun TestScope.noTimers(): Boolean {
+        val before = currentTime
+        testScheduler.advanceUntilIdle()
+        return currentTime == before
+    }
+
+    private fun TestScope.setLocked(value: Boolean) {
+        locked.value = value
+        runCurrent()
     }
 
     private fun TestScope.at(time: Long) {
@@ -76,14 +97,146 @@ class RelaunchScheduleTest {
         val schedule = schedule()
         schedule.activityLeft()
         at(1_000)
+        setLocked(false)
+        assertTrue(noTimers())
+        assertEquals(listOf(300L, 1_000L), relaunches)
+    }
+
+    @Test fun lockedWhileAwayBringsItBack() = runTest {
         locked.value = false
-        runCurrent()
+        val schedule = schedule()
+        schedule.activityLeft() // Recents, another app, or the shade, while unlocked
+        at(5_000)
+        setLocked(true)
+        at(5_299)
+        assertTrue(relaunches.isEmpty())
+        at(5_300)
+        at(6_000)
+        assertEquals(listOf(5_300L, 6_000L), relaunches)
+    }
+
+    @Test fun unlockedThenRelockedWhileAwayResumesRelaunching() = runTest {
+        val schedule = schedule()
+        schedule.activityLeft()
+        at(1_200)
+        setLocked(false)
+        at(3_000)
+        assertEquals(listOf(300L, 1_000L), relaunches)
+        setLocked(true)
+        at(3_300)
+        at(4_000)
+        assertEquals(listOf(300L, 1_000L, 3_300L, 4_000L), relaunches)
+    }
+
+    @Test fun awayWhileUnlockedCostsNothing() = runTest {
+        locked.value = false
+        val schedule = schedule()
+        schedule.activityLeft()
+        assertTrue(noTimers())
+        at(3_600_000)
+        assertTrue(relaunches.isEmpty())
+        assertTrue(stillAway.isEmpty())
+        setLocked(true)
+        at(3_600_299)
+        assertTrue(relaunches.isEmpty())
+        at(3_600_300)
+        assertEquals(listOf(3_600_300L), relaunches)
+    }
+
+    @Test fun backsOffAfterFiveTriesAndSaysSoOnce() = runTest {
+        val schedule = schedule()
+        schedule.activityLeft()
+        at(3_799)
+        assertEquals(listOf(300L, 1_000L, 1_700L, 2_400L, 3_100L), relaunches)
+        assertTrue(stillAway.isEmpty())
+        at(3_800)
+        assertEquals(listOf(3_800L to 5), stillAway)
+        at(8_099)
+        assertEquals(5, relaunches.size)
+        at(8_100)
+        at(13_100)
+        at(18_100)
+        assertEquals(listOf(300L, 1_000L, 1_700L, 2_400L, 3_100L, 8_100L, 13_100L, 18_100L), relaunches)
+        at(60_000)
+        assertEquals(1, stillAway.size)
+        assertEquals(16, relaunches.size) // 5 fast, then 8 100, 13 100, ... 58 100
+    }
+
+    @Test fun backOffStartsAgainWhenTheAppIsBackAndLeftAgain() = runTest {
+        val schedule = schedule()
+        schedule.activityLeft()
+        at(9_000) // in the slow phase
+        schedule.activityBack()
         at(10_000)
-        assertEquals(listOf(300L, 1_000L), relaunches)
-        // Locking again does not bring back the old schedule.
-        locked.value = true
+        relaunches.clear()
+        schedule.activityLeft()
+        at(10_300)
+        at(11_000)
+        assertEquals(listOf(10_300L, 11_000L), relaunches)
+        at(13_800)
+        assertEquals(listOf(3_800L to 5, 13_800L to 5), stillAway) // once for each time away
+    }
+
+    @Test fun lockArrivingWhileAwayStartsTheFastPhaseAgainWithoutASecondWarning() = runTest {
+        val schedule = schedule()
+        schedule.activityLeft()
+        at(9_000) // slow phase, warned at 3 800
+        setLocked(false)
+        at(9_500)
+        relaunches.clear()
+        setLocked(true)
+        at(9_800)
+        at(10_500)
+        assertEquals(listOf(9_800L, 10_500L), relaunches)
         at(20_000)
+        assertEquals(listOf(3_800L to 5), stillAway)
+    }
+
+    @Test fun screenOffPausesAndScreenOnStartsAgain() = runTest {
+        val schedule = schedule()
+        schedule.activityLeft()
+        at(1_200)
+        schedule.screenChanged(on = false)
+        runCurrent()
+        assertTrue(noTimers())
+        at(600_000)
         assertEquals(listOf(300L, 1_000L), relaunches)
+        schedule.screenChanged(on = true)
+        runCurrent()
+        at(600_299)
+        assertEquals(2, relaunches.size)
+        at(600_300)
+        at(601_000)
+        assertEquals(listOf(300L, 1_000L, 600_300L, 601_000L), relaunches)
+    }
+
+    @Test fun leftWhileTheScreenIsOffWaitsForIt() = runTest {
+        val schedule = schedule(screenOn = false)
+        schedule.activityLeft()
+        assertTrue(noTimers())
+        at(50_000)
+        assertTrue(relaunches.isEmpty())
+        schedule.screenChanged(on = true)
+        runCurrent()
+        at(50_300)
+        assertEquals(listOf(50_300L), relaunches)
+    }
+
+    @Test fun screenOnWhileUnlockedOrBackDoesNothing() = runTest {
+        locked.value = false
+        val schedule = schedule(screenOn = false)
+        schedule.activityLeft()
+        schedule.screenChanged(on = true)
+        runCurrent()
+        assertTrue(noTimers())
+        setLocked(true)
+        schedule.activityBack()
+        runCurrent()
+        schedule.screenChanged(on = false)
+        schedule.screenChanged(on = true)
+        runCurrent()
+        assertTrue(noTimers())
+        assertTrue(relaunches.isEmpty())
     }
 
     @Test fun toldTwiceGivesOneSchedule() = runTest {
