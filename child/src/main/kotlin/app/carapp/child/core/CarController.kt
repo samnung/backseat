@@ -1,0 +1,356 @@
+package app.carapp.child.core
+
+import app.carapp.child.library.LibraryBuilder
+import app.carapp.child.library.VideoFile
+import app.carapp.child.library.VideoSource
+import app.carapp.protocol.BRIGHTNESS_MAX
+import app.carapp.protocol.Command
+import app.carapp.protocol.LibraryResponse
+import app.carapp.protocol.PlayerState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The single owner of all player state.
+ *
+ * Commands, engine events, outside volume changes, position ticks and new scan results all go
+ * into one queue, and one coroutine in [scope] applies them strictly in arrival order. That
+ * coroutine is the only place where state changes, so nothing can interleave with a command.
+ */
+class CarController(
+    private val engine: PlayerEngine,
+    private val device: DeviceControls,
+    private val store: StateStore,
+    private val source: VideoSource,
+    private val scope: CoroutineScope,
+) {
+    private val _state = MutableStateFlow(PlayerState(volume = device.volume, volumeMax = device.volumeMax))
+    val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private val _wakeRequests = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    /** One item for each `Play`, `TogglePlay` and `PlayVideo`: the screen should turn on. */
+    val wakeRequests: SharedFlow<Unit> = _wakeRequests.asSharedFlow()
+
+    /** Everything that can change state. Only [process] consumes these. */
+    private sealed interface Input {
+        data class Cmd(val command: Command, val from: Source) : Input
+        data class Engine(val event: EngineEvent) : Input
+        data class VolumeChanged(val volume: Int) : Input
+        data object Tick : Input
+        data class Scanned(val files: List<VideoFile>, val applied: CompletableDeferred<Unit>) : Input
+    }
+
+    private val inbox = Channel<Input>(Channel.UNLIMITED)
+
+    /** Replaced as a whole, so [library] and [uriOf] can read it from any thread. */
+    @Volatile private var catalog = Catalog(emptyList())
+
+    // Owned by the processing coroutine.
+    private var ticker: Job? = null
+    private var ticksSinceSave = 0
+    /** What we last asked the engine for; [PlayerState.playing] is what the engine reports. */
+    private var playRequested = false
+
+    private val processor: Job
+
+    init {
+        // Subscribe before anything can be emitted, so no engine event is missed.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            engine.events.collect { inbox.trySend(Input.Engine(it)) }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            device.volumeChanges.collect { inbox.trySend(Input.VolumeChanged(it)) }
+        }
+        processor = scope.launch {
+            try {
+                for (input in inbox) process(input)
+            } finally {
+                inbox.close()
+                savePosition() // the controller is going away: keep the last few seconds
+            }
+        }
+    }
+
+    /** Queues [command]; never blocks and never throws. */
+    fun handle(command: Command, from: Source = Source.Remote) {
+        inbox.trySend(Input.Cmd(command, from))
+    }
+
+    /** Rescans and returns once the result is in effect; bumps `libraryRevision` when it differs. */
+    suspend fun refreshLibrary() {
+        val files = source.scan()
+        // A child of the processor, so it is cancelled (and this call ends) if the processor is gone.
+        val applied = CompletableDeferred<Unit>(parent = processor)
+        inbox.trySend(Input.Scanned(files, applied))
+        applied.await()
+    }
+
+    fun library(): LibraryResponse {
+        // State is published after the store is written, so the revision read here is never newer
+        // than the unplayable set read with it.
+        val revision = _state.value.libraryRevision
+        return LibraryBuilder.build(catalog.files, store.positions(), store.unplayable(), store.lastVideoId, revision)
+    }
+
+    fun uriOf(videoId: String): String? = catalog.byId[videoId]?.uri
+
+    // ---------------------------------------------------------------------------------------------
+    // Everything below runs only in the processing coroutine.
+
+    private fun process(input: Input) {
+        when (input) {
+            is Input.Cmd -> applyCommand(input.command)
+            is Input.Engine -> onEngineEvent(input.event)
+            is Input.VolumeChanged -> update { copy(volume = input.volume) }
+            Input.Tick -> onTick()
+            is Input.Scanned -> {
+                onScanned(input.files)
+                input.applied.complete(Unit)
+            }
+        }
+    }
+
+    private fun applyCommand(command: Command) {
+        when (command) {
+            Command.Play -> {
+                wake()
+                play()
+            }
+            Command.TogglePlay -> {
+                wake()
+                if (loaded != null && playRequested) pause() else play()
+            }
+            Command.Pause -> pause()
+            Command.Next -> next()
+            Command.Previous -> previous()
+            is Command.SeekTo -> seekTo(command.positionMs)
+            is Command.SeekBy -> if (loaded != null) seekTo(engine.positionMs + command.deltaMs)
+            is Command.PlayVideo -> {
+                wake()
+                switchTo(command.videoId)
+            }
+            is Command.VolumeStep -> {
+                val volume = (device.volume + command.delta).coerceIn(0, device.volumeMax)
+                device.setVolume(volume)
+                update { copy(volume = volume) }
+            }
+            is Command.BrightnessStep ->
+                update { copy(brightness = (brightness + command.delta).coerceIn(0, BRIGHTNESS_MAX)) }
+            // Tasks 11 and 13.
+            is Command.SetLock, is Command.SetSleep, is Command.SetCamera -> Unit
+        }
+    }
+
+    private fun onEngineEvent(event: EngineEvent) {
+        when (event) {
+            is EngineEvent.PlayingChanged -> {
+                playRequested = event.playing
+                if (event.playing) {
+                    startTicker()
+                } else {
+                    stopTicker()
+                    savePosition()
+                }
+                update { copy(playing = event.playing, positionMs = currentPosition()) }
+            }
+            EngineEvent.Ended -> {
+                val finished = loaded ?: return
+                store.setPosition(finished, 0)
+                advance(saveCurrent = false)
+            }
+            EngineEvent.Error -> {
+                val broken = loaded ?: return
+                store.markUnplayable(broken)
+                update { copy(libraryRevision = libraryRevision + 1) }
+                advance(saveCurrent = false)
+            }
+        }
+    }
+
+    private fun onTick() {
+        if (loaded == null || !_state.value.playing) return // a tick queued before the ticker stopped
+        if (++ticksSinceSave >= SAVE_EVERY_TICKS) {
+            ticksSinceSave = 0
+            savePosition()
+        }
+        update { copy(positionMs = engine.positionMs, durationMs = currentDuration()) }
+    }
+
+    private fun onScanned(files: List<VideoFile>) {
+        val next = Catalog(files)
+        if (next.byId == catalog.byId) return
+        catalog = next
+        update { copy(libraryRevision = libraryRevision + 1) }
+    }
+
+    // --- Playback ---
+
+    private val loaded: String? get() = _state.value.videoId
+
+    private fun play() {
+        if (loaded == null) {
+            store.lastVideoId?.let(::switchTo)
+            return
+        }
+        playRequested = true
+        engine.play()
+    }
+
+    private fun pause() {
+        if (loaded == null) return
+        savePosition()
+        playRequested = false
+        engine.pause()
+        update { copy(positionMs = engine.positionMs) }
+    }
+
+    private fun seekTo(ms: Long) {
+        if (loaded == null) return
+        val target = ms.coerceIn(0, currentDuration())
+        engine.seekTo(target)
+        update { copy(positionMs = target, durationMs = currentDuration()) }
+    }
+
+    private fun previous() {
+        val current = loaded ?: return
+        val previous = neighbour(current, step = -1)
+        if (engine.positionMs > RESTART_THRESHOLD_MS || previous == null) seekTo(0) else switchTo(previous)
+    }
+
+    private fun next() = advance(saveCurrent = true)
+
+    /** Moves on to the next playable video in the section, or stops on the library. */
+    private fun advance(saveCurrent: Boolean) {
+        val current = loaded ?: return
+        if (saveCurrent) savePosition()
+        val next = neighbour(current, step = 1)
+        if (next != null) load(next) else stopOnLibrary()
+    }
+
+    /** Saves the current video's position and plays [id], if it can be played. */
+    private fun switchTo(id: String) {
+        if (!isPlayable(id)) return
+        savePosition()
+        load(id)
+    }
+
+    /** Loads and plays [id] at its saved position. The caller has checked it is playable. */
+    private fun load(id: String) {
+        val file = catalog.byId.getValue(id)
+        val saved = store.position(id)
+        val nearEnd = file.durationMs > 0 && file.durationMs - saved <= NEAR_END_MS
+        val start = if (nearEnd || saved < 0) 0 else saved
+        engine.load(file.uri, start)
+        playRequested = true
+        engine.play()
+        store.lastVideoId = id
+        update {
+            copy(
+                videoId = id,
+                title = LibraryBuilder.title(file.displayName),
+                positionMs = start,
+                durationMs = file.durationMs,
+            )
+        }
+    }
+
+    private fun stopOnLibrary() {
+        stopTicker()
+        playRequested = false
+        engine.stop()
+        update { copy(videoId = null, title = null, positionMs = 0, durationMs = 0) }
+    }
+
+    private fun savePosition() {
+        val id = loaded ?: return
+        store.setPosition(id, engine.positionMs)
+    }
+
+    // --- Ticker ---
+
+    private fun startTicker() {
+        if (ticker != null) return
+        ticksSinceSave = 0
+        ticker = scope.launch {
+            while (true) {
+                delay(TICK_MS)
+                inbox.trySend(Input.Tick)
+            }
+        }
+    }
+
+    private fun stopTicker() {
+        ticker?.cancel()
+        ticker = null
+    }
+
+    // --- Library lookups ---
+
+    private fun isPlayable(id: String): Boolean {
+        val file = catalog.byId[id] ?: return false
+        return file.playable && file.uri.isNotBlank() && id !in store.unplayable()
+    }
+
+    /** The nearest playable video [step] places away in [id]'s section, in library order. */
+    private fun neighbour(id: String, step: Int): String? {
+        val order = catalog.sectionOrder[id] ?: return null
+        var i = order.indexOf(id) + step
+        while (i in order.indices) {
+            if (isPlayable(order[i])) return order[i]
+            i += step
+        }
+        return null
+    }
+
+    private fun currentPosition(): Long = if (loaded == null) 0 else engine.positionMs
+
+    private fun currentDuration(): Long {
+        val fromEngine = engine.durationMs
+        if (fromEngine > 0) return fromEngine
+        return loaded?.let { catalog.byId[it]?.durationMs } ?: 0
+    }
+
+    private inline fun update(change: PlayerState.() -> PlayerState) {
+        _state.value = _state.value.change()
+    }
+
+    private fun wake() {
+        _wakeRequests.tryEmit(Unit)
+    }
+
+    /** One scan result, indexed for lookups. */
+    private class Catalog(val files: List<VideoFile>) {
+        val byId: Map<String, VideoFile> = files.associateBy { it.id }
+
+        /** For each video id, the ids of its section in the order the library shows them. */
+        val sectionOrder: Map<String, List<String>> =
+            LibraryBuilder.build(files, emptyMap(), emptySet(), null, 0).sections
+                .flatMap { section ->
+                    val ids = section.videos.map { it.id }
+                    ids.map { it to ids }
+                }
+                .toMap()
+    }
+
+    private companion object {
+        const val TICK_MS = 1_000L
+        const val SAVE_EVERY_TICKS = 5
+        const val RESTART_THRESHOLD_MS = 3_000L
+        const val NEAR_END_MS = 10_000L
+    }
+}

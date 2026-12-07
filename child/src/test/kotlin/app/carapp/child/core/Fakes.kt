@@ -1,0 +1,107 @@
+package app.carapp.child.core
+
+import app.carapp.child.library.VideoFile
+import app.carapp.child.library.VideoSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+
+class FakeEngine : PlayerEngine {
+    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 64)
+    override val events: Flow<EngineEvent> = _events
+
+    override var positionMs: Long = 0
+    override var durationMs: Long = 0
+
+    var playing = false
+        private set
+    var loaded: Pair<String, Long>? = null
+        private set
+    var loadCount = 0
+        private set
+    var stopped = false
+        private set
+    val seeks = mutableListOf<Long>()
+
+    override fun load(uri: String, startMs: Long) {
+        loaded = uri to startMs
+        loadCount++
+        positionMs = startMs
+        stopped = false
+    }
+
+    override fun play() = setPlaying(true)
+    override fun pause() = setPlaying(false)
+
+    override fun seekTo(ms: Long) {
+        seeks += ms
+        positionMs = ms
+    }
+
+    override fun stop() {
+        stopped = true
+        setPlaying(false)
+    }
+
+    fun emit(event: EngineEvent) {
+        check(_events.tryEmit(event))
+    }
+
+    private fun setPlaying(value: Boolean) {
+        if (playing == value) return
+        playing = value
+        emit(EngineEvent.PlayingChanged(value))
+    }
+}
+
+class FakeDevice(volume: Int = 5, override val volumeMax: Int = 15) : DeviceControls {
+    private val _volumeChanges = MutableSharedFlow<Int>(extraBufferCapacity = 64)
+    override val volumeChanges: Flow<Int> = _volumeChanges
+
+    override var volume: Int = volume
+        private set
+
+    override fun setVolume(v: Int) {
+        volume = v
+    }
+
+    /** A change made outside the app, e.g. with the hardware buttons. */
+    fun emitVolume(v: Int) {
+        volume = v
+        check(_volumeChanges.tryEmit(v))
+    }
+}
+
+class FakeStore : StateStore {
+    private val positions = mutableMapOf<String, Long>()
+    private val unplayable = mutableSetOf<String>()
+
+    override fun position(id: String): Long = positions[id] ?: 0L
+    override fun setPosition(id: String, ms: Long) {
+        positions[id] = ms
+    }
+    override fun positions(): Map<String, Long> = positions.toMap()
+
+    override var lastVideoId: String? = null
+    override var locked: Boolean = false
+    override var pin: String? = null
+    override var useBackCamera: Boolean = false
+
+    override fun markUnplayable(id: String) {
+        unplayable += id
+    }
+    override fun unplayable(): Set<String> = unplayable.toSet()
+}
+
+class FakeSource(var files: List<VideoFile> = listOf(video("a"), video("b"), video("c"))) : VideoSource {
+    override suspend fun scan(): List<VideoFile> = files
+}
+
+/** A 60 s video with id [id], title [id] and uri "[id]-uri" in [section] ("" is the Movies root). */
+fun video(id: String, section: String = "", durationMs: Long = 60_000, playable: Boolean = true) = VideoFile(
+    id = id,
+    uri = "$id-uri",
+    relativePath = if (section.isEmpty()) "Movies/" else "Movies/$section/",
+    displayName = "$id.mp4",
+    durationMs = durationMs,
+    playable = playable,
+)
