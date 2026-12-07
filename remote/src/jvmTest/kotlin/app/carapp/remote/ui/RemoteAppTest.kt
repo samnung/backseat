@@ -37,7 +37,7 @@ class RemoteAppTest {
         }
         // The view model wants one thread: the compose test sets Main to its own dispatcher.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val vm = RemoteViewModel(connector, Discovery(connector, listOf("h")), FakeHostStore(), scope)
+        val vm = RemoteViewModel(connector, Discovery(connector, listOf("h")), FakeHostStore(), scope, silenceTimeoutMs = 3_600_000)
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
     }

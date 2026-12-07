@@ -650,4 +650,17 @@ class RemoteViewModelTest {
         runCurrent()
         assertEquals(ConnectionStatus.Connected, h.ui.status)
     }
+
+    @Test fun ladderAfterADropFromConnectedIs1s2s5s5s() = runTest {
+        val h = harness()
+        h.connect()
+        h.connector.openError = RuntimeException("refused") // from now on every attempt fails
+        h.link.close()
+        runCurrent()
+        val closedAt = currentTime
+        advanceTimeBy(20_000)
+        runCurrent()
+        val attempts = listOf(closedAt) + h.connector.openTimes.drop(1)
+        assertEquals(listOf(1_000L, 2_000L, 5_000L, 5_000L), attempts.zipWithNext { a, b -> b - a }.take(4))
+    }
 }

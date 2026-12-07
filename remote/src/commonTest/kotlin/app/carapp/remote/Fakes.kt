@@ -54,6 +54,12 @@ class FakeConnector : Connector {
     /** Hosts that answer a ping, after [pingLatencyMs]; the others time out. */
     var answering: Set<String> = emptySet()
     var pingLatencyMs = 0L
+
+    /** The answer of a host listed in [answering] is `true`; with this set, such hosts answer `false` after the latency. */
+    var answeringHostsSayNo = false
+
+    /** Set to make every ping hang until cancelled. */
+    var pingsHang = false
     val pinged = mutableListOf<String>()
 
     /** Set to make [open] throw. */
@@ -78,9 +84,10 @@ class FakeConnector : Connector {
     override suspend fun ping(host: String, timeoutMs: Long): Boolean {
         pinged += host
         pingError?.let { pingError = null; throw it }
+        if (pingsHang) awaitCancellation()
         if (host in answering) {
             delay(pingLatencyMs)
-            return true
+            return !answeringHostsSayNo
         }
         delay(timeoutMs)
         return false

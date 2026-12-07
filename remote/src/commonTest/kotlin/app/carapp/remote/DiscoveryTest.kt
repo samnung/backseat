@@ -63,4 +63,29 @@ class DiscoveryTest {
         assertEquals(1, connector.pinged.count { it == "172.20.10.4" })
         assertTrue(connector.pinged.size > 1)
     }
+
+    @Test fun rememberedHostCompletingAtTheEdgeOfTheHeadStartIsNeverLost() = runTest {
+        for (latency in listOf(699L, 700L, 701L)) {
+            for (says in listOf(true, false)) {
+                val connector = FakeConnector().apply {
+                    answering = setOf("172.20.10.4")
+                    pingLatencyMs = latency
+                    answeringHostsSayNo = !says
+                }
+                val before = currentTime
+                val found = Discovery(connector).find("172.20.10.4")
+                assertEquals(if (says) "172.20.10.4" else null, found, "latency $latency says $says")
+                assertTrue(currentTime - before <= 2_200, "latency $latency took ${currentTime - before} ms")
+            }
+        }
+    }
+
+    @Test fun findIsOverByTheBoundEvenIfNoPingEverCompletes() = runTest {
+        val connector = FakeConnector().apply { pingsHang = true }
+        assertNull(Discovery(connector).find("172.20.10.4"))
+        assertEquals(2_200, currentTime)
+        val before = currentTime
+        assertNull(Discovery(connector).find(null))
+        assertEquals(2_200, currentTime - before)
+    }
 }

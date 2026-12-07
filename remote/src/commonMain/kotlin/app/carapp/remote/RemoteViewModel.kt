@@ -94,6 +94,7 @@ class RemoteViewModel(
      */
     private suspend fun run() {
         var failed = 0
+        var waits = 0 // the ladder: 1 s, 2 s, then 5 s; a first State starts it over
         while (true) {
             val gotState = try {
                 val host = discovery.find(hostStore.lastHost)
@@ -103,7 +104,12 @@ class RemoteViewModel(
             } catch (e: Exception) {
                 false // whatever went wrong, it is one more failed attempt, never the end of retrying
             }
-            if (gotState) failed = 0 else failed++
+            if (gotState) {
+                failed = 0
+                waits = 0
+            } else {
+                failed++
+            }
             outbox = null
             _host.value = null
             _ui.update {
@@ -112,7 +118,7 @@ class RemoteViewModel(
                     player = null,
                 )
             }
-            delay(retryDelayMs(if (gotState) 0 else failed - 1))
+            delay(retryDelayMs(waits++))
         }
     }
 

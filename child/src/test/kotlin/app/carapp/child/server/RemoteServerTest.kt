@@ -470,24 +470,33 @@ class RemoteServerTest {
 
     @Test fun noHeartbeatWhileStatesKeepChanging() {
         val port = freePort()
-        val real = RemoteServer(controller, thumb = { null }, heartbeat = 400.milliseconds)
+        // 150 ms heartbeat, a change every 40 ms: a heartbeat that fired regardless of changes would
+        // add several duplicates over the 12 steps (about 500 ms).
+        val real = RemoteServer(controller, thumb = { null }, heartbeat = 150.milliseconds)
         real.start(port)
         var peer: Peer? = null
         try {
             peer = Peer(port)
-            peer.awaitVolume(5)
-            repeat(8) {
+            val steps = 8
+            val frames = mutableListOf<Int>() // the volume of every State frame, in arrival order
+            fun drain(waitMs: Long) {
+                while (true) {
+                    val text = peer.texts.poll(waitMs, TimeUnit.MILLISECONDS) ?: return
+                    frames += (Codec.decodeServerMessage(text) as ServerMessage.State).state.volume
+                }
+            }
+            drain(20) // the first frame (volume 5)
+            repeat(steps) {
                 peer.send(Command.VolumeStep(1))
-                Thread.sleep(50)
+                val until = System.nanoTime() + 40_000_000L
+                while (System.nanoTime() < until) drain(1)
             }
-            peer.awaitVolume(13)
-            // Changes came every 50 ms, far faster than 400 ms: nothing was repeated.
-            val volumes = mutableListOf<Int>()
-            while (true) {
-                val text = peer.texts.poll(100, TimeUnit.MILLISECONDS) ?: break
-                volumes += (Codec.decodeServerMessage(text) as ServerMessage.State).state.volume
-            }
-            assertEquals(volumes.distinct(), volumes.filterIndexed { i, v -> i == 0 || volumes[i - 1] != v })
+            drain(30)
+            assertEquals(5, frames.first())
+            assertEquals(5 + steps, frames.last())
+            // Every frame is a distinct state: no repeats at all while the state kept changing.
+            assertEquals("frames $frames", frames.distinct().size, frames.size)
+            assertTrue("frames $frames", frames.size <= steps + 1)
         } finally {
             peer?.close()
             real.stop()
