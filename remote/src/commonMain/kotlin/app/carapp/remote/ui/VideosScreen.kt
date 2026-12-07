@@ -18,7 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -49,6 +53,10 @@ import app.carapp.remote.RemoteUiState
 private val ROW_MIN_HEIGHT = 72.dp
 
 /**
+ * [onBack] is called after a row was tapped (the press that matters already sent `PlayVideo`);
+ * [onBackButton] when the Back button is pressed. The two differ only when the caller wants one
+ * haptic tick per press.
+ *
  * The library for when the car is stopped. [thumbs] is normally kept by the caller so decoded
  * thumbnails survive leaving and re-entering the screen; by default it lives as long as this screen.
  */
@@ -58,12 +66,13 @@ fun VideosScreen(
     thumb: suspend (String) -> ByteArray?,
     onCommand: (Command) -> Unit,
     onBack: () -> Unit,
+    onBackButton: () -> Unit = onBack,
     thumbs: Thumbs = rememberOwnThumbs(thumb),
 ) {
     val player = ui.player
     val sections = ui.library?.sections.orEmpty().filter { it.videos.isNotEmpty() }
-    Column(Modifier.fillMaxSize().background(Color.Black).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BigButton("btn_back", Modifier.fillMaxWidth(), "Back", onClick = onBack) { Label("Back", it, 28f) }
+    Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BigButton("btn_back", Modifier.fillMaxWidth().height(BUTTON_HEIGHT), "Back", onClick = onBackButton) { Label("Back", it, 28f) }
         if (player?.videoId != null) {
             SeekBar(player.positionMs, player.durationMs) { onCommand(Command.SeekTo(it)) }
         }
@@ -73,11 +82,12 @@ fun VideosScreen(
             }
         } else {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                sections.forEach { section ->
-                    item(key = "header_${section.name}") {
+                sections.forEachIndexed { sectionIndex, section ->
+                    item(key = "header_$sectionIndex") {
                         Label(section.name, Color(0xFFFFD54F), 22f, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     }
-                    items(section.videos, key = { it.id }) { video ->
+                    // Keys come from positions as well as ids, so duplicates sent by the Android cannot crash.
+                    itemsIndexed(section.videos, key = { index, video -> "row_${sectionIndex}_${index}_${video.id}" }) { _, video ->
                         VideoRow(video, thumbs) {
                             onCommand(Command.PlayVideo(video.id))
                             onBack()
@@ -151,6 +161,8 @@ private fun BasicTitle(title: String) {
 @Composable
 private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
     var dragged by remember { mutableStateOf<Float?>(null) }
+    val currentDuration by rememberUpdatedState(durationMs)
+    val currentOnSeek by rememberUpdatedState(onSeek)
     val fraction = dragged
         ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val shownMs = if (dragged != null) (fraction * durationMs).toLong() else positionMs
@@ -161,22 +173,25 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
                 .fillMaxHeight()
                 .testTag("seek_bar")
                 .semantics { contentDescription = "Seek bar" }
-                .pointerInput(durationMs) {
+                .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         fun at(x: Float) = (x / size.width).coerceIn(0f, 1f)
-                        dragged = at(down.position.x)
-                        var last = dragged!!
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            last = at(change.position.x)
-                            dragged = last
-                            change.consume()
-                            if (!change.pressed) break
+                        var last = at(down.position.x)
+                        dragged = last
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                last = at(change.position.x)
+                                dragged = last
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                        } finally {
+                            dragged = null // also when the gesture is cancelled, so the bar cannot stay stuck
                         }
-                        dragged = null
-                        if (durationMs > 0) onSeek((last * durationMs).toLong())
+                        if (currentDuration > 0) currentOnSeek((last * currentDuration).toLong())
                     }
                 },
             contentAlignment = Alignment.Center,

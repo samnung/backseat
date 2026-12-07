@@ -38,7 +38,8 @@ fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
             ui = ui,
             thumb = { vm.thumb(it) },
             onCommand = send,
-            onBack = { haptics.tick(); onVideos = false },
+            onBack = { onVideos = false }, // after a row tap: that press already ticked in `send`
+            onBackButton = { haptics.tick(); onVideos = false },
             thumbs = thumbs,
         )
     } else {

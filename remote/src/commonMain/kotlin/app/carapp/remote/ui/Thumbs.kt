@@ -12,23 +12,27 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
 /**
  * Thumbnails fetched through [fetch], decoded with Skia and kept (at most [capacity], least
- * recently used out first). One fetch per id at a time; the fetch survives its first caller going
+ * recently used out first). One fetch per id at a time, and at most [maxConcurrentFetches] in all; the fetch survives its first caller going
  * away. A missing or undecodable thumbnail is `null` and is not cached, so a later request tries again.
  * Make a new instance when the connected host changes.
  */
 class Thumbs(
     private val fetch: suspend (String) -> ByteArray?,
     private val capacity: Int = 100,
+    maxConcurrentFetches: Int = 4,
 ) {
     // All state below is touched only on [serial].
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + serial)
     private val cache = LinkedHashMap<String, ImageBitmap>()
+    private val fetchSlots = Semaphore(maxConcurrentFetches)
     private val inFlight = HashMap<String, Deferred<ImageBitmap?>>()
 
     suspend fun get(id: String): ImageBitmap? = withContext(serial) {
@@ -43,7 +47,7 @@ class Thumbs(
     private suspend fun load(id: String): ImageBitmap? {
         try {
             val bytes = try {
-                fetch(id)
+                fetchSlots.withPermit { fetch(id) }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 null

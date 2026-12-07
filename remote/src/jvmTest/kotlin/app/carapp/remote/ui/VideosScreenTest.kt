@@ -128,4 +128,27 @@ class VideosScreenTest {
         onNodeWithTag("seek_bar").performTouchInput { up() }
         onNodeWithText("0:10 / 1:40").assertExists() // back to what the Android reports
     }
+
+    @Test fun duplicateIdsAndSectionNamesDoNotCrashAndEveryRowWorks() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        val l = library(
+            "Animals" to listOf(video("a", "First a"), video("a", "Second a")),
+            "Animals" to listOf(video("a", "Third a")),
+        )
+        setContent { Box(size) { VideosScreen(connected(library = l), { null }, { sent += it }, {}) } }
+        val rows = onAllNodesWithTag("video_row_a")
+        assertEquals(3, rows.fetchSemanticsNodes().size)
+        for (i in 0..2) rows[i].performClick()
+        assertEquals<List<Command>>(List(3) { Command.PlayVideo("a") }, sent)
+    }
+
+    @Test fun backButtonGoesBackAndRowTapUsesOnBack() = runComposeUiTest {
+        var back = 0
+        var button = 0
+        setContent { Box(size) { VideosScreen(connected(library = lib), { null }, {}, { back++ }, { button++ }) } }
+        onNodeWithTag("btn_back").performClick()
+        assertEquals(0 to 1, back to button)
+        onNodeWithTag("video_row_a").performClick()
+        assertEquals(1 to 1, back to button)
+    }
 }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -30,11 +29,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val BUTTON_HEIGHT = 88.dp
+internal val BUTTON_MIN_HEIGHT = 72.dp
 internal val ButtonFill = Color(0xFF2A2A2A)
 internal val ButtonBorder = Color.White
-
-/** Every button label is at least this big. */
-internal val LABEL_SP = 20.sp
 
 @Composable
 internal fun Label(text: String, color: Color = Color.White, size: Float = 20f, bold: Boolean = true, modifier: Modifier = Modifier) {
@@ -70,7 +67,6 @@ internal fun BigButton(
     val contentColor = if (on) Color.Black else Color.White
     Box(
         modifier = modifier
-            .heightIn(min = BUTTON_HEIGHT)
             .alpha(if (enabled) 1f else 0.35f)
             .background(if (on) Color.White else ButtonFill, shape)
             .border(BorderStroke(3.dp, ButtonBorder), shape)

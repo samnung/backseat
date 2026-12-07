@@ -76,4 +76,19 @@ class ThumbsTest {
         assertEquals(1, calls.get())
         thumbs.close()
     }
+
+    @Test fun atMostFourFetchesAtATime() = runBlocking {
+        val now = AtomicInteger()
+        val peak = AtomicInteger()
+        val thumbs = Thumbs(fetch = {
+            val n = now.incrementAndGet()
+            peak.updateAndGet { maxOf(it, n) }
+            delay(100)
+            now.decrementAndGet()
+            png
+        })
+        (1..10).map { async { thumbs.get("v$it") } }.awaitAll().forEach { assertNotNull(it) }
+        assertEquals(4, peak.get())
+        thumbs.close()
+    }
 }

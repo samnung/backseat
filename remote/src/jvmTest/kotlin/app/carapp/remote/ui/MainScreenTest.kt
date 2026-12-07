@@ -17,15 +17,22 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import app.carapp.protocol.Command
 import app.carapp.protocol.SEEK_STEP_MS
 import app.carapp.remote.ConnectionStatus
 import app.carapp.remote.RemoteUiState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class MainScreenTest {
@@ -67,7 +74,7 @@ class MainScreenTest {
         }
     }
 
-    @Test fun lockOffSleepOffCameraOffIsUndoneWhenOn() = runComposeUiTest {
+    @Test fun pressingWhenOnSendsTheOppositeCommand() = runComposeUiTest {
         val sent = mutableListOf<Command>()
         setContent {
             Box(portrait) { MainScreen(connected(playing(locked = true, sleeping = true, cameraOn = true)), null, { sent += it }, {}) }
@@ -167,8 +174,49 @@ class MainScreenTest {
         onNodeWithText("Farm animals 03").assertExists()
     }
 
-    @Test fun everyControlIsShownInPortraitAndLandscape() = runComposeUiTest {
-        for ((w, h) in listOf(390 to 844, 844 to 390, 360 to 640)) {
+    private val iphoneSizes = listOf(
+        Triple(393, 759, true), Triple(734, 372, false), Triple(375, 647, true), Triple(667, 375, false),
+    )
+
+    @Test fun everyControlLiesFullyInsideTheWindowAndNeverScrollsOnIphoneSizes() = runComposeUiTest {
+        for ((w, h, portraitSize) in iphoneSizes) {
+            for (status in listOf(null, ConnectionStatus.NotConnected)) {
+                val ui = if (status == null) connected() else RemoteUiState(status)
+                setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
+                val root = onNodeWithTag("root").getBoundsInRoot()
+                val tags = ALL_MAIN_TAGS + listOfNotNull("status_line".takeIf { status != null })
+                val heights = mutableListOf<Float>()
+                for (tag in tags) {
+                    val b = onNodeWithTag(tag).getBoundsInRoot()
+                    val where = "$tag at ${w}x$h status=$status: $b in $root"
+                    assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, where)
+                    if (tag.startsWith("btn_")) {
+                        heights += b.height.value
+                        // 88 dp where the window allows: portrait without a status line. Never below 72.
+                        val floor = if (portraitSize && status == null) 88.dp else 72.dp
+                        assertTrue(b.height >= floor, "$tag is ${b.height}, floor $floor ($where)")
+                    }
+                }
+                val top = onNodeWithTag("top_area").getBoundsInRoot()
+                assertTrue(top.height >= 56.dp, "top area ${top.height} at ${w}x$h")
+            }
+        }
+    }
+
+    @Test fun aVerticalSwipeStartingOnAButtonMovesNothing() = runComposeUiTest {
+        for ((w, h, _) in iphoneSizes) {
+            setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(connected(), null, {}, {}) } }
+            for (tag in listOf("btn_vol_up", "btn_prev", "btn_videos")) {
+                val before = onNodeWithTag(tag).getBoundsInRoot()
+                onNodeWithTag(tag).performTouchInput { swipeUp() }
+                onNodeWithTag(tag).performTouchInput { swipeDown() }
+                assertEquals(before, onNodeWithTag(tag).getBoundsInRoot(), "$tag moved at ${w}x$h")
+            }
+        }
+    }
+
+    @Test fun everyControlIsShownInADesktopWindowToo() = runComposeUiTest {
+        for ((w, h) in listOf(390 to 844, 844 to 390)) {
             setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(connected(), null, {}, {}) } }
             for (tag in ALL_MAIN_TAGS) onNodeWithTag(tag).assertIsDisplayed()
         }
@@ -180,8 +228,8 @@ class MainScreenTest {
         for (tag in ALL_MAIN_TAGS) onNodeWithTag(tag).assertIsDisplayed()
     }
 
-    @Test fun targetsAreBigInBothOrientations() = runComposeUiTest {
-        for ((w, h) in listOf(390 to 844, 844 to 390)) {
+    @Test fun targetsAreAtLeast88dpInATallWindow() = runComposeUiTest {
+        for ((w, h) in listOf(390 to 844)) {
             setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(connected(), null, {}, {}) } }
             for (tag in ALL_MAIN_TAGS.filter { it.startsWith("btn_") }) onNodeWithTag(tag).assertHeightIsAtLeast(88.dp)
         }

@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +49,7 @@ private val GAP = 8.dp
 private val PAD = 8.dp
 private val PROGRESS_HEIGHT = 56.dp
 private val STATUS_HEIGHT = 40.dp
-private val MIN_TOP_AREA = 120.dp
+private val MIN_TOP_AREA = 56.dp
 private const val ROWS = 5 // seek, volume, brightness, navigation, Videos
 
 /** `m:ss`, or `h:mm:ss` from one hour. */
@@ -76,8 +80,9 @@ fun MainScreen(
     val player = ui.player.takeIf { connected }
     val status = statusText(ui.status)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
         val landscape = maxWidth > maxHeight
+        val statusExtra = if (status != null) STATUS_HEIGHT + GAP else 0.dp
 
         val top: @Composable (Modifier) -> Unit = { modifier ->
             TopAreaBox(
@@ -88,39 +93,55 @@ fun MainScreen(
                 modifier = modifier,
             )
         }
-        val videos: @Composable () -> Unit = {
-            BigButton("btn_videos", Modifier.fillMaxWidth(), enabled = connected, onClick = onVideos) {
+        val videos: @Composable (Dp) -> Unit = { rowHeight ->
+            BigButton("btn_videos", Modifier.fillMaxWidth().height(rowHeight), enabled = connected, onClick = onVideos) {
                 Label("Videos", it, size = 28f)
             }
         }
 
         if (landscape) {
-            Row(Modifier.fillMaxSize().padding(PAD), horizontalArrangement = Arrangement.spacedBy(PAD)) {
+            // Four control rows share the height; they shrink (88 -> 72 dp) rather than scroll.
+            val fit = (maxHeight - PAD * 2 - GAP * 3) / 4
+            val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
+            val needsScroll = fit < BUTTON_MIN_HEIGHT
+            Row(
+                Modifier.fillMaxWidth()
+                    .then(
+                        if (needsScroll) {
+                            Modifier.verticalScroll(rememberScrollState()).height(rowHeight * 4 + GAP * 3 + PAD * 2)
+                        } else Modifier.fillMaxHeight(),
+                    )
+                    .padding(PAD),
+                horizontalArrangement = Arrangement.spacedBy(PAD),
+            ) {
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GAP)) {
-                    top(Modifier.weight(1f).fillMaxWidth())
+                    top(Modifier.weight(1f).heightIn(min = MIN_TOP_AREA).fillMaxWidth())
                     ProgressBar(player?.positionMs, player?.durationMs)
                     if (status != null) StatusLine(status)
-                    videos()
+                    videos(rowHeight)
                 }
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(GAP),
-                ) { Controls(player, onCommand) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                    Controls(player, onCommand, rowHeight)
+                }
             }
         } else {
-            // The top area takes what the controls leave, so nothing overlaps; a very short window scrolls.
-            val fixed = PAD * 2 + PROGRESS_HEIGHT + BUTTON_HEIGHT * ROWS + GAP * ROWS +
-                if (status != null) STATUS_HEIGHT + GAP else 0.dp
-            val topHeight: Dp = (maxHeight - fixed).coerceAtLeast(MIN_TOP_AREA)
+            // Five rows (four of controls, Videos) share what the progress bar and status leave, keeping
+            // MIN_TOP_AREA for the top area; they shrink (88 -> 72 dp) rather than scroll.
+            val fixed = PAD * 2 + PROGRESS_HEIGHT + GAP * 6 + statusExtra + MIN_TOP_AREA
+            val fit = (maxHeight - fixed) / ROWS
+            val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
+            val needsScroll = fit < BUTTON_MIN_HEIGHT
+            val topHeight: Dp = maxHeight - (fixed - MIN_TOP_AREA) - rowHeight * ROWS
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PAD),
+                Modifier.fillMaxSize().then(if (needsScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .padding(PAD),
                 verticalArrangement = Arrangement.spacedBy(GAP),
             ) {
-                top(Modifier.fillMaxWidth().height(topHeight))
+                top(Modifier.fillMaxWidth().height(topHeight.coerceAtLeast(MIN_TOP_AREA)))
                 ProgressBar(player?.positionMs, player?.durationMs)
                 if (status != null) StatusLine(status)
-                Controls(player, onCommand)
-                videos()
+                Controls(player, onCommand, rowHeight)
+                videos(rowHeight)
             }
         }
     }
@@ -128,39 +149,39 @@ fun MainScreen(
 
 /** Four rows of controls (seek, volume, brightness, navigation); emitted into the caller's column. */
 @Composable
-private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit) {
+private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit, rowHeight: Dp) {
     val enabled = player != null
     val loaded = player?.videoId != null
     val gap = Arrangement.spacedBy(GAP)
 
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
-        BigButton("btn_back10", Modifier.weight(1f), "Back 10 seconds", enabled && loaded,
+    Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
+        BigButton("btn_back10", Modifier.weight(1f).fillMaxHeight(), "Back 10 seconds", enabled && loaded,
             onClick = { onCommand(Command.SeekBy(-SEEK_STEP_MS)) }) { Label("−10", it, 28f) }
-        BigButton("btn_playpause", Modifier.weight(1.4f), if (player?.playing == true) "Pause" else "Play",
+        BigButton("btn_playpause", Modifier.weight(1.4f).fillMaxHeight(), if (player?.playing == true) "Pause" else "Play",
             enabled && loaded, onClick = { onCommand(Command.TogglePlay) }) {
             GlyphIcon(if (player?.playing == true) Glyph.Pause else Glyph.Play, it)
         }
-        BigButton("btn_fwd10", Modifier.weight(1f), "Forward 10 seconds", enabled && loaded,
+        BigButton("btn_fwd10", Modifier.weight(1f).fillMaxHeight(), "Forward 10 seconds", enabled && loaded,
             onClick = { onCommand(Command.SeekBy(SEEK_STEP_MS)) }) { Label("+10", it, 28f) }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
+    Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
         StepRow("vol", "Vol", enabled, player?.let { "${it.volume} / ${it.volumeMax}" },
             down = { onCommand(Command.VolumeStep(-1)) }, up = { onCommand(Command.VolumeStep(1)) })
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
+    Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
         StepRow("bright", "Light", enabled, player?.let { "${it.brightness} / $BRIGHTNESS_MAX" },
             down = { onCommand(Command.BrightnessStep(-1)) }, up = { onCommand(Command.BrightnessStep(1)) })
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
-        BigButton("btn_prev", Modifier.weight(1f), "Previous video", enabled && loaded,
+    Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
+        BigButton("btn_prev", Modifier.weight(1f).fillMaxHeight(), "Previous video", enabled && loaded,
             onClick = { onCommand(Command.Previous) }) { GlyphIcon(Glyph.Previous, it) }
-        BigButton("btn_next", Modifier.weight(1f), "Next video", enabled && loaded,
+        BigButton("btn_next", Modifier.weight(1f).fillMaxHeight(), "Next video", enabled && loaded,
             onClick = { onCommand(Command.Next) }) { GlyphIcon(Glyph.Next, it) }
         val locked = player?.locked == true
-        BigButton("btn_lock", Modifier.weight(1f), if (locked) "Lock on" else "Lock off", enabled, filled = locked,
+        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled, filled = locked,
             onClick = { player?.let { onCommand(Command.SetLock(!it.locked)) } }) { Label("Lock", it) }
         val sleeping = player?.sleeping == true
-        BigButton("btn_sleep", Modifier.weight(1f), if (sleeping) "Sleep on" else "Sleep off", enabled, filled = sleeping,
+        BigButton("btn_sleep", Modifier.weight(1f).fillMaxHeight(), if (sleeping) "Sleep on" else "Sleep off", enabled, filled = sleeping,
             onClick = { player?.let { onCommand(Command.SetSleep(!it.sleeping)) } }) { Label("Sleep", it) }
     }
 }
@@ -175,14 +196,14 @@ private fun RowScope.StepRow(
     down: () -> Unit,
     up: () -> Unit,
 ) {
-    BigButton("btn_${key}_down", Modifier.weight(1f), "$name down", enabled, onClick = down) { Label("−", it, 40f) }
-    Box(Modifier.weight(1.3f).height(BUTTON_HEIGHT), contentAlignment = Alignment.Center) {
+    BigButton("btn_${key}_down", Modifier.weight(1f).fillMaxHeight(), "$name down", enabled, onClick = down) { Label("−", it, 40f) }
+    Box(Modifier.weight(1.3f).fillMaxHeight(), contentAlignment = Alignment.Center) {
         Column(Modifier.testTag("level_$key").semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
             Label(name, Color.White, 20f, bold = false)
             Label(level ?: "–", Color.White, 32f)
         }
     }
-    BigButton("btn_${key}_up", Modifier.weight(1f), "$name up", enabled, onClick = up) { Label("+", it, 40f) }
+    BigButton("btn_${key}_up", Modifier.weight(1f).fillMaxHeight(), "$name up", enabled, onClick = up) { Label("+", it, 40f) }
 }
 
 @Composable

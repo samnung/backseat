@@ -35,7 +35,8 @@ class RemoteAppTest {
             answering = setOf("h")
             libraryResult = library("Animals" to listOf(video("a"), video("x", playable = false)))
         }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // The view model wants one thread: the compose test sets Main to its own dispatcher.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val vm = RemoteViewModel(connector, Discovery(connector, listOf("h")), FakeHostStore(), scope)
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
@@ -73,7 +74,7 @@ class RemoteAppTest {
         waitUntil(timeoutMillis = 5_000) { rig.link.sent.isNotEmpty() }
         assertEquals(listOf<Command>(Command.PlayVideo("a")), rig.link.sent.toList())
         onNodeWithTag("btn_videos").assertExists() // back on the main screen
-        assertEquals(3, rig.haptics.ticks) // Videos, the row, and the return
+        assertEquals(2, rig.haptics.ticks) // one per press: Videos, then the row
         rig.vm.stop(); rig.scope.cancel()
     }
 
@@ -87,6 +88,28 @@ class RemoteAppTest {
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount("btn_videos") == 1 }
         onNodeWithTag("status_line").assertExists()
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun aNewConnectionStartsWithAnEmptyThumbnailCache() = runComposeUiTest {
+        val rig = Rig()
+        rig.connector.thumbResult = pngBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.size == 1 }
+        onNodeWithTag("btn_back").performClick()
+        onNodeWithTag("btn_videos").performClick()
+        waitForIdle()
+        assertEquals(1, rig.connector.thumbCalls.size) // kept while the same connection lives
+        onNodeWithTag("btn_back").performClick()
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitUntil(timeoutMillis = 15_000) { rig.connector.links.size == 2 }
+        rig.link.push(playing())
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.size == 2 }
         rig.vm.stop(); rig.scope.cancel()
     }
 
