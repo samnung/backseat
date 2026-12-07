@@ -7,25 +7,28 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 
 /**
- * Loads byte results per key with a fallback, and remembers the outcome.
+ * Loads byte results per key through a chain of stages, and remembers the outcome.
  *
  * - At most one load per key runs at a time; callers asking for a key already being loaded wait for that load.
- * - [primary] is tried first; if it throws or returns null, [fallback] is tried.
- * - A result is kept in memory (least recently used dropped beyond [maxBytes]); a key for which both
- *   fail is remembered as failed and not tried again, and [onFailed] is called once for it.
+ * - The [stages] are tried in order; a stage that throws or returns null passes on to the next.
+ * - A result is kept in memory (least recently used dropped beyond [maxBytes]); a key for which every
+ *   stage fails is remembered as failed and not tried again, and [onFailed] is called once for it.
  *
  * Loads run in [scope], not in the caller, so a caller that goes away does not cancel a load others wait for.
  */
 class OnceLoader<S>(
     private val scope: CoroutineScope,
     private val maxBytes: Int,
-    private val primary: suspend (S) -> ByteArray?,
-    private val fallback: suspend (S) -> ByteArray?,
-    /** [primary] failed and [fallback] produced the result; [error] is what [primary] threw, if anything. */
-    private val onFallback: (key: String, error: Throwable?) -> Unit = { _, _ -> },
-    /** Both failed; called once per key. [errors] holds what they threw. */
+    private val stages: List<suspend (S) -> ByteArray?>,
+    /** Stage [stage] (counted from 0, so at least 1) produced the result after the earlier ones failed with [errors]. */
+    private val onFallback: (key: String, stage: Int, errors: List<Throwable>) -> Unit = { _, _, _ -> },
+    /** Every stage failed; called once per key. [errors] holds what they threw. */
     private val onFailed: (key: String, errors: List<Throwable>) -> Unit = { _, _ -> },
 ) {
+    init {
+        require(stages.isNotEmpty()) { "at least one stage" }
+    }
+
     // All guarded by `this`.
     private val results = LinkedHashMap<String, ByteArray>(16, 0.75f, true) // access order: eldest = least recent
     private var resultBytes = 0
@@ -48,10 +51,12 @@ class OnceLoader<S>(
         var result: ByteArray? = null
         var finished = false // false if the load was cancelled: then nothing is remembered
         try {
-            result = attempt(primary, source, errors)
-            if (result == null) {
-                result = attempt(fallback, source, errors)
-                if (result != null) onFallback(key, errors.firstOrNull())
+            for ((index, stage) in stages.withIndex()) {
+                result = attempt(stage, source, errors)
+                if (result != null) {
+                    if (index > 0) onFallback(key, index, errors.toList())
+                    break
+                }
             }
             finished = true
         } finally {
@@ -64,9 +69,9 @@ class OnceLoader<S>(
         return result
     }
 
-    private suspend fun attempt(source: suspend (S) -> ByteArray?, value: S, errors: MutableList<Throwable>): ByteArray? =
+    private suspend fun attempt(stage: suspend (S) -> ByteArray?, value: S, errors: MutableList<Throwable>): ByteArray? =
         try {
-            source(value)
+            stage(value)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

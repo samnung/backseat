@@ -18,20 +18,24 @@ import java.io.ByteArrayOutputStream
  * Video thumbnails as JPEG bytes, [WIDTH] px wide, cached in memory. Used by the library grid and
  * served to the remote, so it deals in bytes only.
  *
- * The platform's thumbnail is tried first; when it fails (some phones cannot decode their own
- * thumbnail for some files), a frame is taken from the video itself.
+ * Three stages, each tried when the one before fails: the platform's thumbnail; a frame taken
+ * with the platform's MediaMetadataRetriever; a frame taken with Media3, the stack that plays the
+ * videos (the platform cannot read some files that play fine, e.g. H.264 stored as `avc3`).
  */
 class Thumbnails(private val context: Context, private val controller: CarController) {
 
     // At most two thumbnails are made at a time, so a full grid does not swamp the IO pool.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
 
+    private val media3 = Media3Frames(context)
+
     private val loader = OnceLoader<String>(
         scope = scope,
         maxBytes = CACHE_BYTES,
-        primary = ::fromPlatform,
-        fallback = ::fromFrame,
-        onFallback = { key, error -> Log.i(TAG, "platform thumbnail failed for $key, used a frame instead: $error") },
+        stages = listOf({ fromPlatform(it) }, { fromRetriever(it) }, { fromMedia3(it) }),
+        onFallback = { key, stage, errors ->
+            Log.i(TAG, "thumbnail for $key from ${STAGES[stage]} after: ${errors.joinToString()}")
+        },
         onFailed = { key, errors -> Log.w(TAG, "no thumbnail for $key: ${errors.joinToString()}") },
     )
 
@@ -48,13 +52,12 @@ class Thumbnails(private val context: Context, private val controller: CarContro
     private fun fromPlatform(uri: String): ByteArray? =
         encode(context.contentResolver.loadThumbnail(uri.toUri(), Size(WIDTH, WIDTH), null))
 
-    /** A frame a little way into the video: the very first frame is often black. */
-    private fun fromFrame(uri: String): ByteArray? {
+    /** A frame a little way into the video, taken by the platform. */
+    private fun fromRetriever(uri: String): ByteArray? {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri.toUri())
-            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-            val atMs = (durationMs / 10).coerceIn(0, FRAME_AT_MOST_MS)
+            val atMs = thumbnailFrameAtMs(retriever.durationMs())
             val frame = retriever.getScaledFrameAtTime(
                 atMs * 1_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, WIDTH, WIDTH,
             ) ?: return null
@@ -63,6 +66,26 @@ class Thumbnails(private val context: Context, private val controller: CarContro
             retriever.release()
         }
     }
+
+    /** A frame a little way into the video, taken by Media3. */
+    private suspend fun fromMedia3(uri: String): ByteArray? =
+        encode(media3.frame(uri, thumbnailFrameAtMs(durationOf(uri))))
+
+    /** The duration from the file's metadata, which the platform reads even where it cannot decode; 0 if unknown. */
+    private fun durationOf(uri: String): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri.toUri())
+            retriever.durationMs()
+        } catch (e: Exception) {
+            0
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun MediaMetadataRetriever.durationMs(): Long =
+        extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
 
     /** Scales [bitmap] to [WIDTH] px wide and encodes it as JPEG; recycles it. Null if encoding fails. */
     private fun encode(bitmap: Bitmap): ByteArray? {
@@ -85,6 +108,6 @@ class Thumbnails(private val context: Context, private val controller: CarContro
         const val WIDTH = 320
         const val QUALITY = 80
         const val CACHE_BYTES = 8 * 1024 * 1024
-        const val FRAME_AT_MOST_MS = 10_000L
+        val STAGES = listOf("platform thumbnail", "MediaMetadataRetriever frame", "Media3 frame")
     }
 }

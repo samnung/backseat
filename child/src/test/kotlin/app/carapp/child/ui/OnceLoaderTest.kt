@@ -17,84 +17,98 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class OnceLoaderTest {
 
-    private var primaryCalls = 0
-    private var fallbackCalls = 0
-    private val fallbacks = mutableListOf<Pair<String, Throwable?>>()
+    /** How often each stage ran. */
+    private val calls = IntArray(3)
+    private val fallbacks = mutableListOf<Triple<String, Int, List<Throwable>>>()
     private val failures = mutableListOf<Pair<String, List<Throwable>>>()
 
     private fun TestScope.loader(
         maxBytes: Int = 1_000,
-        primary: suspend (String) -> ByteArray?,
-        fallback: suspend (String) -> ByteArray? = { null },
+        first: suspend (String) -> ByteArray?,
+        second: suspend (String) -> ByteArray? = { null },
+        third: suspend (String) -> ByteArray? = { null },
     ) = OnceLoader<String>(
         scope = backgroundScope,
         maxBytes = maxBytes,
-        primary = { primaryCalls++; primary(it) },
-        fallback = { fallbackCalls++; fallback(it) },
-        onFallback = { key, error -> fallbacks += key to error },
+        stages = listOf(
+            { calls[0]++; first(it) },
+            { calls[1]++; second(it) },
+            { calls[2]++; third(it) },
+        ),
+        onFallback = { key, stage, errors -> fallbacks += Triple(key, stage, errors) },
         onFailed = { key, errors -> failures += key to errors },
     )
 
     @Test fun twoConcurrentRequestsLoadOnceAndBothGetTheResult() = runTest {
         val gate = CompletableDeferred<ByteArray>()
-        val loader = loader(primary = { gate.await() })
-        val first = async { loader.get("a", "a-uri") }
-        val second = async { loader.get("a", "a-uri") }
+        val loader = loader(first = { gate.await() })
+        val one = async { loader.get("a", "a-uri") }
+        val two = async { loader.get("a", "a-uri") }
         runCurrent()
-        assertEquals(1, primaryCalls)
+        assertEquals(1, calls[0])
         val bytes = byteArrayOf(1, 2, 3)
         gate.complete(bytes)
-        assertSame(bytes, first.await())
-        assertSame(bytes, second.await())
-        assertEquals(1, primaryCalls)
+        assertSame(bytes, one.await())
+        assertSame(bytes, two.await())
+        assertEquals(1, calls[0])
     }
 
     @Test fun aResultIsKeptAndNotLoadedAgain() = runTest {
-        val loader = loader(primary = { byteArrayOf(7) })
+        val loader = loader(first = { byteArrayOf(7) })
         loader.get("a", "a-uri")
         assertArrayEquals(byteArrayOf(7), loader.get("a", "a-uri"))
-        assertEquals(1, primaryCalls)
+        assertEquals(listOf(1, 0, 0), calls.toList())
+        assertTrue(fallbacks.isEmpty())
     }
 
-    @Test fun aThrowingPrimaryFallsThroughToTheFallback() = runTest {
+    @Test fun aThrowingFirstStageFallsThroughToTheSecond() = runTest {
         val broken = IOException("Failed to create image decoder")
-        val loader = loader(primary = { throw broken }, fallback = { byteArrayOf(9) })
+        val loader = loader(first = { throw broken }, second = { byteArrayOf(9) })
         assertArrayEquals(byteArrayOf(9), loader.get("a", "a-uri"))
-        assertEquals(1, fallbackCalls)
-        assertEquals(listOf("a" to broken), fallbacks)
+        assertEquals(listOf(1, 1, 0), calls.toList())
+        assertEquals(listOf(Triple("a", 1, listOf<Throwable>(broken))), fallbacks)
         assertTrue(failures.isEmpty())
         assertArrayEquals(byteArrayOf(9), loader.get("a", "a-uri"))
-        assertEquals(1, primaryCalls)
-        assertEquals(1, fallbackCalls)
+        assertEquals(listOf(1, 1, 0), calls.toList())
     }
 
-    @Test fun aPrimaryWithNoResultFallsThroughToTheFallback() = runTest {
-        val loader = loader(primary = { null }, fallback = { byteArrayOf(4) })
+    @Test fun aFirstStageWithNoResultFallsThroughToTheSecond() = runTest {
+        val loader = loader(first = { null }, second = { byteArrayOf(4) })
         assertArrayEquals(byteArrayOf(4), loader.get("a", "a-uri"))
-        assertEquals(listOf<Pair<String, Throwable?>>("a" to null), fallbacks)
+        assertEquals(listOf(Triple("a", 1, emptyList<Throwable>())), fallbacks)
     }
 
-    @Test fun bothFailingGivesNullOnceAndIsNotTriedAgain() = runTest {
-        val first = IOException("primary")
-        val second = IllegalStateException("fallback")
-        val loader = loader(primary = { throw first }, fallback = { throw second })
+    @Test fun theFirstTwoFailingFallsThroughToTheThird() = runTest {
+        val one = IOException("platform")
+        val loader = loader(first = { throw one }, second = { null }, third = { byteArrayOf(8) })
+        assertArrayEquals(byteArrayOf(8), loader.get("a", "a-uri"))
+        assertEquals(listOf(1, 1, 1), calls.toList())
+        assertEquals(listOf(Triple("a", 2, listOf<Throwable>(one))), fallbacks)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun allFailingGivesNullOnceAndIsNotTriedAgain() = runTest {
+        val one = IOException("platform")
+        val two = IllegalStateException("retriever")
+        val three = IOException("extractor timed out")
+        val loader = loader(first = { throw one }, second = { throw two }, third = { throw three })
         assertNull(loader.get("a", "a-uri"))
         assertNull(loader.get("a", "a-uri"))
         assertNull(loader.get("a", "a-uri"))
-        assertEquals(1, primaryCalls)
-        assertEquals(1, fallbackCalls)
-        assertEquals(listOf("a" to listOf<Throwable>(first, second)), failures)
+        assertEquals(listOf(1, 1, 1), calls.toList())
+        assertEquals(listOf("a" to listOf<Throwable>(one, two, three)), failures)
+        assertTrue(fallbacks.isEmpty())
     }
 
     @Test fun aFailureOfOneKeyDoesNotAffectAnother() = runTest {
-        val loader = loader(primary = { uri -> if (uri == "bad-uri") null else byteArrayOf(1) })
+        val loader = loader(first = { uri -> if (uri == "bad-uri") null else byteArrayOf(1) })
         assertNull(loader.get("bad", "bad-uri"))
         assertArrayEquals(byteArrayOf(1), loader.get("good", "good-uri"))
     }
 
     @Test fun aCallerThatGoesAwayDoesNotCancelTheLoadForOthers() = runTest {
         val gate = CompletableDeferred<ByteArray>()
-        val loader = loader(primary = { gate.await() })
+        val loader = loader(first = { gate.await() })
         val leaving = async { loader.get("a", "a-uri") }
         val staying = async { loader.get("a", "a-uri") }
         runCurrent()
@@ -102,19 +116,19 @@ class OnceLoaderTest {
         runCurrent()
         gate.complete(byteArrayOf(5))
         assertArrayEquals(byteArrayOf(5), staying.await())
-        assertEquals(1, primaryCalls)
+        assertEquals(1, calls[0])
     }
 
     @Test fun leastRecentlyUsedResultsAreDroppedBeyondTheLimit() = runTest {
-        val loader = loader(maxBytes = 10, primary = { ByteArray(4) })
+        val loader = loader(maxBytes = 10, first = { ByteArray(4) })
         loader.get("a", "a-uri")
         loader.get("b", "b-uri")
         loader.get("a", "a-uri") // a is now the most recent
         loader.get("c", "c-uri") // 12 bytes: b goes
-        assertEquals(3, primaryCalls)
+        assertEquals(3, calls[0])
         loader.get("a", "a-uri")
-        assertEquals(3, primaryCalls)
+        assertEquals(3, calls[0])
         loader.get("b", "b-uri")
-        assertEquals(4, primaryCalls)
+        assertEquals(4, calls[0])
     }
 }
