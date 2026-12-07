@@ -1,0 +1,2 @@
+// Copy to Local.xcconfig (not committed). The owner fills in the Apple team id for device builds.
+DEVELOPMENT_TEAM =
