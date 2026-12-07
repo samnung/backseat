@@ -6,6 +6,8 @@ import app.carapp.protocol.PlayerState
 import app.carapp.protocol.ServerMessage
 import app.carapp.remote.net.Connector
 import app.carapp.remote.net.Link
+import app.carapp.remote.net.ServiceBrowser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -55,8 +57,14 @@ class FakeConnector : Connector {
     var answering: Set<String> = emptySet()
     var pingLatencyMs = 0L
 
+    /** Per-host answer times, overriding [pingLatencyMs] for the hosts listed. */
+    var latencyOf: Map<String, Long> = emptyMap()
+
     /** The answer of a host listed in [answering] is `true`; with this set, such hosts answer `false` after the latency. */
     var answeringHostsSayNo = false
+
+    /** Hosts listed in [answering] that answer `false` (refuse) after their latency. */
+    var sayingNo: Set<String> = emptySet()
 
     /** Set to make every ping hang until cancelled. */
     var pingsHang = false
@@ -86,8 +94,8 @@ class FakeConnector : Connector {
         pingError?.let { pingError = null; throw it }
         if (pingsHang) awaitCancellation()
         if (host in answering) {
-            delay(pingLatencyMs)
-            return !answeringHostsSayNo
+            delay(latencyOf[host] ?: pingLatencyMs)
+            return !answeringHostsSayNo && host !in sayingNo
         }
         delay(timeoutMs)
         return false
@@ -113,6 +121,47 @@ class FakeConnector : Connector {
     }
 
     override fun camera(host: String): Flow<ByteArray> = emptyFlow()
+}
+
+/**
+ * Emits each of [found] at its time (ms after collection started), then ends as [end] says.
+ * Records when it was collected and whether the collection was cancelled.
+ */
+class FakeServiceBrowser(
+    private val found: List<Pair<Long, String>> = emptyList(),
+    private val end: End = End.Hang,
+    private val clock: () -> Long = { 0L },
+) : ServiceBrowser {
+    enum class End { Complete, Hang, Throw }
+
+    val collectedAt = mutableListOf<Long>()
+    var collecting = false
+        private set
+    var cancellations = 0
+        private set
+
+    override fun browse(): Flow<String> = flow {
+        collectedAt += clock()
+        collecting = true
+        try {
+            var now = 0L
+            for ((at, host) in found) {
+                delay(at - now)
+                now = at
+                emit(host)
+            }
+            when (end) {
+                End.Complete -> Unit
+                End.Hang -> awaitCancellation()
+                End.Throw -> throw IllegalStateException("browse failed")
+            }
+        } catch (e: CancellationException) {
+            cancellations++
+            throw e
+        } finally {
+            collecting = false
+        }
+    }
 }
 
 class FakeHostStore(override var lastHost: String? = null) : HostStore

@@ -25,7 +25,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connects to the child's phone on your hotspot.</string>
+	<string>Connects to the child's phone on your hotspot or Wi-Fi.</string>
 	<key>NSBonjourServices</key>
 	<array><string>_carapp._tcp</string></array>
 	<key>NSAppTransportSecurity</key>

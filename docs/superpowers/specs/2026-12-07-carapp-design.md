@@ -388,3 +388,11 @@ Still assumed, to be confirmed when reading this:
 - Both iPhones are in the same Family Sharing group.
 - Whether wireless CarPlay is used on the driver's iPhone is unknown; the
   connection test covers it either way.
+
+## Amendment 2026-12-07: any shared Wi-Fi
+
+The owner asked for the remote to work on any Wi-Fi both phones share, not only the hotspot.
+On such a network the remote finds the player by its Bonjour name (`carapp`, `_carapp._tcp`).
+The hotspot path is unchanged: remembered address first, then the sweep of the hotspot range.
+Anyone on the same Wi-Fi who runs the remote can control the player, as there is no pairing; the
+owner accepted this for the hotspot, and it now holds for the home Wi-Fi too.

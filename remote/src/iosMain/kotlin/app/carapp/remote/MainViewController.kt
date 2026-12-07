@@ -4,6 +4,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.window.ComposeUIViewController
 import app.carapp.remote.net.Discovery
 import app.carapp.remote.net.KtorConnector
+import app.carapp.remote.net.NoServiceBrowser
 import app.carapp.remote.ui.RemoteApp
 import io.ktor.client.engine.darwin.Darwin
 import kotlinx.coroutines.CoroutineScope
@@ -27,8 +28,10 @@ import platform.UIKit.UIViewController
 fun MainViewController(): UIViewController {
     val connector = KtorConnector(Darwin.create())
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    val hosts = discoveryHosts(NSProcessInfo.processInfo.environment["CARAPP_HOST"] as? String)
-    val vm = RemoteViewModel(connector, Discovery(connector, hosts), UserDefaultsHostStore(), scope)
+    val override = NSProcessInfo.processInfo.environment["CARAPP_HOST"] as? String
+    val browser = if (override.isNullOrBlank()) BonjourBrowser() else NoServiceBrowser // the override is the only host
+    val discovery = Discovery(connector, discoveryHosts(override), browser)
+    val vm = RemoteViewModel(connector, discovery, UserDefaultsHostStore(), scope)
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 

@@ -471,14 +471,14 @@ class RemoteViewModelTest {
         assertEquals(listOf(ANDROID), h.connector.pinged)
     }
 
-    @Test fun staleRememberedHostFallsBackToTheSweepAfter700ms() = runTest {
+    @Test fun staleRememberedHostFallsBackToTheSweepAfter150ms() = runTest {
         val h = harness(lastHost = "172.20.10.9")
         h.vm.start()
-        advanceTimeBy(699)
+        advanceTimeBy(149)
         assertEquals(0, h.connector.opened.size)
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf(700L), h.connector.openTimes)
+        assertEquals(listOf(150L), h.connector.openTimes)
         assertEquals(listOf(ANDROID), h.connector.opened)
     }
 
