@@ -1,0 +1,64 @@
+package app.carapp.remote
+
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.window.ComposeUIViewController
+import app.carapp.remote.net.Discovery
+import app.carapp.remote.net.KtorConnector
+import app.carapp.remote.ui.RemoteApp
+import io.ktor.client.engine.darwin.Darwin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import platform.Foundation.NSLog
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSProcessInfo
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationState
+import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIViewController
+
+/**
+ * One view model for the life of this view controller, confined to the main thread. It runs only
+ * while the app is active: every time the app comes to the front it connects afresh.
+ */
+fun MainViewController(): UIViewController {
+    val connector = KtorConnector(Darwin.create())
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val hosts = discoveryHosts(NSProcessInfo.processInfo.environment["CARAPP_HOST"] as? String)
+    val vm = RemoteViewModel(connector, Discovery(connector, hosts), UserDefaultsHostStore(), scope)
+    val keepAwake = IdleTimerKeepAwake()
+    val haptics = MediumHaptics()
+
+    fun activate() {
+        NSLog("carapp: active, start")
+        keepAwake.set(true)
+        vm.start()
+    }
+
+    fun deactivate() {
+        NSLog("carapp: resign, stop")
+        vm.stop()
+        keepAwake.set(false)
+    }
+
+    return ComposeUIViewController {
+        DisposableEffect(Unit) {
+            val center = NSNotificationCenter.defaultCenter
+            val main = NSOperationQueue.mainQueue
+            val becameActive = center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, main) { activate() }
+            val willResign = center.addObserverForName(UIApplicationWillResignActiveNotification, null, main) { deactivate() }
+            if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) activate()
+            onDispose {
+                center.removeObserver(becameActive)
+                center.removeObserver(willResign)
+                deactivate()
+                scope.cancel()
+                connector.close()
+            }
+        }
+        RemoteApp(vm, haptics)
+    }
+}

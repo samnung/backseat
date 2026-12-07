@@ -1,0 +1,41 @@
+name: iosApp
+options:
+  deploymentTarget:
+    iOS: "18.0"
+configs:
+  Debug: debug
+  Release: release
+configFiles:
+  Debug: Local.xcconfig
+  Release: Local.xcconfig
+targets:
+  iosApp:
+    type: application
+    platform: iOS
+    sources: [iosApp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.carapp.remote
+        INFOPLIST_FILE: iosApp/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64 # the Remote framework is built for arm64 simulators only
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../remote/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -framework Remote"
+    preBuildScripts:
+      - name: Build Remote framework
+        script: |
+          cd "$SRCROOT/.." && ./gradlew :remote:embedAndSignAppleFrameworkForXcode
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/../remote/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)/Remote.framework
+schemes:
+  iosApp:
+    build:
+      targets:
+        iosApp: all
+    run:
+      config: Debug
