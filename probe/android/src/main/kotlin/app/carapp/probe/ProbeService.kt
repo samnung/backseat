@@ -14,7 +14,9 @@ import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import io.ktor.server.application.ApplicationCallPipeline
@@ -44,6 +46,8 @@ class ProbeService : Service() {
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var registeredTxt: Pair<String, String>? = null
     private var wantedTxt: Pair<String, String>? = null
+    private var unregistering = false
+    private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,7 +62,7 @@ class ProbeService : Service() {
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
-        connectivity.registerNetworkCallback(request, networkCallback)
+        connectivity.registerNetworkCallback(request, networkCallback, main)
         ProbeLog.append("service started")
     }
 
@@ -66,7 +70,8 @@ class ProbeService : Service() {
 
     override fun onDestroy() {
         connectivity.unregisterNetworkCallback(networkCallback)
-        unregisterBonjour()
+        wantedTxt = null
+        syncBonjour()
         server?.stop(100, 500)
         wifiLock?.release()
         wakeLock?.release()
@@ -86,9 +91,11 @@ class ProbeService : Service() {
         startForeground(1, notification)
     }
 
+    // FULL_HIGH_PERF is deprecated but is the only mode that holds with the screen off.
+    @Suppress("DEPRECATION")
     private fun acquireLocks() {
         val wifi = getSystemService(Context.WIFI_SERVICE) as WifiManager
-        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "carapp:probe").apply { acquire() }
+        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "carapp:probe").apply { acquire() }
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "carapp:probe").apply { acquire() }
     }
@@ -128,7 +135,7 @@ class ProbeService : Service() {
             ProbeLog.append("wifi lost")
             ProbeState.wifi.value = WifiInfoState()
             wantedTxt = null
-            unregisterBonjour()
+            syncBonjour()
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -149,14 +156,28 @@ class ProbeService : Service() {
     /** Address without the "%scope" suffix. */
     private fun Inet6Address.bare(): String = hostAddress.orEmpty().substringBefore('%')
 
+    // All Bonjour state below is touched on the main thread only: the network callback is
+    // registered with [main], and NSD callbacks (which arrive on an NSD thread) are posted to it.
     private fun syncBonjour() {
-        val wanted = wantedTxt ?: return
-        if (registrationListener != null) {
-            // Already registered (or registering): replace only if the TXT record changed.
-            if (registeredTxt == wanted) return
-            unregisterBonjour()
-            return // onServiceUnregistered calls syncBonjour again
+        val wanted = wantedTxt
+        val current = registrationListener
+        if (current != null) {
+            if (unregistering) return // onServiceUnregistered calls syncBonjour again
+            if (wanted != null && registeredTxt == wanted) return
+            unregistering = true
+            ProbeLog.append("bonjour unregistering")
+            try {
+                nsd.unregisterService(current)
+            } catch (e: IllegalArgumentException) {
+                ProbeLog.append("bonjour unregister error: $e")
+                registrationListener = null
+                registeredTxt = null
+                unregistering = false
+                syncBonjour()
+            }
+            return
         }
+        if (wanted == null) return
         val info = NsdServiceInfo().apply {
             serviceName = SERVICE_NAME
             serviceType = SERVICE_TYPE
@@ -166,41 +187,48 @@ class ProbeService : Service() {
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {
-                ProbeLog.append("bonjour registered as ${info.serviceName} v6=${wanted.first} ll=${wanted.second}")
+                main.post {
+                    ProbeLog.append("bonjour registered as '${info.serviceName}' v6=${wanted.first} ll=${wanted.second}")
+                }
             }
 
             override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                ProbeLog.append("bonjour registration failed: $errorCode")
-                if (registrationListener === this) {
-                    registrationListener = null
-                    registeredTxt = null
+                main.post {
+                    ProbeLog.append("bonjour registration failed, error code $errorCode")
+                    if (registrationListener === this) {
+                        registrationListener = null
+                        registeredTxt = null
+                    }
                 }
             }
 
             override fun onServiceUnregistered(info: NsdServiceInfo) {
-                ProbeLog.append("bonjour unregistered")
-                // A newer address set may have arrived while unregistering.
-                if (registrationListener == null) syncBonjour()
+                main.post {
+                    ProbeLog.append("bonjour unregistered '${info.serviceName}'")
+                    if (registrationListener === this) {
+                        registrationListener = null
+                        registeredTxt = null
+                        unregistering = false
+                        syncBonjour() // a newer address set may have arrived meanwhile
+                    }
+                }
             }
 
             override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                ProbeLog.append("bonjour unregistration failed: $errorCode")
+                main.post {
+                    ProbeLog.append("bonjour unregistration failed, error code $errorCode")
+                    if (registrationListener === this) {
+                        registrationListener = null
+                        registeredTxt = null
+                        unregistering = false
+                        syncBonjour()
+                    }
+                }
             }
         }
         registrationListener = listener
         registeredTxt = wanted
+        ProbeLog.append("bonjour registering v6=${wanted.first} ll=${wanted.second}")
         nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
-    }
-
-    private fun unregisterBonjour() {
-        val listener = registrationListener ?: return
-        registrationListener = null
-        registeredTxt = null
-        try {
-            nsd.unregisterService(listener)
-        } catch (e: IllegalArgumentException) {
-            // Registration never completed; nothing to undo.
-            if (wantedTxt != null) syncBonjour()
-        }
     }
 }
