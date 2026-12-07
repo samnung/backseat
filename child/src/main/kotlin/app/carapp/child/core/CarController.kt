@@ -154,6 +154,7 @@ class CarController(
                 if (loaded != null && playRequested) pause() else play()
             }
             Command.Pause -> pause()
+            Command.Stop -> stop()
             Command.Next -> next()
             Command.Previous -> previous()
             is Command.SeekTo -> seekTo(command.positionMs)
@@ -238,6 +239,13 @@ class CarController(
         playRequested = false
         engine.pause()
         update { copy(positionMs = engine.positionMs) }
+    }
+
+    /** Back to the library; `lastVideoId` is kept, so the video shows under Continue and `Play` resumes it. */
+    private fun stop() {
+        if (loaded == null) return
+        savePosition()
+        stopOnLibrary()
     }
 
     private fun seekTo(ms: Long) {

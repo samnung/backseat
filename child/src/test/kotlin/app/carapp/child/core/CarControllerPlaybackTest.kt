@@ -205,6 +205,39 @@ class CarControllerPlaybackTest {
         assertFalse(controller.state.value.playing)
     }
 
+    // --- Stop ---
+
+    @Test fun stopSavesPositionAndShowsLibrary() = runTest {
+        val controller = playing("a")
+        engine.positionMs = 12_000
+        send(controller, Command.Stop)
+        assertNull(controller.state.value.videoId)
+        assertFalse(controller.state.value.playing)
+        assertTrue(engine.stopped)
+        assertEquals(12_000L, store.position("a"))
+        assertEquals("a", store.lastVideoId)
+    }
+
+    @Test fun stopWithNothingLoadedDoesNothing() = runTest {
+        val controller = controller()
+        val before = controller.state.value
+        send(controller, Command.Stop)
+        assertEquals(before, controller.state.value)
+        assertFalse(engine.stopped)
+        assertNull(engine.loaded)
+        assertTrue(engine.seeks.isEmpty())
+        assertTrue(store.positions().isEmpty())
+    }
+
+    @Test fun playAfterStopResumesTheSameVideo() = runTest {
+        val controller = playing("a")
+        engine.positionMs = 12_000
+        send(controller, Command.Stop, Command.Play)
+        assertEquals("a", controller.state.value.videoId)
+        assertEquals("a-uri" to 12_000L, engine.loaded)
+        assertTrue(controller.state.value.playing)
+    }
+
     // --- Seeking ---
 
     @Test fun seekByClamps() = runTest {

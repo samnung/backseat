@@ -12,6 +12,9 @@ sealed interface Command {
     @Serializable @SerialName("Next") data object Next : Command
     @Serializable @SerialName("Previous") data object Previous : Command
 
+    /** Saves the position of the loaded video and returns to the library; nothing loaded: ignored. */
+    @Serializable @SerialName("Stop") data object Stop : Command
+
     @Serializable @SerialName("SeekTo") data class SeekTo(val positionMs: Long) : Command
     @Serializable @SerialName("SeekBy") data class SeekBy(val deltaMs: Long) : Command
     @Serializable @SerialName("PlayVideo") data class PlayVideo(val videoId: String) : Command

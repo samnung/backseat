@@ -8,7 +8,7 @@ import kotlin.test.assertNull
 class CodecTest {
     @Test fun everyCommandRoundTrips() {
         listOf(
-            Command.Play, Command.Pause, Command.TogglePlay, Command.Next, Command.Previous,
+            Command.Play, Command.Pause, Command.TogglePlay, Command.Next, Command.Previous, Command.Stop,
             Command.SeekTo(12_000), Command.SeekBy(-SEEK_STEP_MS), Command.PlayVideo("abc"),
             Command.VolumeStep(1), Command.BrightnessStep(-1),
             Command.SetLock(true), Command.SetSleep(true), Command.SetCamera(false),
