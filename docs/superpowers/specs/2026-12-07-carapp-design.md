@@ -94,8 +94,10 @@ The app has failed, even if it technically works, if:
   **[reported by owner]** Whether wireless CarPlay is in use on that iPhone is
   not known; the connection test is run with the car set up as on a normal
   trip.
-- **The phones.** Child: Samsung Galaxy Note 10 on the last OS Samsung offers
-  for it (Android 12). **[decided]** Samsung's battery management is known for
+- **The phones.** Child: Samsung Galaxy Note 20 (SM-N980F) on Android 13
+  (One UI 5.1), read from the phone itself on 2026-12-07. The owner had said
+  "Note 10"; the rest of this document and the plan still call it that.
+  Samsung's battery management is known for
   stopping apps in the background, which bears on staying reachable with the
   screen off. Parents: two iPhones, the second an iPhone 15. A paid Apple
   developer account is available for installing on both. **[decided]**
@@ -349,8 +351,8 @@ and did not object when this was proposed]**
 
 - Libraries, module layout, port numbers, message format details.
 - Exact discovery method(s), guided by the connection test.
-- Minimum OS versions. The Android target is exactly the Note 10 on
-  Android 12; nothing older needs supporting. For iOS, whatever the two
+- Minimum OS versions. The Android target is exactly the child's phone
+  (Galaxy Note 20, Android 13); nothing older needs supporting. For iOS, whatever the two
   iPhones currently run.
 - Step sizes for volume and brightness.
 - Visual styling. Keep it plain: dark, high contrast, large type. The child's
