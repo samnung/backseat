@@ -124,7 +124,8 @@ private fun Overlay(state: PlayerState, send: (Command) -> Unit) {
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.45f))
             .windowInsetsPadding(WindowInsets.displayCutout)
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            // The dimmed background covers the whole screen; the controls keep clear of the sides.
+            .padding(horizontal = LocalSideInset.current, vertical = 16.dp),
     ) {
         Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
             ControlButton(R.drawable.ic_arrow_back, R.string.back_to_library, 64.dp) { send(Command.Stop) }

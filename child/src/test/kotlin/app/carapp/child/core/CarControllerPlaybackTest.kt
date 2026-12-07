@@ -209,6 +209,8 @@ class CarControllerPlaybackTest {
 
     @Test fun stopSavesPositionAndShowsLibrary() = runTest {
         val controller = playing("a")
+        var wakes = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.wakeRequests.collect { wakes++ } }
         engine.positionMs = 12_000
         send(controller, Command.Stop)
         assertNull(controller.state.value.videoId)
@@ -216,6 +218,7 @@ class CarControllerPlaybackTest {
         assertTrue(engine.stopped)
         assertEquals(12_000L, store.position("a"))
         assertEquals("a", store.lastVideoId)
+        assertEquals(0, wakes)
     }
 
     @Test fun stopWithNothingLoadedDoesNothing() = runTest {

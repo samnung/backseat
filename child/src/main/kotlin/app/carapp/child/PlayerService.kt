@@ -35,6 +35,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +50,9 @@ class PlayerService : Service() {
         val exoPlayer: ExoPlayer get() = engine.player
         val thumbnails: Thumbnails get() = this@PlayerService.thumbnails
 
+        /** False until the first library scan has been applied, so the screen can wait instead of showing "empty". */
+        val libraryLoaded: StateFlow<Boolean> get() = this@PlayerService.libraryLoaded
+
         /** Rescans the video library soon. */
         fun rescan() = this@PlayerService.rescan()
     }
@@ -60,6 +65,7 @@ class PlayerService : Service() {
     private lateinit var controller: CarController
     private lateinit var thumbnails: Thumbnails
     private var rescanJob: Job? = null
+    private val libraryLoaded = MutableStateFlow(false)
     private var server: RemoteServer? = null
     private var serverJob: Job? = null
     private var nsd: Nsd? = null
@@ -84,13 +90,21 @@ class PlayerService : Service() {
         )
         thumbnails = Thumbnails(this, controller)
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
-        scope.launch { controller.refreshLibrary() }
+        scope.launch {
+            controller.refreshLibrary()
+            libraryLoaded.value = true
+        }
         acquireLocks()
         startServer()
         nsd = Nsd(this).also { it.start() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Every start (from startForegroundService, or a sticky restart) must go foreground; if
+        // onCreate could not (a restart from the background), this is where it catches up.
+        startInForeground()
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent): IBinder = binder
 
@@ -102,7 +116,8 @@ class PlayerService : Service() {
         runBlocking { serverJob?.cancelAndJoin() }
         server?.stop()
         scope.cancel()
-        engine.release()
+        if (::engine.isInitialized) engine.release() // onCreate may have failed before creating it
+        if (::thumbnails.isInitialized) thumbnails.close()
         wifiLock?.release()
         wakeLock?.release()
         super.onDestroy()
@@ -163,8 +178,9 @@ class PlayerService : Service() {
         try {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } catch (e: ForegroundServiceStartNotAllowedException) {
-            // A restart from the background may not go foreground; the service still runs, and the
-            // activity starts it again in the foreground the next time it opens.
+            // A restart from the background may not go foreground. The service still runs, and the
+            // next startForegroundService (when the activity opens) reaches onStartCommand, which
+            // calls this again.
             Log.e(TAG, "cannot start in the foreground", e)
         }
     }

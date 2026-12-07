@@ -2,6 +2,7 @@ package app.carapp.child.store
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import app.carapp.child.core.StateStore
 
 /**
@@ -44,11 +45,8 @@ class PrefsStateStore(context: Context) : StateStore {
 
     override fun unplayable(): Set<String> = prefs.getStringSet(UNPLAYABLE, null)?.toSet() ?: emptySet()
 
-    private inline fun write(change: SharedPreferences.Editor.() -> Unit) {
-        val editor = prefs.edit()
-        editor.change()
-        editor.apply() // asynchronous disk write
-    }
+    /** `commit = false`: `apply()`, an asynchronous disk write. */
+    private inline fun write(change: SharedPreferences.Editor.() -> Unit) = prefs.edit(commit = false, action = change)
 
     private companion object {
         const val FILE = "carapp_state"

@@ -19,9 +19,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,7 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import app.carapp.child.core.Source
+import app.carapp.child.ui.DefaultSideInset
 import app.carapp.child.ui.LibraryScreen
+import app.carapp.child.ui.LocalSideInset
 import app.carapp.child.ui.PlayerScreen
 import app.carapp.protocol.BRIGHTNESS_MAX
 import app.carapp.protocol.Command
@@ -58,7 +62,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // Whatever the answer, the library is rescanned: a granted video permission fills it, a denied
-    // one leaves the empty state; a denied notification permission changes nothing.
+    // one leaves the empty state. Notifications are not asked for: playback does not need them.
     private val permissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { service?.rescan() }
 
@@ -79,8 +83,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    service?.let { Screens(it) }
+                CompositionLocalProvider(LocalSideInset provides DefaultSideInset) {
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        service?.let { Screens(it) }
+                    }
                 }
             }
         }
@@ -110,7 +116,7 @@ class MainActivity : ComponentActivity() {
 
     private fun wantedPermissions(): List<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            listOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.POST_NOTIFICATIONS)
+            listOf(Manifest.permission.READ_MEDIA_VIDEO)
         } else {
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
@@ -133,14 +139,21 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Held here, not in the library branch, so going into a video and back keeps the last
+        // library on screen (no blank frame) and keeps the grid's scroll position.
+        val loaded by service.libraryLoaded.collectAsState()
+        val showingLibrary = state.videoId == null
+        // Read again when the library changes and whenever it is shown again: Continue and positions
+        // move on without a revision change. Nothing is read until the first scan is in, so a cold
+        // start does not flash the empty text.
+        val library by produceState<LibraryResponse?>(null, loaded, state.libraryRevision, showingLibrary) {
+            if (loaded) value = withContext(Dispatchers.Default) { controller.library() }
+        }
+        val gridState = rememberLazyGridState()
+
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
-        if (state.videoId == null) {
-            // Read again whenever the library is shown or changes: Continue and positions move on
-            // without a revision change.
-            val library by produceState<LibraryResponse?>(null, state.libraryRevision) {
-                value = withContext(Dispatchers.Default) { controller.library() }
-            }
-            library?.let { LibraryScreen(it, service.thumbnails, onPlay = { id -> send(Command.PlayVideo(id)) }) }
+        if (showingLibrary) {
+            library?.let { LibraryScreen(it, service.thumbnails, gridState, onPlay = { id -> send(Command.PlayVideo(id)) }) }
         } else {
             PlayerScreen(state, service.exoPlayer, send)
         }

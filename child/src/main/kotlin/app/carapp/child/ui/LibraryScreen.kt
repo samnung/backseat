@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,8 +48,11 @@ import kotlinx.coroutines.withContext
 
 /** The video grid: `Continue` first, then one section per folder. Unplayable videos are greyed out. */
 @Composable
-fun LibraryScreen(library: LibraryResponse, thumbnails: Thumbnails, onPlay: (String) -> Unit) {
-    val modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
+fun LibraryScreen(library: LibraryResponse, thumbnails: Thumbnails, gridState: LazyGridState, onPlay: (String) -> Unit) {
+    val modifier = Modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.displayCutout)
+        .padding(horizontal = LocalSideInset.current)
     if (library.sections.all { it.videos.isEmpty() }) {
         Box(modifier.padding(32.dp), contentAlignment = Alignment.Center) {
             Text(
@@ -65,8 +69,9 @@ fun LibraryScreen(library: LibraryResponse, thumbnails: Thumbnails, onPlay: (Str
     }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = TILE_MIN_WIDTH),
+        state = gridState,
         modifier = modifier,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
