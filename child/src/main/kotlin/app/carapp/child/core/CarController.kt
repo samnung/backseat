@@ -7,6 +7,7 @@ import app.carapp.protocol.BRIGHTNESS_MAX
 import app.carapp.protocol.Command
 import app.carapp.protocol.LibraryResponse
 import app.carapp.protocol.PlayerState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,6 +36,8 @@ class CarController(
     private val store: StateStore,
     private val source: VideoSource,
     private val scope: CoroutineScope,
+    /** Receives anything an engine, device or store call throws; the controller carries on. */
+    private val onError: (Throwable) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(PlayerState(volume = device.volume, volumeMax = device.volumeMax))
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -61,6 +64,8 @@ class CarController(
     @Volatile private var catalog = Catalog(emptyList())
 
     // Owned by the processing coroutine.
+    /** The uri passed to the engine for the loaded video; engine events for any other uri are stale. */
+    private var loadedUri: String? = null
     private var ticker: Job? = null
     private var ticksSinceSave = 0
     /** What we last asked the engine for; [PlayerState.playing] is what the engine reports. */
@@ -78,10 +83,10 @@ class CarController(
         }
         processor = scope.launch {
             try {
-                for (input in inbox) process(input)
+                for (input in inbox) reportingErrors { process(input) }
             } finally {
                 inbox.close()
-                savePosition() // the controller is going away: keep the last few seconds
+                reportingErrors { savePosition() } // the controller is going away: keep the last few seconds
             }
         }
     }
@@ -118,10 +123,23 @@ class CarController(
             is Input.Engine -> onEngineEvent(input.event)
             is Input.VolumeChanged -> update { copy(volume = input.volume) }
             Input.Tick -> onTick()
-            is Input.Scanned -> {
-                onScanned(input.files)
-                input.applied.complete(Unit)
-            }
+            is Input.Scanned ->
+                try {
+                    onScanned(input.files)
+                } finally {
+                    input.applied.complete(Unit) // never leave refreshLibrary() waiting
+                }
+        }
+    }
+
+    /** Runs [block]; an exception (other than cancellation) goes to [onError] instead of ending the processor. */
+    private inline fun reportingErrors(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onError(e)
         }
     }
 
@@ -168,13 +186,13 @@ class CarController(
                 }
                 update { copy(playing = event.playing, positionMs = currentPosition()) }
             }
-            EngineEvent.Ended -> {
-                val finished = loaded ?: return
+            is EngineEvent.Ended -> {
+                val finished = loadedFrom(event.uri) ?: return
                 store.setPosition(finished, 0)
                 advance(saveCurrent = false)
             }
-            EngineEvent.Error -> {
-                val broken = loaded ?: return
+            is EngineEvent.Error -> {
+                val broken = loadedFrom(event.uri) ?: return
                 store.markUnplayable(broken)
                 update { copy(libraryRevision = libraryRevision + 1) }
                 advance(saveCurrent = false)
@@ -201,6 +219,9 @@ class CarController(
     // --- Playback ---
 
     private val loaded: String? get() = _state.value.videoId
+
+    /** The loaded video's id if it was loaded from [uri]; null for an event about a video already replaced. */
+    private fun loadedFrom(uri: String): String? = loaded?.takeIf { uri == loadedUri }
 
     private fun play() {
         if (loaded == null) {
@@ -256,9 +277,9 @@ class CarController(
         val nearEnd = file.durationMs > 0 && file.durationMs - saved <= NEAR_END_MS
         val start = if (nearEnd || saved < 0) 0 else saved
         engine.load(file.uri, start)
-        playRequested = true
-        engine.play()
-        store.lastVideoId = id
+        // Record what the engine now holds before anything else can throw, so `videoId` and
+        // `loadedUri` always describe the same video.
+        loadedUri = file.uri
         update {
             copy(
                 videoId = id,
@@ -267,13 +288,17 @@ class CarController(
                 durationMs = file.durationMs,
             )
         }
+        playRequested = true
+        engine.play()
+        store.lastVideoId = id
     }
 
     private fun stopOnLibrary() {
         stopTicker()
         playRequested = false
-        engine.stop()
+        loadedUri = null
         update { copy(videoId = null, title = null, positionMs = 0, durationMs = 0) }
+        engine.stop()
     }
 
     private fun savePosition() {

@@ -3,17 +3,22 @@ package app.carapp.child.core
 import kotlinx.coroutines.flow.Flow
 
 sealed interface EngineEvent {
-    /** The loaded video played to its end. */
-    data object Ended : EngineEvent
+    /** The video loaded from [uri] played to its end. */
+    data class Ended(val uri: String) : EngineEvent
 
-    /** The loaded video cannot be played. */
-    data object Error : EngineEvent
+    /** The video loaded from [uri] cannot be played. */
+    data class Error(val uri: String) : EngineEvent
 
     /** The engine started or stopped actually playing. */
     data class PlayingChanged(val playing: Boolean) : EngineEvent
 }
 
-/** The video player. Called only from the controller's single coroutine. */
+/**
+ * The video player. Called only from the controller's single coroutine.
+ *
+ * Every [EngineEvent.Ended] and [EngineEvent.Error] carries the uri that was passed to [load] for
+ * the item it belongs to, so an event that arrives after another video was loaded can be told apart.
+ */
 interface PlayerEngine {
     val events: Flow<EngineEvent>
 

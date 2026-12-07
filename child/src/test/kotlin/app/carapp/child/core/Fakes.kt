@@ -2,6 +2,7 @@ package app.carapp.child.core
 
 import app.carapp.child.library.VideoFile
 import app.carapp.child.library.VideoSource
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -22,6 +23,9 @@ class FakeEngine : PlayerEngine {
         private set
     val seeks = mutableListOf<Long>()
 
+    /** When set, the next [play] throws (as ExoPlayer does when called on the wrong thread). */
+    var failNextPlay = false
+
     override fun load(uri: String, startMs: Long) {
         loaded = uri to startMs
         loadCount++
@@ -29,7 +33,14 @@ class FakeEngine : PlayerEngine {
         stopped = false
     }
 
-    override fun play() = setPlaying(true)
+    override fun play() {
+        if (failNextPlay) {
+            failNextPlay = false
+            throw IllegalStateException("play() failed")
+        }
+        setPlaying(true)
+    }
+
     override fun pause() = setPlaying(false)
 
     override fun seekTo(ms: Long) {
@@ -45,6 +56,14 @@ class FakeEngine : PlayerEngine {
     fun emit(event: EngineEvent) {
         check(_events.tryEmit(event))
     }
+
+    /** The video loaded from [uri] (by default the loaded one) played to its end. */
+    fun emitEnded(uri: String = loadedUri()) = emit(EngineEvent.Ended(uri))
+
+    /** The video loaded from [uri] (by default the loaded one) failed. */
+    fun emitError(uri: String = loadedUri()) = emit(EngineEvent.Error(uri))
+
+    private fun loadedUri(): String = checkNotNull(loaded) { "nothing loaded; pass a uri" }.first
 
     private fun setPlaying(value: Boolean) {
         if (playing == value) return
@@ -75,8 +94,15 @@ class FakeStore : StateStore {
     private val positions = mutableMapOf<String, Long>()
     private val unplayable = mutableSetOf<String>()
 
+    /** When set, the next [setPosition] throws (as a failing disk would). */
+    var failNextSetPosition = false
+
     override fun position(id: String): Long = positions[id] ?: 0L
     override fun setPosition(id: String, ms: Long) {
+        if (failNextSetPosition) {
+            failNextSetPosition = false
+            throw IOException("disk full")
+        }
         positions[id] = ms
     }
     override fun positions(): Map<String, Long> = positions.toMap()

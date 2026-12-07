@@ -18,12 +18,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarControllerPlaybackTest {
 
     private val engine = FakeEngine()
     private val store = FakeStore()
+
+    /** Everything the controller reported through `onError`. */
+    private val errors = mutableListOf<Throwable>()
 
     /** A controller on [scope] (the test's background scope by default) with its library loaded. */
     private suspend fun TestScope.controller(
@@ -32,7 +36,7 @@ class CarControllerPlaybackTest {
         scope: CoroutineScope = backgroundScope,
         refresh: Boolean = true,
     ): CarController {
-        val controller = CarController(engine, device, store, source, scope)
+        val controller = CarController(engine, device, store, source, scope, onError = { errors += it })
         if (refresh) controller.refreshLibrary()
         runCurrent()
         return controller
@@ -45,6 +49,18 @@ class CarControllerPlaybackTest {
 
     private fun TestScope.emit(event: EngineEvent) {
         engine.emit(event)
+        runCurrent()
+    }
+
+    /** The engine reports that the video it holds played to its end. */
+    private fun TestScope.ended() {
+        engine.emitEnded()
+        runCurrent()
+    }
+
+    /** The engine reports that the video it holds cannot be played. */
+    private fun TestScope.failed() {
+        engine.emitError()
         runCurrent()
     }
 
@@ -329,7 +345,7 @@ class CarControllerPlaybackTest {
     @Test fun endedPlaysNextAndResetsPosition() = runTest {
         val controller = playing("a")
         engine.positionMs = 60_000
-        emit(EngineEvent.Ended)
+        ended()
         assertEquals("b", controller.state.value.videoId)
         assertEquals("b-uri" to 0L, engine.loaded)
         assertEquals(0L, store.position("a"))
@@ -338,7 +354,7 @@ class CarControllerPlaybackTest {
     @Test fun endedOnTheLastVideoEndsOnTheLibrary() = runTest {
         val controller = playing("c")
         engine.positionMs = 60_000
-        emit(EngineEvent.Ended)
+        ended()
         assertNull(controller.state.value.videoId)
         assertTrue(engine.stopped)
         assertEquals(0L, store.position("c"))
@@ -347,7 +363,7 @@ class CarControllerPlaybackTest {
     @Test fun errorSkipsToNextAndMarksUnplayable() = runTest {
         val controller = playing("a")
         val revision = controller.state.value.libraryRevision
-        emit(EngineEvent.Error)
+        failed()
         assertEquals("b", controller.state.value.videoId)
         assertTrue("a" in store.unplayable())
         assertFalse(controller.playable("a"))
@@ -357,11 +373,11 @@ class CarControllerPlaybackTest {
 
     @Test fun errorOnEveryVideoEndsOnLibrary() = runTest {
         val controller = playing("a")
-        emit(EngineEvent.Error)
+        failed()
         assertEquals("b", controller.state.value.videoId)
-        emit(EngineEvent.Error)
+        failed()
         assertEquals("c", controller.state.value.videoId)
-        emit(EngineEvent.Error)
+        failed()
         assertNull(controller.state.value.videoId)
         assertTrue(engine.stopped)
         assertEquals(3, engine.loadCount)
@@ -375,12 +391,99 @@ class CarControllerPlaybackTest {
 
     @Test fun errorWithNothingLoadedIsIgnored() = runTest {
         val controller = controller()
-        emit(EngineEvent.Error)
-        emit(EngineEvent.Ended)
+        emit(EngineEvent.Error("a-uri"))
+        emit(EngineEvent.Ended("a-uri"))
+        assertTrue(store.unplayable().isEmpty())
+        assertEquals(1, controller.state.value.libraryRevision)
+        assertNull(controller.state.value.videoId)
+        assertNull(engine.loaded)
+        assertFalse(engine.stopped)
+    }
+
+    @Test fun errorAfterTheSectionEndedIsIgnored() = runTest {
+        val controller = playing("c")
+        send(controller, Command.Next)
+        emit(EngineEvent.Error("c-uri"))
         assertTrue(store.unplayable().isEmpty())
         assertEquals(1, controller.state.value.libraryRevision)
     }
 
+    @Test fun staleErrorForReplacedVideoIsIgnored() = runTest {
+        val controller = playing("a")
+        val revision = controller.state.value.libraryRevision
+        send(controller, Command.PlayVideo("b"))
+        emit(EngineEvent.Error("a-uri"))
+        assertEquals("b", controller.state.value.videoId)
+        assertEquals("b-uri" to 0L, engine.loaded)
+        assertFalse("b" in store.unplayable())
+        assertTrue(store.unplayable().isEmpty())
+        assertEquals(revision, controller.state.value.libraryRevision)
+    }
+
+    @Test fun staleErrorQueuedBehindAPlayVideoIsIgnored() = runTest {
+        val controller = playing("a")
+        // The command is already queued when the engine reports the failure of "a".
+        controller.handle(Command.PlayVideo("b"))
+        engine.emitError("a-uri")
+        runCurrent()
+        assertEquals("b", controller.state.value.videoId)
+        assertTrue(store.unplayable().isEmpty())
+    }
+
+    @Test fun staleEndedForReplacedVideoIsIgnored() = runTest {
+        store.setPosition("b", 20_000)
+        val controller = playing("a")
+        send(controller, Command.PlayVideo("b"))
+        emit(EngineEvent.Ended("a-uri"))
+        assertEquals("b", controller.state.value.videoId)
+        assertEquals("b-uri" to 20_000L, engine.loaded)
+        assertEquals(2, engine.loadCount) // "a", then "b"; nothing skipped on to "c"
+        assertEquals(20_000L, store.position("b"))
+    }
+
+    // --- Failing calls ---
+
+    @Test fun throwingEngineCallIsReportedAndLaterCommandsStillWork() = runTest {
+        val controller = controller()
+        engine.failNextPlay = true
+        send(controller, Command.PlayVideo("a"))
+        assertEquals(1, errors.size)
+        assertTrue(errors.single() is IllegalStateException)
+        send(controller, Command.VolumeStep(1))
+        assertEquals(6, controller.state.value.volume)
+        // The video the engine holds is the one the state shows, so its events still apply.
+        assertEquals("a", controller.state.value.videoId)
+        send(controller, Command.Play)
+        assertTrue(controller.state.value.playing)
+        failed()
+        assertEquals("b", controller.state.value.videoId)
+    }
+
+    @Test fun throwingStoreIsReportedAndLaterCommandsStillWork() = runTest {
+        val controller = playing("a")
+        engine.positionMs = 12_000
+        store.failNextSetPosition = true
+        send(controller, Command.Pause)
+        assertEquals(1, errors.size)
+        assertTrue(errors.single() is IOException)
+        send(controller, Command.VolumeStep(1))
+        assertEquals(6, controller.state.value.volume)
+        send(controller, Command.Play, Command.Pause)
+        assertEquals(12_000L, store.position("a"))
+    }
+
+    @Test fun throwingFinalSaveIsReported() = runTest {
+        val job = Job(backgroundScope.coroutineContext[Job])
+        val controller = controller(scope = backgroundScope + job)
+        send(controller, Command.PlayVideo("a"))
+        store.failNextSetPosition = true
+        job.cancel()
+        runCurrent()
+        assertEquals(1, errors.size)
+        assertTrue(errors.single() is IOException)
+        assertTrue(backgroundScope.coroutineContext[Job]!!.isActive)
+        assertEquals("a", controller.state.value.videoId)
+    }
     // --- Empty library ---
 
     @Test fun emptyLibraryIsHarmless() = runTest {
