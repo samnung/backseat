@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,10 +49,17 @@ import kotlinx.coroutines.launch
  * The PIN pad: a full-screen layer in the activity's own window (so the window keeps focus). Four
  * dots, never the digits; the fourth digit submits. A wrong PIN shakes the dots and clears them;
  * after too many in a row ([attempts]) the pad closes. It also closes on Cancel, on Back and after
- * [PIN_IDLE_CLOSE_MS] without a key press.
+ * [PIN_IDLE_CLOSE_MS] without a key press. [title], when given, is shown above the dots and
+ * [message] under them (the parent screens use the pad to type a new PIN too).
  */
 @Composable
-fun PinDialog(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean, onClose: () -> Unit) {
+fun PinDialog(
+    attempts: PinAttempts,
+    unlockWithPin: suspend (String) -> Boolean,
+    onClose: () -> Unit,
+    title: String? = null,
+    message: String? = null,
+) {
     var entered by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var presses by remember { mutableIntStateOf(0) }
@@ -110,7 +119,16 @@ fun PinDialog(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean,
         contentAlignment = Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(64.dp), verticalAlignment = Alignment.CenterVertically) {
-            Dots(entered.length, Modifier.offset { IntOffset(shake.value.dp.roundToPx(), 0) })
+            // A fixed width, so the keys do not move when the text under the dots changes.
+            Column(
+                Modifier.width(TEXT_WIDTH),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                title?.let { Text(it, color = Color.White, fontSize = 22.sp, textAlign = TextAlign.Center) }
+                Dots(entered.length, Modifier.offset { IntOffset(shake.value.dp.roundToPx(), 0) })
+                message?.let { Text(it, color = Color.White.copy(alpha = 0.8f), fontSize = 17.sp, textAlign = TextAlign.Center) }
+            }
             Keypad(::press)
         }
     }
@@ -177,3 +195,4 @@ private const val PIN_DIGITS = 4
 private const val PIN_IDLE_CLOSE_MS = 20_000L
 private const val SHAKE_MS = 400
 private val KEY_SIZE = 76.dp
+private val TEXT_WIDTH = 280.dp

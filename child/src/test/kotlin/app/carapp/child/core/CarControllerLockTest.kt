@@ -15,7 +15,8 @@ import org.junit.Test
 class CarControllerLockTest {
 
     private val engine = FakeEngine()
-    private val store = FakeStore()
+    /** Every test starts with [PIN] set, as after setup; the no-PIN tests clear it. */
+    private val store = FakeStore().apply { pin = PIN }
     private val device = FakeDevice(volume = 5, volumeMax = 15)
 
     /** Everything the controller reported through `onError`. */
@@ -229,16 +230,6 @@ class CarControllerLockTest {
         assertEquals(1, engine.loadCount)
     }
 
-    @Test fun pinIs0000UntilOneIsSet() = runTest {
-        val controller = lockedWhilePlayingA()
-        assertNull(store.pin)
-        assertFalse(controller.checkPin("1234"))
-        assertTrue(controller.checkPin("0000"))
-        assertTrue(controller.state.value.locked) // checking does not unlock
-        assertTrue(controller.unlockWithPin("0000"))
-        assertFalse(controller.state.value.locked)
-    }
-
     @Test fun pinOfTheWrongLengthNeverMatches() = runTest {
         store.pin = "1234"
         val controller = controller()
@@ -248,19 +239,71 @@ class CarControllerLockTest {
         assertTrue(controller.checkPin("1234"))
     }
 
-    @Test fun pinMustBeFourDigits() = runTest {
+    @Test fun pinMustBeFourDigitsAndNotAllTheSame() = runTest {
         val controller = controller()
-        assertFalse(controller.setPin("123"))
-        assertFalse(controller.setPin("12a4"))
-        assertFalse(controller.setPin("12345"))
-        assertFalse(controller.setPin(""))
-        assertFalse(controller.setPin("١٢٣٤")) // Arabic-Indic digits are digits, but not 0-9
-        assertEquals(0, store.pinWrites)
+        val writes = store.pinWrites
+        listOf("0000", "7777", "123", "12345", "12a4", "", "١٢٣٤").forEach { // Arabic-Indic digits are not 0-9
+            assertFalse(it, controller.setPin(it))
+        }
+        assertEquals(writes, store.pinWrites)
+        assertEquals(PIN, store.pin)
+        assertTrue(controller.checkPin(PIN))
+        assertTrue(controller.setPin("1211"))
+        assertEquals("1211", store.pin)
+        assertTrue(controller.checkPin("1211"))
+        assertFalse(controller.checkPin(PIN))
+    }
+
+    @Test fun refusedPinsAreRefusedWithNoPinSetToo() = runTest {
+        store.pin = null
+        val controller = controller()
+        (0..9).forEach { d -> assertFalse(controller.setPin("$d$d$d$d")) }
         assertNull(store.pin)
+    }
+
+    @Test fun setPinWorksWithNoPinSet() = runTest {
+        store.pin = null
+        val controller = controller()
         assertTrue(controller.setPin("4321"))
         assertEquals("4321", store.pin)
         assertTrue(controller.checkPin("4321"))
-        assertFalse(controller.checkPin("0000"))
+    }
+
+    // --- No PIN set ---
+
+    @Test fun withNoPinNoPinMatches() = runTest {
+        store.pin = null
+        val controller = controller()
+        listOf("0000", "1234", "", "null").forEach {
+            assertFalse(it, controller.checkPin(it))
+            assertFalse(it, controller.unlockWithPin(it))
+        }
+    }
+
+    @Test fun withNoPinNobodyCanLock() = runTest {
+        store.pin = null
+        val controller = controller()
+        val writes = store.lockedWrites
+        remote(controller, Command.SetLock(true))
+        touch(controller, Command.SetLock(true))
+        assertFalse(controller.state.value.locked)
+        assertFalse(store.locked)
+        assertEquals(writes, store.lockedWrites)
+        // Once a PIN is set, a remote can lock.
+        assertTrue(controller.setPin("4321"))
+        remote(controller, Command.SetLock(true))
+        assertTrue(controller.state.value.locked)
+        assertTrue(store.locked)
+    }
+
+    @Test fun savedLockWithNoPinStartsUnlockedAndIsCleared() = runTest {
+        store.locked = true
+        store.pin = null
+        val controller = controller()
+        assertFalse(controller.state.value.locked)
+        assertFalse(store.locked)
+        touch(controller, Command.PlayVideo("a"))
+        assertEquals("a", controller.state.value.videoId)
     }
 
     @Test fun unlockWithPinWhenNotLockedOnlyChecks() = runTest {
@@ -279,15 +322,19 @@ class CarControllerLockTest {
         // Queued, not yet applied, when the unlock is asked for.
         controller.handle(Command.SetLock(true), Source.Remote)
         assertFalse(controller.state.value.locked)
-        assertTrue(controller.unlockWithPin("0000"))
+        assertTrue(controller.unlockWithPin(PIN))
         assertFalse(controller.state.value.locked)
         assertFalse(store.locked)
     }
 
     @Test fun touchIsAcceptedAgainAfterPinUnlock() = runTest {
         val controller = lockedWhilePlayingA()
-        assertTrue(controller.unlockWithPin("0000"))
+        assertTrue(controller.unlockWithPin(PIN))
         touch(controller, Command.Pause)
         assertFalse(controller.state.value.playing)
+    }
+
+    private companion object {
+        const val PIN = "2580"
     }
 }

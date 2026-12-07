@@ -12,6 +12,9 @@ interface StateStore {
     var pin: String?
     var useBackCamera: Boolean
 
+    /** Space kept clear at each side of the screen, in dp (the zip ties holding the phone cross the display there). */
+    var sideInsetDp: Int
+
     fun markUnplayable(id: String)
     fun unplayable(): Set<String>
 }

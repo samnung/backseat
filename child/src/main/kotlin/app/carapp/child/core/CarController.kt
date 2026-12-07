@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
  *
  * While locked, commands from [Source.Touch] are ignored and outside volume changes are undone;
  * remotes and playback work as usual. The PIN calls go through the same queue.
+ *
+ * With no PIN set the phone cannot be locked at all, so it is never locked with no way to unlock it
+ * on the device: no PIN matches, `SetLock(true)` is ignored, and a saved lock is dropped at start.
  */
 class CarController(
     private val engine: PlayerEngine,
@@ -43,7 +46,7 @@ class CarController(
     private val onError: (Throwable) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(
-        PlayerState(volume = device.volume, volumeMax = device.volumeMax, locked = store.locked),
+        PlayerState(volume = device.volume, volumeMax = device.volumeMax, locked = startsLocked()),
     )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -128,11 +131,22 @@ class CarController(
      */
     suspend fun unlockWithPin(pin: String): Boolean = ask(PinRequest.Unlock, pin)
 
-    /** True when [pin] is the PIN: the one set with [setPin], or [DEFAULT_PIN] until one is set. */
+    /** True when [pin] is the PIN set with [setPin]; always false while none is set. */
     suspend fun checkPin(pin: String): Boolean = ask(PinRequest.Check, pin)
 
-    /** Sets the PIN; false, and nothing changes, unless [pin] is exactly four digits 0-9. */
+    /**
+     * Sets the PIN, whether or not one is set (the screens ask for the current one first). False, and
+     * nothing changes, unless [isAcceptablePin].
+     */
     suspend fun setPin(pin: String): Boolean = ask(PinRequest.Set, pin)
+
+    /** A saved lock counts only when there is a PIN to undo it with; otherwise it is cleared. */
+    private fun startsLocked(): Boolean {
+        if (!store.locked) return false
+        if (store.pin != null) return true
+        store.locked = false
+        return false
+    }
 
     private suspend fun ask(request: PinRequest, pin: String): Boolean {
         // A child of the processor, so it is cancelled (and this call ends) if the processor is gone.
@@ -221,6 +235,7 @@ class CarController(
 
     private fun setLocked(locked: Boolean) {
         if (_state.value.locked == locked) return
+        if (locked && store.pin == null) return // nothing could unlock it on the phone
         store.locked = locked
         update { copy(locked = locked) }
     }
@@ -240,20 +255,18 @@ class CarController(
     private fun answerPin(request: PinRequest, pin: String): Boolean = when (request) {
         PinRequest.Check -> pinMatches(pin)
         PinRequest.Unlock -> pinMatches(pin).also { if (it) setLocked(false) }
-        PinRequest.Set -> isValidPin(pin).also { if (it) store.pin = pin }
+        PinRequest.Set -> isAcceptablePin(pin).also { if (it) store.pin = pin }
     }
 
     /** Compares every character whatever the result so far, so the time taken does not tell where they differ. */
     private fun pinMatches(pin: String): Boolean {
-        val expected = store.pin ?: DEFAULT_PIN
+        val expected = store.pin ?: return false
         var difference = pin.length xor expected.length
         for (i in expected.indices) {
             difference = difference or (expected[i].code xor pin.getOrElse(i) { '\u0000' }.code)
         }
         return difference == 0
     }
-
-    private fun isValidPin(pin: String): Boolean = pin.length == PIN_LENGTH && pin.all { it in '0'..'9' }
 
     private fun onEngineEvent(event: EngineEvent) {
         when (event) {
@@ -447,9 +460,16 @@ class CarController(
     }
 
     companion object {
-        /** The PIN until one is set (by the setup screen). */
-        const val DEFAULT_PIN = "0000"
-        private const val PIN_LENGTH = 4
+        /** Digits in a PIN. */
+        const val PIN_LENGTH = 4
+
+        /**
+         * True for exactly four digits 0-9 that are not all the same: a child resting a finger in a
+         * corner and then pressing one key four times must not hit the PIN.
+         */
+        fun isAcceptablePin(pin: String): Boolean =
+            pin.length == PIN_LENGTH && pin.all { it in '0'..'9' } && pin.toSet().size > 1
+
         private const val TICK_MS = 1_000L
         private const val SAVE_EVERY_TICKS = 5
         private const val RESTART_THRESHOLD_MS = 3_000L

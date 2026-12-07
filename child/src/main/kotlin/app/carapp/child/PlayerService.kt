@@ -19,6 +19,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
 import app.carapp.child.core.CarController
+import app.carapp.child.core.StateStore
 import app.carapp.child.device.AndroidDeviceControls
 import app.carapp.child.engine.ExoPlayerEngine
 import app.carapp.child.library.MediaStoreVideoSource
@@ -63,6 +64,9 @@ class PlayerService : Service() {
 
         /** Brings the activity back while locked; the activity reports to it. */
         val lockGuard: LockGuard get() = this@PlayerService.lockGuard
+
+        /** The saved settings, for the setup and parent settings screens. */
+        val store: StateStore get() = this@PlayerService.store
     }
 
     private val binder = LocalBinder()
@@ -73,6 +77,7 @@ class PlayerService : Service() {
     private lateinit var controller: CarController
     private lateinit var thumbnails: Thumbnails
     private lateinit var lockGuard: LockGuard
+    private lateinit var store: StateStore
     private var rescanJob: Job? = null
     private val libraryLoaded = MutableStateFlow(false)
     private var server: RemoteServer? = null
@@ -89,10 +94,11 @@ class PlayerService : Service() {
         super.onCreate()
         startInForeground()
         engine = ExoPlayerEngine(this)
+        store = PrefsStateStore(this)
         controller = CarController(
             engine = engine,
             device = AndroidDeviceControls(this),
-            store = PrefsStateStore(this),
+            store = store,
             source = MediaStoreVideoSource(this),
             scope = scope,
             onError = { Log.e(TAG, "player call failed", it) },
@@ -100,6 +106,7 @@ class PlayerService : Service() {
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
         lockGuard = LockGuard(this, scope, locked)
+        scope.launch { controller.wakeRequests.collect { wakeScreen() } }
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
         scope.launch {
             controller.refreshLibrary()
@@ -163,6 +170,28 @@ class PlayerService : Service() {
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "carapp:remote").apply { acquire() }
     }
 
+    /**
+     * A play command from a remote: if the screen is off, turns it on and brings the activity up
+     * (over the keyguard: the activity shows when locked). With the screen on it does nothing.
+     */
+    // SCREEN_BRIGHT_WAKE_LOCK is deprecated in favour of FLAG_KEEP_SCREEN_ON, which only keeps a screen
+    // on; with ACQUIRE_CAUSES_WAKEUP it is still how a service turns the screen on.
+    @Suppress("DEPRECATION")
+    private fun wakeScreen() {
+        val power = getSystemService(PowerManager::class.java)
+        if (power.isInteractive) return
+        power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "carapp:wake")
+            .acquire(WAKE_MS)
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot bring the app up", e)
+        }
+    }
+
     /** Rescans after changes settle; a burst of MediaStore changes (a folder being copied) gives one scan. */
     private fun rescan() {
         rescanJob?.cancel()
@@ -204,6 +233,7 @@ class PlayerService : Service() {
         const val NOTIFICATION_ID = 1
         const val RESCAN_DELAY_MS = 500L
         const val SERVER_RETRY_MS = 5_000L
+        const val WAKE_MS = 3_000L
         val VIDEOS = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
     }
 }

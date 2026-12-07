@@ -38,6 +38,10 @@ class PrefsStateStore(context: Context) : StateStore {
         get() = prefs.getBoolean(BACK_CAMERA, false)
         set(value) = write { putBoolean(BACK_CAMERA, value) }
 
+    override var sideInsetDp: Int
+        get() = prefs.getInt(SIDE_INSET, DEFAULT_SIDE_INSET_DP)
+        set(value) = write { putInt(SIDE_INSET, value) }
+
     override fun markUnplayable(id: String) {
         // The returned set must not be modified, so write a copy.
         write { putStringSet(UNPLAYABLE, unplayable() + id) }
@@ -56,5 +60,7 @@ class PrefsStateStore(context: Context) : StateStore {
         const val PIN = "pin"
         const val BACK_CAMERA = "use_back_camera"
         const val UNPLAYABLE = "unplayable"
+        const val SIDE_INSET = "side_inset_dp"
+        const val DEFAULT_SIDE_INSET_DP = 96
     }
 }

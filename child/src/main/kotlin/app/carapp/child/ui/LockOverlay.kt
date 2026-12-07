@@ -39,14 +39,14 @@ import kotlinx.coroutines.delay
 /**
  * Covers the screen while locked: every touch ends here, and only shows a lock icon for a moment.
  * One finger held in a corner area for `CORNER_HOLD_MS` opens [PinDialog]; a right PIN goes to
- * [unlockWithPin], which unlocks, and this overlay goes away with the lock.
+ * [unlockWithPin], which unlocks, and this overlay goes away with the lock. [attempts] is shared with
+ * the parent-settings entry, so the cool-down holds across both.
  *
  * The corner areas are [CORNER_SIZE] tall and reach [CORNER_SIZE] past the side inset, so they can be
  * reached when a zip tie lies over the physical corner.
  */
 @Composable
-fun LockOverlay(unlockWithPin: suspend (String) -> Boolean) {
-    val attempts = remember { PinAttempts(clock = SystemClock::elapsedRealtime) }
+fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean) {
     var padOpen by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
     var iconShown by remember { mutableStateOf(false) }
@@ -119,7 +119,7 @@ fun LockOverlay(unlockWithPin: suspend (String) -> Boolean) {
     }
 }
 
-/** Height of a corner area, and how far it reaches past the side inset. */
-private val CORNER_SIZE = 96.dp
+/** Height of a corner area, and how far it reaches past the side inset. Also used by [ParentEntry]. */
+internal val CORNER_SIZE = 96.dp
 
 private const val LOCK_ICON_MS = 1_500L

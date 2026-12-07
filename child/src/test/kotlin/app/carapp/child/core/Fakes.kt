@@ -129,6 +129,7 @@ class FakeStore : StateStore {
             pinWrites++
         }
     override var useBackCamera: Boolean = false
+    override var sideInsetDp: Int = 96
 
     override fun markUnplayable(id: String) {
         unplayable += id

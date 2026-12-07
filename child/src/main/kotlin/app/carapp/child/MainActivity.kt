@@ -1,14 +1,12 @@
 package app.carapp.child
 
-import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -16,7 +14,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,19 +25,27 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.carapp.child.core.Source
-import app.carapp.child.ui.DefaultSideInset
+import app.carapp.child.lock.PinAttempts
+import app.carapp.child.setup.SetupChecks
+import app.carapp.child.setup.SetupStatus
 import app.carapp.child.ui.LibraryScreen
 import app.carapp.child.ui.LocalSideInset
 import app.carapp.child.ui.LockOverlay
+import app.carapp.child.ui.ParentEntry
+import app.carapp.child.ui.ParentSettingsScreen
 import app.carapp.child.ui.PlayerScreen
+import app.carapp.child.ui.SetupScreen
+import app.carapp.child.ui.SideMargin
 import app.carapp.protocol.BRIGHTNESS_MAX
 import app.carapp.protocol.Command
 import app.carapp.protocol.LibraryResponse
@@ -48,10 +53,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The only activity: binds to [PlayerService], sets up the window (landscape, full screen, screen
- * on while playing, the app's brightness) and shows the library or the player, under the lock
- * overlay while locked. While locked it also swallows the volume and Back keys and tells the
- * service's [app.carapp.child.lock.LockGuard] when it is left.
+ * The only activity, and the phone's home screen: binds to [PlayerService], sets up the window
+ * (landscape, full screen, shown over the keyguard, screen on while playing, the app's brightness)
+ * and shows the library or the player, under the lock overlay while locked. While unlocked, the setup
+ * screen covers them until setup is complete (or when run again), and parent settings open from
+ * the corner hold. While locked it also swallows the volume and Back keys and tells the service's
+ * [app.carapp.child.lock.LockGuard] when it is left.
  */
 class MainActivity : ComponentActivity() {
 
@@ -60,6 +67,7 @@ class MainActivity : ComponentActivity() {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = binder as PlayerService.LocalBinder
+            onBound(binder)
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -67,13 +75,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Whatever the answer, the library is rescanned: a granted video permission fills it, a denied
-    // one leaves the empty state. Notifications are not asked for: playback does not need them.
-    private val permissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { service?.rescan() }
+    /** Wrong PINs, shared by the lock's pad and the parent-settings entry, so one cool-down holds for both. */
+    private val pinAttempts = PinAttempts(clock = SystemClock::elapsedRealtime)
+    private var setupChecks: SetupChecks? = null
+
+    /** Null until the service is bound; read again on every resume and whenever setup changes something. */
+    private var setupStatus by mutableStateOf<SetupStatus?>(null)
+    private var sideInsetDp by mutableIntStateOf(SideMargin.DEFAULT_DP)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A play command from a remote turns the screen on and brings this activity up, over the keyguard.
+        // (Notifications are never asked for: playback does not need them.)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
         enableEdgeToEdge()
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -84,12 +99,9 @@ class MainActivity : ComponentActivity() {
         startForegroundService(intent)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
 
-        val missing = wantedPermissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
-
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                CompositionLocalProvider(LocalSideInset provides DefaultSideInset) {
+                CompositionLocalProvider(LocalSideInset provides sideInsetDp.dp) {
                     Box(Modifier.fillMaxSize().background(Color.Black)) {
                         service?.let { Screens(it) }
                     }
@@ -102,6 +114,25 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         service?.rescan() // on first start the service scans by itself
         if (hasWindowFocus()) service?.lockGuard?.activityBack()
+        refreshSetup()
+    }
+
+    private fun onBound(binder: PlayerService.LocalBinder) {
+        setupChecks = SetupChecks(this, binder.store)
+        sideInsetDp = SideMargin.inRange(binder.store.sideInsetDp)
+        refreshSetup()
+    }
+
+    /** Reads the setup status again; once videos are allowed, the library is scanned with them. */
+    private fun refreshSetup() {
+        val status = setupChecks?.status() ?: return
+        if (status.videoPermission && setupStatus?.videoPermission == false) service?.rescan()
+        setupStatus = status
+    }
+
+    private fun changeSideInset(dp: Int) {
+        sideInsetDp = SideMargin.inRange(dp)
+        service?.store?.sideInsetDp = sideInsetDp
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -145,13 +176,6 @@ class MainActivity : ComponentActivity() {
         controller.hide(WindowInsets.Type.systemBars())
         controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
-
-    private fun wantedPermissions(): List<String> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            listOf(Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
 
     @Composable
     private fun Screens(service: PlayerService.LocalBinder) {
@@ -198,14 +222,59 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
-        if (showingLibrary) {
-            library?.let { LibraryScreen(it, service.thumbnails, gridState, onPlay = { id -> send(Command.PlayVideo(id)) }) }
-        } else {
-            PlayerScreen(state, service.exoPlayer, send)
+        // Parent screens: never while locked, and a lock from a remote closes them.
+        var settingsOpen by remember { mutableStateOf(false) }
+        var setupAgain by remember { mutableStateOf(false) }
+        LaunchedEffect(state.locked) {
+            if (state.locked) {
+                settingsOpen = false
+                setupAgain = false
+            }
         }
-        // Above both screens, from the first frame they are shown in.
-        if (state.locked) LockOverlay(unlockWithPin = controller::unlockWithPin)
+        val status = setupStatus
+        val checks = setupChecks
+        val showSetup = !state.locked && status != null && (!status.complete || setupAgain)
+        val showSettings = !state.locked && !showSetup && settingsOpen
+
+        val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
+        ParentEntry(
+            enabled = !state.locked && !showSetup && !showSettings,
+            attempts = pinAttempts,
+            checkPin = controller::checkPin,
+            onOpen = { settingsOpen = true },
+        ) {
+            if (showingLibrary) {
+                library?.let { LibraryScreen(it, service.thumbnails, gridState, onPlay = { id -> send(Command.PlayVideo(id)) }) }
+            } else {
+                PlayerScreen(state, service.exoPlayer, send)
+            }
+        }
+        if (showSetup && checks != null) {
+            SetupScreen(
+                status = status,
+                checks = checks,
+                setPin = controller::setPin,
+                onChanged = ::refreshSetup,
+                onBack = if (status.complete) ({ setupAgain = false }) else null,
+            )
+        }
+        if (showSettings && checks != null) {
+            ParentSettingsScreen(
+                store = service.store,
+                checks = checks,
+                sideInsetDp = sideInsetDp,
+                onSideInsetDp = ::changeSideInset,
+                attempts = pinAttempts,
+                checkPin = controller::checkPin,
+                setPin = controller::setPin,
+                onRunSetup = { setupAgain = true },
+                onClose = { settingsOpen = false },
+            )
+        }
+        // Above everything, from the first frame the screens are shown in. While locked the library
+        // or player is shown under it even if setup is incomplete (only possible with a PIN set), so a
+        // locked phone never offers the setup buttons.
+        if (state.locked) LockOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
     }
 
     private companion object {
