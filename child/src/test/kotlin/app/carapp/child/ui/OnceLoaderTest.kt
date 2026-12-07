@@ -19,7 +19,9 @@ class OnceLoaderTest {
 
     /** How often each stage ran. */
     private val calls = IntArray(3)
+    /** Loads that used a later stage: key, stage, what the earlier stages threw. */
     private val fallbacks = mutableListOf<Triple<String, Int, List<Throwable>>>()
+    private val loaded = mutableListOf<Pair<String, Int>>()
     private val failures = mutableListOf<Pair<String, List<Throwable>>>()
 
     private fun TestScope.loader(
@@ -35,7 +37,10 @@ class OnceLoaderTest {
             { calls[1]++; second(it) },
             { calls[2]++; third(it) },
         ),
-        onFallback = { key, stage, errors -> fallbacks += Triple(key, stage, errors) },
+        onLoaded = { key, stage, errors, _ ->
+            loaded += key to stage
+            if (stage > 0) fallbacks += Triple(key, stage, errors)
+        },
         onFailed = { key, errors -> failures += key to errors },
     )
 
@@ -58,7 +63,23 @@ class OnceLoaderTest {
         loader.get("a", "a-uri")
         assertArrayEquals(byteArrayOf(7), loader.get("a", "a-uri"))
         assertEquals(listOf(1, 0, 0), calls.toList())
+        assertEquals(listOf("a" to 0), loaded)
         assertTrue(fallbacks.isEmpty())
+    }
+
+    @Test fun aCancellationInsideAStageIsThatStagesFailure() = runTest {
+        val internal = java.util.concurrent.CancellationException("cancelled inside the extractor")
+        val loader = loader(first = { null }, second = { throw internal }, third = { byteArrayOf(6) })
+        assertArrayEquals(byteArrayOf(6), loader.get("a", "a-uri"))
+        assertEquals(listOf(Triple("a", 2, listOf<Throwable>(internal))), fallbacks)
+    }
+
+    @Test fun aCancellationInsideTheLastStageIsRememberedAsFailure() = runTest {
+        val loader = loader(first = { null }, third = { throw java.util.concurrent.CancellationException("internal") })
+        assertNull(loader.get("a", "a-uri"))
+        assertNull(loader.get("a", "a-uri"))
+        assertEquals(listOf(1, 1, 1), calls.toList())
+        assertEquals(1, failures.size)
     }
 
     @Test fun aThrowingFirstStageFallsThroughToTheSecond() = runTest {

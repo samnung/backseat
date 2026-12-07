@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 /**
  * Loads byte results per key through a chain of stages, and remembers the outcome.
@@ -20,8 +22,11 @@ class OnceLoader<S>(
     private val scope: CoroutineScope,
     private val maxBytes: Int,
     private val stages: List<suspend (S) -> ByteArray?>,
-    /** Stage [stage] (counted from 0, so at least 1) produced the result after the earlier ones failed with [errors]. */
-    private val onFallback: (key: String, stage: Int, errors: List<Throwable>) -> Unit = { _, _, _ -> },
+    /**
+     * Stage [stage] (counted from 0) produced [bytes]; the earlier stages gave nothing, throwing [errors].
+     * Called once per load, before the result is handed out.
+     */
+    private val onLoaded: (key: String, stage: Int, errors: List<Throwable>, bytes: ByteArray) -> Unit = { _, _, _, _ -> },
     /** Every stage failed; called once per key. [errors] holds what they threw. */
     private val onFailed: (key: String, errors: List<Throwable>) -> Unit = { _, _ -> },
 ) {
@@ -54,7 +59,7 @@ class OnceLoader<S>(
             for ((index, stage) in stages.withIndex()) {
                 result = attempt(stage, source, errors)
                 if (result != null) {
-                    if (index > 0) onFallback(key, index, errors.toList())
+                    onLoaded(key, index, errors.toList(), result)
                     break
                 }
             }
@@ -73,7 +78,10 @@ class OnceLoader<S>(
         try {
             stage(value)
         } catch (e: CancellationException) {
-            throw e
+            // Only our own cancellation ends the load; a stage's internal cancellation is its failure.
+            if (!currentCoroutineContext().isActive) throw e
+            errors += e
+            null
         } catch (e: Exception) {
             errors += e
             null

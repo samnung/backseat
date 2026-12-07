@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -150,6 +151,17 @@ class MainActivity : ComponentActivity() {
             if (loaded) value = withContext(Dispatchers.Default) { controller.library() }
         }
         val gridState = rememberLazyGridState()
+        // The grid keeps its first visible item across a video. If that was the very top, stay at the
+        // very top: otherwise a Continue tile that appears meanwhile would sit above the screen.
+        var leftAtTop by remember { mutableStateOf(true) }
+        LaunchedEffect(showingLibrary) {
+            if (!showingLibrary) {
+                leftAtTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+            }
+        }
+        LaunchedEffect(library, showingLibrary) {
+            if (showingLibrary && library != null && leftAtTop) gridState.scrollToItem(0)
+        }
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
         if (showingLibrary) {
