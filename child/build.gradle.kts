@@ -34,6 +34,8 @@ dependencies {
     implementation(libs.ktor.server.cio)
     implementation(libs.ktor.server.websockets)
 
+    testImplementation(project(":remote"))
+    testImplementation(libs.ktor.client.cio)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)

@@ -22,3 +22,5 @@ project(":probe-android").projectDir = file("probe/android")
 include(":protocol")
 
 include(":child")
+
+include(":remote")

@@ -1,0 +1,104 @@
+package app.carapp.remote
+
+import app.carapp.protocol.Command
+import app.carapp.protocol.LibraryResponse
+import app.carapp.protocol.PlayerState
+import app.carapp.protocol.ServerMessage
+import app.carapp.remote.net.Connector
+import app.carapp.remote.net.Link
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+
+class FakeLink : Link {
+    private val incoming = Channel<ServerMessage>(Channel.UNLIMITED)
+    val sent = mutableListOf<Command>()
+
+    /** True while someone collects [messages]; false once the collector went away or the link ended. */
+    var collecting = false
+        private set
+    var closed = false
+        private set
+
+    override val messages: Flow<ServerMessage> = flow {
+        collecting = true
+        try {
+            for (m in incoming) emit(m)
+        } finally {
+            collecting = false
+            closed = true
+        }
+    }
+
+    override suspend fun send(command: Command) {
+        if (!closed) sent += command
+    }
+
+    fun push(message: ServerMessage) {
+        incoming.trySend(message)
+    }
+
+    fun push(state: PlayerState) = push(ServerMessage.State(state))
+
+    /** The remote end closes the socket. */
+    fun close() {
+        incoming.close()
+    }
+}
+
+class FakeConnector : Connector {
+    /** Hosts that answer a ping, after [pingLatencyMs]; the others time out. */
+    var answering: Set<String> = emptySet()
+    var pingLatencyMs = 0L
+    val pinged = mutableListOf<String>()
+
+    /** Set to make [open] throw. */
+    var openError: Exception? = null
+    val opened = mutableListOf<String>()
+    val links = mutableListOf<FakeLink>()
+    val openTimes = mutableListOf<Long>()
+    var clock: () -> Long = { 0L }
+
+    var libraryResult: LibraryResponse? = null
+    var libraryDelayMs = 0L
+    var libraryCalls = 0
+    var thumbResult: ByteArray? = null
+    val thumbCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun ping(host: String, timeoutMs: Long): Boolean {
+        pinged += host
+        if (host in answering) {
+            delay(pingLatencyMs)
+            return true
+        }
+        delay(timeoutMs)
+        return false
+    }
+
+    override suspend fun open(host: String): Link {
+        opened += host
+        openTimes += clock()
+        openError?.let { throw it }
+        return FakeLink().also { links += it }
+    }
+
+    override suspend fun library(host: String): LibraryResponse? {
+        libraryCalls++
+        delay(libraryDelayMs)
+        return libraryResult
+    }
+
+    override suspend fun thumb(host: String, videoId: String): ByteArray? {
+        thumbCalls += host to videoId
+        return thumbResult
+    }
+
+    override fun camera(host: String): Flow<ByteArray> = emptyFlow()
+}
+
+class FakeHostStore(override var lastHost: String? = null) : HostStore
+
+fun library(revision: Int) = LibraryResponse(revision = revision, continueVideoId = null, sections = emptyList())

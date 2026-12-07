@@ -1,0 +1,151 @@
+package app.carapp.remote.net
+
+import app.carapp.protocol.Codec
+import app.carapp.protocol.Command
+import app.carapp.protocol.DEFAULT_PORT
+import app.carapp.protocol.LibraryResponse
+import app.carapp.protocol.ServerMessage
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Plain `http://` and `ws://` on [DEFAULT_PORT]; the platform supplies the [engine]. */
+class KtorConnector(
+    engine: HttpClientEngine,
+    private val port: Int = DEFAULT_PORT, // only tests use another port
+) : Connector {
+
+    private val client = HttpClient(engine) {
+        install(WebSockets)
+        install(HttpTimeout)
+        expectSuccess = false
+    }
+
+    override suspend fun ping(host: String, timeoutMs: Long): Boolean = try {
+        withTimeoutOrNull(timeoutMs) {
+            val response = client.get(http(host, "/ping")) {
+                timeout {
+                    connectTimeoutMillis = timeoutMs
+                    requestTimeoutMillis = timeoutMs
+                }
+            }
+            response.status == HttpStatusCode.OK && response.bodyAsText().trimEnd() == PING_BODY
+        } ?: false
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        false
+    }
+
+    override suspend fun open(host: String): Link {
+        val session = client.webSocketSession(ws(host, "/control")) {
+            timeout { connectTimeoutMillis = OPEN_TIMEOUT_MS }
+        }
+        return KtorLink(session)
+    }
+
+    override suspend fun library(host: String): LibraryResponse? = fetch(host, "/library") { response ->
+        Codec.decodeLibrary(response.bodyAsText())
+    }
+
+    override suspend fun thumb(host: String, videoId: String): ByteArray? =
+        fetch(host, "/thumb/${videoId.encodePathSegment()}") { it.bodyAsBytes() }
+
+    override fun camera(host: String): Flow<ByteArray> = emptyFlow()
+
+    private suspend fun <T : Any> fetch(
+        host: String,
+        path: String,
+        read: suspend (io.ktor.client.statement.HttpResponse) -> T?,
+    ): T? = try {
+        withTimeoutOrNull(FETCH_TIMEOUT_MS) {
+            val response = client.get(http(host, path)) {
+                timeout {
+                    connectTimeoutMillis = FETCH_TIMEOUT_MS
+                    requestTimeoutMillis = FETCH_TIMEOUT_MS
+                }
+            }
+            if (response.status == HttpStatusCode.OK) read(response) else null
+        }
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
+    private fun http(host: String, path: String) = "http://${authority(host, port)}$path"
+    private fun ws(host: String, path: String) = "ws://${authority(host, port)}$path"
+
+    private companion object {
+        const val PING_BODY = "carapp ok"
+        const val OPEN_TIMEOUT_MS = 3_000L
+        const val FETCH_TIMEOUT_MS = 5_000L
+    }
+}
+
+/** `host:port`; IPv6 literals get brackets and a `%zone` becomes `%25zone`. */
+internal fun authority(host: String, port: Int = DEFAULT_PORT): String {
+    val bare = host.removePrefix("[").removeSuffix("]")
+    if (':' !in bare) return "$bare:$port"
+    return "[${bare.replace("%25", "%").replace("%", "%25")}]:$port"
+}
+
+private fun String.encodePathSegment(): String = buildString {
+    for (b in this@encodePathSegment.encodeToByteArray()) {
+        val c = b.toInt() and 0xFF
+        val ch = c.toChar()
+        if (ch.isLetterOrDigit() && c < 128 || ch in "-._~") append(ch)
+        else append('%').append(HEX[c shr 4]).append(HEX[c and 15])
+    }
+}
+
+private const val HEX = "0123456789ABCDEF"
+
+private class KtorLink(private val session: DefaultClientWebSocketSession) : Link {
+
+    override val messages: Flow<ServerMessage> = flow {
+        try {
+            // A close, with or without an error, ends the loop; only cancellation throws.
+            while (true) {
+                val frame = session.incoming.receiveCatching().getOrNull() ?: break
+                if (frame is Frame.Text) Codec.decodeServerMessage(frame.readText())?.let { emit(it) }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                withTimeoutOrNull<Unit>(CLOSE_TIMEOUT_MS) { session.close(CloseReason(CloseReason.Codes.NORMAL, "")) }
+                session.cancel()
+            }
+        }
+    }
+
+    override suspend fun send(command: Command) {
+        try {
+            session.send(Frame.Text(Codec.encode(command)))
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+        }
+    }
+
+    private companion object {
+        const val CLOSE_TIMEOUT_MS = 500L
+    }
+}

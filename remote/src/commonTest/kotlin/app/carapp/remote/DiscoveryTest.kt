@@ -1,0 +1,57 @@
+package app.carapp.remote
+
+import app.carapp.remote.net.Discovery
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DiscoveryTest {
+
+    @Test fun lastHostAnswersWithoutSweep() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("172.20.10.4") }
+        assertEquals("172.20.10.4", Discovery(connector).find("172.20.10.4"))
+        assertEquals(listOf("172.20.10.4"), connector.pinged)
+    }
+
+    @Test fun staleLastHostFallsBackToSweep() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("172.20.10.5") }
+        assertEquals("172.20.10.5", Discovery(connector).find("172.20.10.4"))
+        assertTrue(currentTime <= 2_200, "took $currentTime ms")
+        assertEquals(700, currentTime)
+    }
+
+    @Test fun noLastHostSweepsAtOnce() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("172.20.10.5") }
+        assertEquals("172.20.10.5", Discovery(connector).find(null))
+        assertTrue(currentTime <= 1_500, "took $currentTime ms")
+    }
+
+    @Test fun nobodyAnswers() = runTest {
+        val connector = FakeConnector()
+        assertNull(Discovery(connector).find("172.20.10.4"))
+        assertEquals(700 + 1_500, currentTime)
+        assertEquals(12, connector.pinged.count { it != "172.20.10.4" }) // the 13 hotspot hosts minus the one already tried
+    }
+
+    @Test fun firstAnswerCancelsTheRestOfTheSweep() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("172.20.10.5"); pingLatencyMs = 40 }
+        assertEquals("172.20.10.5", Discovery(connector).find(null))
+        // Every other ping would have run until 1 500 ms; the sweep ended with the first answer.
+        assertEquals(40, currentTime)
+    }
+
+    @Test fun lastHostInHostsIsNotPingedTwice() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("172.20.10.5") }
+        Discovery(connector).find("172.20.10.9")
+        assertEquals(1, connector.pinged.count { it == "172.20.10.9" })
+    }
+
+    @Test fun lastHostOutsideTheHotspotRangeIsTriedFirst() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("fe80::1%en0") }
+        assertEquals("fe80::1%en0", Discovery(connector).find("fe80::1%en0"))
+        assertEquals(listOf("fe80::1%en0"), connector.pinged)
+    }
+}
