@@ -17,7 +17,10 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -177,30 +180,65 @@ class MainScreenTest {
     private val iphoneSizes = listOf(
         Triple(393, 759, true), Triple(734, 372, false), Triple(375, 647, true), Triple(667, 375, false),
     )
+    private val statuses = listOf(
+        ConnectionStatus.Searching to "Searching…",
+        ConnectionStatus.NotConnected to "Not connected — is the hotspot on?",
+        ConnectionStatus.VersionMismatch to "Update the app on both phones",
+    )
 
-    @Test fun everyControlLiesFullyInsideTheWindowAndNeverScrollsOnIphoneSizes() = runComposeUiTest {
-        for ((w, h, portraitSize) in iphoneSizes) {
-            for (status in listOf(null, ConnectionStatus.NotConnected)) {
-                val ui = if (status == null) connected() else RemoteUiState(status)
-                setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
-                val root = onNodeWithTag("root").getBoundsInRoot()
-                val tags = ALL_MAIN_TAGS + listOfNotNull("status_line".takeIf { status != null })
-                val heights = mutableListOf<Float>()
-                for (tag in tags) {
-                    val b = onNodeWithTag(tag).getBoundsInRoot()
-                    val where = "$tag at ${w}x$h status=$status: $b in $root"
-                    assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, where)
-                    if (tag.startsWith("btn_")) {
-                        heights += b.height.value
-                        // 88 dp where the window allows: portrait without a status line. Never below 72.
-                        val floor = if (portraitSize && status == null) 88.dp else 72.dp
-                        assertTrue(b.height >= floor, "$tag is ${b.height}, floor $floor ($where)")
-                    }
-                }
-                val top = onNodeWithTag("top_area").getBoundsInRoot()
-                assertTrue(top.height >= 56.dp, "top area ${top.height} at ${w}x$h")
+    private fun androidx.compose.ui.test.ComposeUiTest.assertMainLayout(w: Int, h: Int, status: Pair<ConnectionStatus, String>?, min88: Boolean) {
+        val ui = if (status == null) connected() else RemoteUiState(status.first)
+        setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
+        val root = onNodeWithTag("root").getBoundsInRoot()
+        val where = "${w}x$h status=${status?.first}"
+        fun inside(b: DpRect, tag: String) =
+            assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at $where")
+        val heights = mutableListOf<Float>()
+        for (tag in ALL_MAIN_TAGS) {
+            val b = onNodeWithTag(tag).getBoundsInRoot()
+            inside(b, tag)
+            if (tag.startsWith("btn_")) {
+                heights += b.height.value
+                val floor = if (min88) 88.dp else 72.dp
+                assertTrue(b.height >= floor, "$tag is ${b.height}, floor $floor at $where")
             }
         }
+        val top = onNodeWithTag("top_area").getBoundsInRoot()
+        assertTrue(top.height >= 56.dp, "top area ${top.height} at $where")
+        var statusH = 0f
+        if (status != null) {
+            val box = onNodeWithTag("status_box").getBoundsInRoot()
+            val text = onNodeWithTag("status_line").getBoundsInRoot()
+            inside(box, "status_box")
+            assertTrue(text.top >= box.top && text.bottom <= box.bottom && text.left >= box.left && text.right <= box.right, "text $text outside box $box at $where")
+            val progress = onNodeWithTag("progress").getBoundsInRoot()
+            assertTrue(box.top >= progress.bottom, "status overlaps progress at $where")
+            val below = onNodeWithTag(if (w > h) "btn_videos" else "btn_back10").getBoundsInRoot()
+            assertTrue(box.bottom <= below.top, "status box ${box} overlaps the first button ${below} at $where")
+            // The text node can look "inside" while being clipped, so ask the layout itself.
+            val layout = mutableListOf<TextLayoutResult>()
+            onNodeWithTag("status_line").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout).also { check(it) }
+            val result = layout.single()
+            assertEquals(status.second, result.layoutInput.text.text)
+            assertTrue(!result.hasVisualOverflow, "status text overflows at $where")
+            assertTrue(!result.isLineEllipsized(result.lineCount - 1), "status text ellipsized at $where")
+            assertTrue(result.size.height <= (box.height.value * density.density).toInt() + 1, "status text taller than its box at $where")
+            statusH = box.height.value
+        }
+    }
+
+    @Test fun everyControlLiesFullyInsideTheWindowAndNeverScrollsOnIphoneSizes() = runComposeUiTest {
+        for ((w, h, _) in iphoneSizes) {
+            for (status in listOf(null) + statuses) {
+                // 88 dp where the arithmetic gives it: 393x759 always, 375x647 without a status line.
+                val min88 = (w == 393) || (w == 375 && status == null)
+                assertMainLayout(w, h, status, min88)
+            }
+        }
+    }
+
+    @Test fun statusTextIsShownInFullAtEveryWidthFrom320() = runComposeUiTest {
+        for (w in listOf(320, 360, 393, 430)) for (status in statuses) assertMainLayout(w, 700, status, min88 = false)
     }
 
     @Test fun aVerticalSwipeStartingOnAButtonMovesNothing() = runComposeUiTest {

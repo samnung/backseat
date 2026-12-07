@@ -31,7 +31,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import app.carapp.protocol.BRIGHTNESS_MAX
 import app.carapp.protocol.Command
@@ -48,7 +56,8 @@ internal const val STATUS_VERSION = "Update the app on both phones"
 private val GAP = 8.dp
 private val PAD = 8.dp
 private val PROGRESS_HEIGHT = 56.dp
-private val STATUS_HEIGHT = 40.dp
+private const val STATUS_SP = 22f // never below 18 sp: read at a glance
+private val STATUS_PADDING = 8.dp
 private val MIN_TOP_AREA = 56.dp
 private const val ROWS = 5 // seek, volume, brightness, navigation, Videos
 
@@ -82,7 +91,11 @@ fun MainScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
         val landscape = maxWidth > maxHeight
-        val statusExtra = if (status != null) STATUS_HEIGHT + GAP else 0.dp
+        // The status box is as tall as its text needs where it really goes (one or two lines, whatever the
+        // font), so the layout arithmetic below counts the true height and nothing can be clipped.
+        val statusWidth = if (landscape) (maxWidth - PAD * 3) / 2 else maxWidth - PAD * 2
+        val statusHeight = if (status != null) rememberStatusHeight(status, statusWidth) else 0.dp
+        val statusExtra = if (status != null) statusHeight + GAP else 0.dp
 
         val top: @Composable (Modifier) -> Unit = { modifier ->
             TopAreaBox(
@@ -117,7 +130,7 @@ fun MainScreen(
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GAP)) {
                     top(Modifier.weight(1f).heightIn(min = MIN_TOP_AREA).fillMaxWidth())
                     ProgressBar(player?.positionMs, player?.durationMs)
-                    if (status != null) StatusLine(status)
+                    if (status != null) StatusLine(status, statusHeight)
                     videos(rowHeight)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GAP)) {
@@ -139,7 +152,7 @@ fun MainScreen(
             ) {
                 top(Modifier.fillMaxWidth().height(topHeight.coerceAtLeast(MIN_TOP_AREA)))
                 ProgressBar(player?.positionMs, player?.durationMs)
-                if (status != null) StatusLine(status)
+                if (status != null) StatusLine(status, statusHeight)
                 Controls(player, onCommand, rowHeight)
                 videos(rowHeight)
             }
@@ -262,9 +275,24 @@ private fun ProgressBar(positionMs: Long?, durationMs: Long?) {
     }
 }
 
+private val statusStyle
+    get() = TextStyle(fontSize = STATUS_SP.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+
+/** Height of [text] laid out in [width] at the status size, plus padding, in this platform's font. */
 @Composable
-private fun StatusLine(text: String) {
-    Box(Modifier.fillMaxWidth().height(STATUS_HEIGHT), contentAlignment = Alignment.Center) {
-        Label(text, Color(0xFFFFD54F), 22f, modifier = Modifier.testTag("status_line"))
+private fun rememberStatusHeight(text: String, width: Dp): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, width, density, measurer) {
+        val px = with(density) { width.roundToPx() }
+        val laidOut = measurer.measure(text, statusStyle, constraints = Constraints(maxWidth = px))
+        with(density) { laidOut.size.height.toDp() } + STATUS_PADDING
+    }
+}
+
+@Composable
+private fun StatusLine(text: String, height: Dp) {
+    Box(Modifier.fillMaxWidth().height(height).testTag("status_box"), contentAlignment = Alignment.Center) {
+        Label(text, Color(0xFFFFD54F), STATUS_SP, modifier = Modifier.fillMaxWidth().testTag("status_line"))
     }
 }
