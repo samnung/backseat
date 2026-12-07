@@ -6,6 +6,7 @@ import app.carapp.protocol.PlayerState
 import app.carapp.protocol.ServerMessage
 import app.carapp.remote.net.Connector
 import app.carapp.remote.net.Link
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -57,6 +58,12 @@ class FakeConnector : Connector {
 
     /** Set to make [open] throw. */
     var openError: Exception? = null
+
+    /** Set to make [open] never return (until cancelled). */
+    var openHangs = false
+
+    /** Set to make [ping] throw, which a real connector never does. */
+    var pingError: Exception? = null
     val opened = mutableListOf<String>()
     val links = mutableListOf<FakeLink>()
     val openTimes = mutableListOf<Long>()
@@ -70,6 +77,7 @@ class FakeConnector : Connector {
 
     override suspend fun ping(host: String, timeoutMs: Long): Boolean {
         pinged += host
+        pingError?.let { pingError = null; throw it }
         if (host in answering) {
             delay(pingLatencyMs)
             return true
@@ -81,6 +89,7 @@ class FakeConnector : Connector {
     override suspend fun open(host: String): Link {
         opened += host
         openTimes += clock()
+        if (openHangs) awaitCancellation()
         openError?.let { throw it }
         return FakeLink().also { links += it }
     }

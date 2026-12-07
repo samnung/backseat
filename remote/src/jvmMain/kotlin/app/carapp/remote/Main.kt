@@ -26,7 +26,7 @@ private object NoHaptics : Haptics {
 fun main() {
     val host = System.getProperty("carapp.host") ?: "127.0.0.1"
     val connector = KtorConnector(CIO.create())
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val vm = RemoteViewModel(connector, Discovery(connector, listOf(host)), MemoryHostStore(), scope)
     application {
         val state = rememberWindowState(size = DpSize(390.dp, 844.dp))

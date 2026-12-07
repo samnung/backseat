@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -35,11 +36,15 @@ class KtorConnectorTest {
 
     private val requests = mutableListOf<HttpRequestData>()
 
+    private val opened = mutableListOf<KtorConnector>()
+
+    @AfterTest fun closeConnectors() = opened.forEach { it.close() }
+
     private fun connector(handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) =
         KtorConnector(MockEngine { request ->
             requests += request
             handler(request)
-        })
+        }).also { opened += it }
 
     @Test fun pingIsTrueForTheExactAnswer() = answered {
         val c = connector { respond("carapp ok") }
@@ -63,7 +68,7 @@ class KtorConnectorTest {
     }
 
     @Test fun pingNeverThrows() = answered {
-        assertFalse(connector { throw java.io.IOException("unreachable") }.ping("172.20.10.5", 700))
+        assertFalse(connector { throw IllegalStateException("unreachable") }.ping("172.20.10.5", 700))
     }
 
     @Test fun pingGivesUpAfterTheTimeout() = runTest {
@@ -82,7 +87,7 @@ class KtorConnectorTest {
     @Test fun libraryIsNullOnAnyFailure() = answered {
         assertNull(connector { respondError(HttpStatusCode.InternalServerError) }.library("h"))
         assertNull(connector { respond("not json") }.library("h"))
-        assertNull(connector { throw java.io.IOException("x") }.library("h"))
+        assertNull(connector { throw IllegalStateException("x") }.library("h"))
     }
 
     @Test fun libraryIsNullWhenNobodyAnswers() = runTest {
@@ -95,7 +100,7 @@ class KtorConnectorTest {
         val c = connector { if (it.url.encodedPath == "/thumb/abc") respond(jpeg) else respondError(HttpStatusCode.NotFound) }
         assertContentEquals(jpeg, c.thumb("172.20.10.5", "abc"))
         assertNull(c.thumb("172.20.10.5", "other"))
-        assertNull(connector { throw java.io.IOException("x") }.thumb("h", "abc"))
+        assertNull(connector { throw IllegalStateException("x") }.thumb("h", "abc"))
     }
 
     @Test fun thumbIdIsEncodedInThePath() = answered {
@@ -105,7 +110,7 @@ class KtorConnectorTest {
 
     @Test fun openThrowsWhenTheSocketCannotBeOpened() = answered {
         assertFailsWith<Exception> { connector { respondError(HttpStatusCode.NotFound) }.open("172.20.10.5") }
-        assertFailsWith<Exception> { connector { throw java.io.IOException("refused") }.open("172.20.10.5") }
+        assertFailsWith<Exception> { connector { throw IllegalStateException("refused") }.open("172.20.10.5") }
         assertEquals("ws://172.20.10.5:8765/control", requests.first().url.toString())
     }
 

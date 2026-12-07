@@ -6,10 +6,6 @@ plugins {
 }
 
 kotlin {
-    compilerOptions {
-        optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi") // runTest, currentTime, advanceTimeBy
-    }
-
     jvm()
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
@@ -19,6 +15,10 @@ kotlin {
     }
 
     sourceSets {
+        matching { it.name.endsWith("Test") }.configureEach {
+            languageSettings.optIn("kotlinx.coroutines.ExperimentalCoroutinesApi") // runTest, currentTime, advanceTimeBy
+        }
+
         commonMain.dependencies {
             api(project(":protocol"))
             api(libs.kotlinx.coroutines.core)
@@ -31,6 +31,7 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)
+            implementation(libs.kotlinx.coroutines.swing) // Dispatchers.Main: the UI thread the view model must be confined to
             @Suppress("DEPRECATION") // the explicit per-OS artifacts would tie the build to one OS
             implementation(compose.desktop.currentOs)
             runtimeOnly(libs.slf4j.nop) // Ktor logs through SLF4J; the runner has no log output

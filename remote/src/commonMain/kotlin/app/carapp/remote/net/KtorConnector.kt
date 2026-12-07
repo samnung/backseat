@@ -16,17 +16,23 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLPathPart
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -35,6 +41,8 @@ class KtorConnector(
     engine: HttpClientEngine,
     private val port: Int = DEFAULT_PORT, // only tests use another port
 ) : Connector {
+
+    private val ownScope = CoroutineScope(SupervisorJob())
 
     private val client = HttpClient(engine) {
         install(WebSockets)
@@ -57,11 +65,34 @@ class KtorConnector(
         false
     }
 
+    /**
+     * Ktor finishes the handshake on the client's own scope, so cancelling the caller does not stop
+     * it. A session that completes after the caller gave up is closed here instead of being left
+     * open, answering the Android's pings.
+     */
     override suspend fun open(host: String): Link {
-        val session = client.webSocketSession(ws(host, "/control")) {
-            timeout { connectTimeoutMillis = OPEN_TIMEOUT_MS }
+        val pending = ownScope.async {
+            client.webSocketSession(ws(host, "/control")) {
+                timeout { connectTimeoutMillis = OPEN_TIMEOUT_MS }
+            }
         }
-        return KtorLink(session)
+        try {
+            return KtorLink(pending.await())
+        } catch (e: Throwable) {
+            pending.invokeOnCompletion { failure ->
+                if (failure == null) {
+                    @OptIn(ExperimentalCoroutinesApi::class)
+                    pending.getCompleted().cancel()
+                }
+            }
+            throw e
+        }
+    }
+
+    /** Releases the engine; the connector cannot be used afterwards. */
+    fun close() {
+        ownScope.cancel()
+        client.close()
     }
 
     override suspend fun library(host: String): LibraryResponse? = fetch(host, "/library") { response ->
@@ -69,7 +100,7 @@ class KtorConnector(
     }
 
     override suspend fun thumb(host: String, videoId: String): ByteArray? =
-        fetch(host, "/thumb/${videoId.encodePathSegment()}") { it.bodyAsBytes() }
+        fetch(host, "/thumb/${videoId.encodeURLPathPart()}") { it.bodyAsBytes() }
 
     override fun camera(host: String): Flow<ByteArray> = emptyFlow()
 
@@ -109,17 +140,6 @@ internal fun authority(host: String, port: Int = DEFAULT_PORT): String {
     return "[${bare.replace("%25", "%").replace("%", "%25")}]:$port"
 }
 
-private fun String.encodePathSegment(): String = buildString {
-    for (b in this@encodePathSegment.encodeToByteArray()) {
-        val c = b.toInt() and 0xFF
-        val ch = c.toChar()
-        if (ch.isLetterOrDigit() && c < 128 || ch in "-._~") append(ch)
-        else append('%').append(HEX[c shr 4]).append(HEX[c and 15])
-    }
-}
-
-private const val HEX = "0123456789ABCDEF"
-
 private class KtorLink(private val session: DefaultClientWebSocketSession) : Link {
 
     override val messages: Flow<ServerMessage> = flow {
@@ -131,7 +151,10 @@ private class KtorLink(private val session: DefaultClientWebSocketSession) : Lin
             }
         } finally {
             withContext(NonCancellable) {
-                withTimeoutOrNull<Unit>(CLOSE_TIMEOUT_MS) { session.close(CloseReason(CloseReason.Codes.NORMAL, "")) }
+                withTimeoutOrNull<Unit>(CLOSE_TIMEOUT_MS) {
+                    session.close(CloseReason(CloseReason.Codes.NORMAL, ""))
+                    session.coroutineContext.job.join() // the close frame has to go out before the socket is dropped
+                }
                 session.cancel()
             }
         }

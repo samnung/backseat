@@ -170,7 +170,7 @@ class RemoteViewModelTest {
         assertEquals(2, h.connector.opened.size)
     }
 
-    @Test fun threeFailedFindsMeanNotConnectedAndItKeepsRetryingEveryFiveSeconds() = runTest {
+    @Test fun threeFailedAttemptsMeanNotConnectedAndItKeepsRetryingEveryFiveSeconds() = runTest {
         val h = harness(answering = emptySet())
         h.vm.start()
         // find 1 ends at 1 500, find 2 starts at 2 500 and ends at 4 000, find 3 starts at 6 000, ends at 7 500
@@ -455,8 +455,9 @@ class RemoteViewModelTest {
         advanceTimeBy(1_200)
         runCurrent()
         assertEquals(2, h.connector.links.size)
-        // The second socket stays open without a State: a second loop would have opened more.
-        advanceTimeBy(60_000)
+        // The second socket stays open without a State (for less than the silence limit): a second
+        // loop would have opened more.
+        advanceTimeBy(5_000)
         assertEquals(2, h.connector.links.size)
         assertTrue(h.connector.links[1].collecting)
         assertTrue(h.connector.links[0].closed)
@@ -491,5 +492,162 @@ class RemoteViewModelTest {
         h.link.close()
         runCurrent()
         assertNull(h.vm.thumb("v1"))
+    }
+
+    // Silence: a dead Android sends no FIN, so a link that says nothing is as good as closed.
+
+    @Test fun silentLinkIsTreatedAsClosedAfterSixSeconds() = runTest {
+        val h = harness()
+        h.connect(PlayerState(volume = 3)) // the State arrives at t = 0
+        advanceTimeBy(5_999)
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(6_000, currentTime)
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        assertNull(h.ui.player)
+        assertNull(h.vm.host)
+        assertTrue(h.link.closed) // the collector was cancelled, which closes the socket
+        // The ladder runs: the reconnect attempt comes 1 s later.
+        advanceTimeBy(999)
+        assertEquals(1, h.connector.opened.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, h.connector.opened.size)
+        assertEquals(7_000, h.connector.openTimes.last())
+    }
+
+    @Test fun linkThatNeverSendsAnythingIsDroppedToo() = runTest {
+        val h = harness()
+        h.vm.start()
+        runCurrent()
+        assertEquals(0L, h.connector.openTimes.single())
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertTrue(h.link.closed)
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(2, h.connector.opened.size)
+    }
+
+    @Test fun aLinkSendingEveryTwoSecondsStaysConnected() = runTest {
+        val h = harness()
+        h.connect(PlayerState(volume = 3))
+        repeat(60) {
+            advanceTimeBy(2_000)
+            h.link.push(PlayerState(volume = 3))
+            runCurrent()
+        }
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
+        assertEquals(1, h.connector.opened.size)
+        assertFalse(h.link.closed)
+    }
+
+    @Test fun mismatchingStatesAndErrorFramesCountAsNotSilent() = runTest {
+        val h = harness()
+        h.connect(PlayerState(protocolVersion = 2))
+        repeat(10) {
+            advanceTimeBy(4_000)
+            h.link.push(if (it % 2 == 0) ServerMessage.Error("bad_message") else ServerMessage.State(PlayerState(protocolVersion = 2)))
+            runCurrent()
+        }
+        assertEquals(ConnectionStatus.VersionMismatch, h.ui.status)
+        assertEquals(1, h.connector.opened.size)
+    }
+
+    // Failed attempts of any kind count toward NotConnected.
+
+    @Test fun threeOpenFailuresInARowMeanNotConnected() = runTest {
+        val h = harness()
+        h.connector.openError = RuntimeException("refused")
+        h.vm.start()
+        runCurrent()
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(1_000)
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(2_000) // third attempt at 3 000
+        runCurrent()
+        assertEquals(3, h.connector.opened.size)
+        assertEquals(ConnectionStatus.NotConnected, h.ui.status)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(4, h.connector.opened.size)
+        assertEquals(ConnectionStatus.NotConnected, h.ui.status)
+    }
+
+    @Test fun silentLinksWithoutAStateAlsoCountAsFailedAttempts() = runTest {
+        val h = harness()
+        h.vm.start()
+        advanceTimeBy(6_000 * 3 + 1_000 + 2_000) // three silent links and their waits
+        runCurrent()
+        assertEquals(ConnectionStatus.NotConnected, h.ui.status)
+    }
+
+    @Test fun aFirstStateResetsTheFailedAttemptCount() = runTest {
+        val h = harness()
+        h.connector.openError = RuntimeException("refused")
+        h.vm.start()
+        advanceTimeBy(1_500) // two failed attempts (0 and 1 000)
+        h.connector.openError = null
+        advanceTimeBy(2_000) // the third attempt, at 3 000, works
+        runCurrent()
+        h.link.push(PlayerState())
+        runCurrent()
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
+        // Now two failures after a State must not reach NotConnected (they would if the count had stayed at 2).
+        h.connector.openError = RuntimeException("refused")
+        h.link.close()
+        runCurrent()
+        advanceTimeBy(1_000) // attempt fails
+        runCurrent()
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(2_000) // attempt fails
+        runCurrent()
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(5_000) // the third failure in a row since the State
+        runCurrent()
+        assertEquals(ConnectionStatus.NotConnected, h.ui.status)
+    }
+
+    // open() has its own bound.
+
+    @Test fun openThatNeverReturnsIsGivenUpAfterThreeSeconds() = runTest {
+        val h = harness()
+        h.connector.openHangs = true
+        h.vm.start()
+        advanceTimeBy(2_999)
+        assertEquals(1, h.connector.opened.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(1_000) // the ladder's 1 s
+        runCurrent()
+        assertEquals(2, h.connector.opened.size)
+        assertEquals(4_000, h.connector.openTimes.last())
+    }
+
+    @Test fun stopDuringOpenStopsEverything() = runTest {
+        val h = harness()
+        h.connector.openHangs = true
+        h.vm.start()
+        advanceTimeBy(1_000)
+        h.vm.stop()
+        advanceTimeBy(60_000)
+        assertEquals(1, h.connector.opened.size)
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+    }
+
+    @Test fun anUnexpectedExceptionDoesNotEndRetrying() = runTest {
+        val h = harness()
+        h.connector.pingError = IllegalStateException("bug")
+        h.vm.start()
+        runCurrent()
+        assertEquals(ConnectionStatus.Searching, h.ui.status)
+        advanceTimeBy(1_000)
+        runCurrent()
+        h.link.push(PlayerState())
+        runCurrent()
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
     }
 }

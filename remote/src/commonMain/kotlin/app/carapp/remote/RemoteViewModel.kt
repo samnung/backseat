@@ -8,18 +8,20 @@ import app.carapp.protocol.ServerMessage
 import app.carapp.remote.net.Connector
 import app.carapp.remote.net.Discovery
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ConnectionStatus { Searching, Connected, NotConnected, VersionMismatch }
 
@@ -31,13 +33,22 @@ data class RemoteUiState(
 
 /**
  * Finds the Android, keeps one socket to it, and shows only what it reports: [send] never changes
- * [ui]. Call [start], [stop] and [send] from one thread (the UI thread); the work runs on [scope].
+ * [ui].
+ *
+ * [scope] must be confined to one thread (the UI thread) and [start], [stop] and [send] must be
+ * called on that thread: the state below is plain fields, safe only because nothing runs in
+ * parallel. All work runs on [scope]; nothing blocks.
+ *
+ * A link that sends nothing at all (no state, no error frame) for [silenceTimeoutMs] is treated as
+ * closed: the Android sends its state at least every couple of seconds, and a dead Android sends
+ * no FIN.
  */
 class RemoteViewModel(
     private val connector: Connector,
     private val discovery: Discovery,
     private val hostStore: HostStore,
     private val scope: CoroutineScope,
+    private val silenceTimeoutMs: Long = 6_000,
 ) {
     private val _ui = MutableStateFlow(RemoteUiState())
     val ui: StateFlow<RemoteUiState> = _ui.asStateFlow()
@@ -50,19 +61,14 @@ class RemoteViewModel(
     private var job: Job? = null
     private var outbox: Channel<Command>? = null
 
-    // Bumped by every start and stop, so a run that is being cancelled can never write state.
-    private var generation = 0
-
     fun start() {
         if (job != null) return
-        val gen = ++generation
         _ui.update { RemoteUiState(library = it.library) }
-        job = scope.launch { run(gen) }
+        job = scope.launch { run() }
     }
 
     fun stop() {
         val running = job ?: return
-        generation++
         job = null
         outbox = null
         running.cancel()
@@ -81,85 +87,99 @@ class RemoteViewModel(
         return connector.thumb(h, videoId)
     }
 
-    private fun alive(gen: Int) = gen == generation
-
-    private fun mutate(gen: Int, change: (RemoteUiState) -> RemoteUiState) {
-        if (alive(gen)) _ui.update(change)
-    }
-
-    private suspend fun run(gen: Int) {
-        var failedFinds = 0
-        var retries = 0
+    /**
+     * One attempt after another: find, open, serve until the link ends. An attempt that does not
+     * reach a first `State` counts as failed; three failed in a row mean [ConnectionStatus.NotConnected],
+     * and retrying goes on. A first `State` resets the count.
+     */
+    private suspend fun run() {
+        var failed = 0
         while (true) {
-            val found = discovery.find(hostStore.lastHost)
-            if (found == null) {
-                failedFinds++
-            } else {
-                failedFinds = 0
-                mutate(gen) { it.copy(status = ConnectionStatus.Searching) }
-                if (connectAndServe(gen, found)) retries = 0
+            val gotState = try {
+                val host = discovery.find(hostStore.lastHost)
+                host != null && connectAndServe(host)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false // whatever went wrong, it is one more failed attempt, never the end of retrying
             }
-            if (!alive(gen)) return
-            leaveConnection(gen, keepNotConnected = found == null && failedFinds >= MAX_FAILED_FINDS)
-            delay(retryDelayMs(retries++))
-        }
-    }
-
-    private fun leaveConnection(gen: Int, keepNotConnected: Boolean) {
-        if (!alive(gen)) return
-        outbox = null
-        _host.value = null
-        mutate(gen) {
-            it.copy(
-                status = if (keepNotConnected) ConnectionStatus.NotConnected else ConnectionStatus.Searching,
-                player = null,
-            )
+            if (gotState) failed = 0 else failed++
+            outbox = null
+            _host.value = null
+            _ui.update {
+                it.copy(
+                    status = if (failed >= MAX_FAILED_ATTEMPTS) ConnectionStatus.NotConnected else ConnectionStatus.Searching,
+                    player = null,
+                )
+            }
+            delay(retryDelayMs(if (gotState) 0 else failed - 1))
         }
     }
 
     /** One socket's life. Returns true when the Android sent a matching state. */
-    private suspend fun connectAndServe(gen: Int, host: String): Boolean {
-        val link = try {
-            connector.open(host)
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            return false
-        }
+    @OptIn(DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC, see below
+    private suspend fun connectAndServe(host: String): Boolean {
+        val link = withTimeoutOrNull(OPEN_TIMEOUT_MS) {
+            try {
+                connector.open(host)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        } ?: return false
         val commands = Channel<Command>(Channel.UNLIMITED)
         var gotState = false
         try {
             coroutineScope {
-                launch {
-                    for (command in commands) link.send(command)
-                }
                 var fetchedRevision: Int? = null
                 var libraryJob: Job? = null
-                link.messages.collect { message ->
-                    if (!alive(gen) || message !is ServerMessage.State) return@collect
-                    val state = message.state
-                    if (state.protocolVersion != PROTOCOL_VERSION) {
-                        outbox = null
-                        _host.value = null
-                        mutate(gen) { it.copy(status = ConnectionStatus.VersionMismatch, player = null) }
-                        return@collect
+                var watchdog: Job? = null
+                lateinit var reader: Job
+                fun arm() {
+                    watchdog?.cancel()
+                    watchdog = launch {
+                        delay(silenceTimeoutMs)
+                        reader.cancel() // closes the socket
                     }
-                    gotState = true
-                    if (outbox == null) {
-                        outbox = commands
-                        _host.value = host
-                        if (hostStore.lastHost != host) hostStore.lastHost = host
-                    }
-                    mutate(gen) { it.copy(status = ConnectionStatus.Connected, player = state) }
-                    if (state.libraryRevision != fetchedRevision) {
-                        fetchedRevision = state.libraryRevision
-                        libraryJob?.cancel()
-                        libraryJob = launch {
-                            val library = connector.library(host) ?: return@launch
-                            mutate(gen) { it.copy(library = library) }
+                }
+                // First, and ATOMIC: a link that is open must be collected (which is what closes it)
+                // even when this is cancelled before the reader ever got to run.
+                reader = launch(start = CoroutineStart.ATOMIC) {
+                    link.messages.collect { message ->
+                        arm()
+                        if (message !is ServerMessage.State) return@collect
+                        val state = message.state
+                        if (state.protocolVersion != PROTOCOL_VERSION) {
+                            outbox = null
+                            _host.value = null
+                            _ui.update { it.copy(status = ConnectionStatus.VersionMismatch, player = null) }
+                            return@collect
+                        }
+                        gotState = true
+                        if (outbox == null) {
+                            outbox = commands
+                            _host.value = host
+                            if (hostStore.lastHost != host) hostStore.lastHost = host
+                        }
+                        _ui.update { it.copy(status = ConnectionStatus.Connected, player = state) }
+                        if (state.libraryRevision != fetchedRevision) {
+                            fetchedRevision = state.libraryRevision
+                            libraryJob?.cancel()
+                            libraryJob = this@coroutineScope.launch {
+                                val library = connector.library(host) ?: return@launch
+                                _ui.update { it.copy(library = library) }
+                            }
                         }
                     }
                 }
-                // The socket is closed: stop the sender and any library fetch still running.
+                val sender = launch {
+                    for (command in commands) link.send(command)
+                }
+                arm() // a link that never sends anything is silent too
+                reader.join()
+                // The socket is closed: stop the watchdog, the sender and any library fetch still running.
+                sender.cancel()
                 coroutineContext.cancelChildren()
             }
         } finally {
@@ -168,13 +188,14 @@ class RemoteViewModel(
         return gotState
     }
 
-    private fun retryDelayMs(retries: Int): Long = when (retries) {
+    private fun retryDelayMs(step: Int): Long = when (step) {
         0 -> 1_000L
         1 -> 2_000L
         else -> 5_000L
     }
 
     private companion object {
-        const val MAX_FAILED_FINDS = 3
+        const val MAX_FAILED_ATTEMPTS = 3
+        const val OPEN_TIMEOUT_MS = 3_000L
     }
 }

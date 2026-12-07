@@ -54,4 +54,13 @@ class DiscoveryTest {
         assertEquals("fe80::1%en0", Discovery(connector).find("fe80::1%en0"))
         assertEquals(listOf("fe80::1%en0"), connector.pinged)
     }
+
+    @Test fun aSlowRememberedHostIsStillFoundWithinTheSweepWindow() = runTest {
+        val connector = FakeConnector().apply { answering = setOf("172.20.10.4"); pingLatencyMs = 1_000 }
+        assertEquals("172.20.10.4", Discovery(connector).find("172.20.10.4"))
+        assertEquals(1_000, currentTime)
+        // pinged once, and the sweep ran meanwhile
+        assertEquals(1, connector.pinged.count { it == "172.20.10.4" })
+        assertTrue(connector.pinged.size > 1)
+    }
 }

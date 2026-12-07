@@ -4,6 +4,7 @@ import app.carapp.child.core.CarController
 import app.carapp.child.core.Source
 import app.carapp.protocol.Codec
 import app.carapp.protocol.DEFAULT_PORT
+import app.carapp.protocol.PlayerState
 import app.carapp.protocol.ServerMessage
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -27,7 +28,10 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -47,6 +51,12 @@ class RemoteServer(
     /** A remote that answers no ping for [pingTimeout] is dropped. Tests shorten both. */
     private val pingPeriod: Duration = 5.seconds,
     private val pingTimeout: Duration = 10.seconds,
+    /**
+     * A `/control` socket that has been sent nothing for this long gets the current state again.
+     * The remote cannot see engine-level pings, so without this a dead Android and a quiet one look
+     * the same to it. Tests shorten it.
+     */
+    private val heartbeat: Duration = 2.seconds,
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val sockets = AtomicInteger()
@@ -126,10 +136,11 @@ class RemoteServer(
             sockets.incrementAndGet()
             // Completes only when the handler and every coroutine it started have ended.
             coroutineContext.job.invokeOnCompletion { sockets.decrementAndGet() }
-            val sender = launch { sendStates() }
+            val lastSent = LastSent()
+            val sender = launch { sendStates(lastSent) }
             try {
                 for (frame in incoming) {
-                    if (frame is Frame.Text) onText(frame.readText())
+                    if (frame is Frame.Text) onText(frame.readText(), lastSent)
                     // Binary and anything else: ignored.
                 }
             } finally {
@@ -138,10 +149,28 @@ class RemoteServer(
         }
     }
 
-    /** The current state, then every later one; a slow socket skips states in between. A failed send ends this socket only. */
-    private suspend fun DefaultWebSocketServerSession.sendStates() {
+    /** When a socket was last sent anything; the state sender and the error replies both write it. */
+    private class LastSent {
+        @Volatile private var at = TimeSource.Monotonic.markNow()
+        fun mark() { at = TimeSource.Monotonic.markNow() }
+        fun idle(): Duration = at.elapsedNow()
+    }
+
+    /**
+     * The current state, then every later one; a slow socket skips states in between. When nothing
+     * has been sent for [heartbeat], the current state goes out again. This is the only state writer
+     * of the socket. A failed send ends this socket only.
+     */
+    private suspend fun DefaultWebSocketServerSession.sendStates(lastSent: LastSent) {
         try {
-            controller.state.collect { send(Frame.Text(Codec.encode(ServerMessage.State(it)))) }
+            var sent: PlayerState? = null
+            while (true) {
+                val wait = (heartbeat - lastSent.idle()).coerceAtLeast(Duration.ZERO)
+                val next = withTimeoutOrNull(wait) { controller.state.first { it != sent } } ?: controller.state.value
+                send(Frame.Text(Codec.encode(ServerMessage.State(next))))
+                lastSent.mark()
+                sent = next
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -152,11 +181,12 @@ class RemoteServer(
         }
     }
 
-    private suspend fun DefaultWebSocketServerSession.onText(text: String) {
+    private suspend fun DefaultWebSocketServerSession.onText(text: String, lastSent: LastSent) {
         val command = Codec.decodeCommand(text)
         if (command == null) {
             try {
                 send(Frame.Text(Codec.encode(ServerMessage.Error("bad_message"))))
+                lastSent.mark()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -443,6 +443,57 @@ class RemoteServerTest {
         }
     }
 
+    @Test fun quietSocketGetsTheSameStateAgainEveryHeartbeat() {
+        val port = freePort()
+        val real = RemoteServer(controller, thumb = { null }, heartbeat = 100.milliseconds)
+        real.start(port)
+        var peer: Peer? = null
+        try {
+            peer = Peer(port)
+            val times = mutableListOf<Long>()
+            val frames = mutableListOf<String>()
+            while (frames.size < 5) {
+                val frame = peer.texts.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                assertNotNull("heartbeat stopped after ${frames.size} frames", frame)
+                frames.add(frame!!)
+                times += System.nanoTime()
+            }
+            assertEquals("every frame is the same State", 1, frames.toSet().size)
+            assertEquals(5, (Codec.decodeServerMessage(frames[0]) as ServerMessage.State).state.volume)
+            // Frames 2..5 are heartbeats: about 100 ms apart, never back to back.
+            times.zipWithNext { a, b -> (b - a) / 1_000_000 }.forEach { assertTrue("gap $it ms", it in 60..400) }
+        } finally {
+            peer?.close()
+            real.stop()
+        }
+    }
+
+    @Test fun noHeartbeatWhileStatesKeepChanging() {
+        val port = freePort()
+        val real = RemoteServer(controller, thumb = { null }, heartbeat = 400.milliseconds)
+        real.start(port)
+        var peer: Peer? = null
+        try {
+            peer = Peer(port)
+            peer.awaitVolume(5)
+            repeat(8) {
+                peer.send(Command.VolumeStep(1))
+                Thread.sleep(50)
+            }
+            peer.awaitVolume(13)
+            // Changes came every 50 ms, far faster than 400 ms: nothing was repeated.
+            val volumes = mutableListOf<Int>()
+            while (true) {
+                val text = peer.texts.poll(100, TimeUnit.MILLISECONDS) ?: break
+                volumes += (Codec.decodeServerMessage(text) as ServerMessage.State).state.volume
+            }
+            assertEquals(volumes.distinct(), volumes.filterIndexed { i, v -> i == 0 || volumes[i - 1] != v })
+        } finally {
+            peer?.close()
+            real.stop()
+        }
+    }
+
     private companion object {
         const val TIMEOUT_MS = 5_000L
     }
