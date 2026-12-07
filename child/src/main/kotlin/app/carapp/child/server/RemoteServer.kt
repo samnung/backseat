@@ -1,0 +1,164 @@
+package app.carapp.child.server
+
+import app.carapp.child.core.CarController
+import app.carapp.child.core.Source
+import app.carapp.protocol.Codec
+import app.carapp.protocol.DEFAULT_PORT
+import app.carapp.protocol.ServerMessage
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The HTTP and WebSocket side of the child: remotes read the state and the library, and send commands.
+ * It only ever calls [CarController.handle] and read-only accessors, so nothing a remote does can stop
+ * the player. No android.* here, so it runs in plain JVM tests.
+ *
+ * Every `/control` socket has its own coroutine that sends the newest state; a socket that does not
+ * read only delays itself.
+ */
+class RemoteServer(
+    private val controller: CarController,
+    private val thumb: suspend (videoId: String) -> ByteArray?,
+) {
+    private var engine: EmbeddedServer<*, *>? = null
+
+    /** Installs everything; tests call it directly, [start] calls it for the real server. */
+    fun Application.routes() {
+        install(WebSockets) {
+            pingPeriod = PING_PERIOD
+            timeout = PING_TIMEOUT
+            maxFrameSize = MAX_FRAME_BYTES
+        }
+        routing {
+            ping()
+            library()
+            thumbnail()
+            control()
+        }
+    }
+
+    /** Listens on [port] for IPv4 and IPv6. Throws if the port cannot be bound; nothing is left running then. */
+    @Synchronized
+    fun start(port: Int = DEFAULT_PORT) {
+        check(engine == null) { "already started" }
+        // "::" is dual-stack on Android: IPv6 and IPv4 clients on the same port.
+        val created = embeddedServer(CIO, host = "::", port = port) { routes() }
+        try {
+            created.start(wait = false)
+        } catch (e: Throwable) {
+            try {
+                created.stop(0, 0)
+            } catch (_: Exception) {
+                // keep the bind failure as the error
+            }
+            throw e
+        }
+        engine = created
+    }
+
+    @Synchronized
+    fun stop() {
+        engine?.stop(GRACE_MS, TIMEOUT_MS)
+        engine = null
+    }
+
+    private fun Route.ping() {
+        get("/ping") { call.respondText("carapp ok") }
+    }
+
+    private fun Route.library() {
+        get("/library") {
+            call.respondText(Codec.encode(controller.library()), ContentType.Application.Json)
+        }
+    }
+
+    private fun Route.thumbnail() {
+        get("/thumb/{videoId}") {
+            val id = call.parameters["videoId"]
+            if (id.isNullOrEmpty() || '/' in id || '\\' in id || ".." in id) {
+                return@get call.respond(HttpStatusCode.NotFound)
+            }
+            val bytes = try {
+                thumb(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (bytes == null) call.respond(HttpStatusCode.NotFound) else call.respondBytes(bytes, ContentType.Image.JPEG)
+        }
+    }
+
+    private fun Route.control() {
+        webSocket("/control") {
+            val sender = launch { sendStates() }
+            try {
+                for (frame in incoming) {
+                    if (frame is Frame.Text) onText(frame.readText())
+                    // Binary and anything else: ignored.
+                }
+            } finally {
+                sender.cancel() // or the handler would wait for it, and a reconnecting remote would leak one
+            }
+        }
+    }
+
+    /** The current state, then every later one; a slow socket skips states in between. A failed send ends this socket only. */
+    private suspend fun DefaultWebSocketServerSession.sendStates() {
+        try {
+            controller.state.collect { send(Frame.Text(Codec.encode(ServerMessage.State(it)))) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            try {
+                close() // the remote is gone; nothing to report
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private suspend fun DefaultWebSocketServerSession.onText(text: String) {
+        val command = Codec.decodeCommand(text)
+        if (command == null) {
+            try {
+                send(Frame.Text(Codec.encode(ServerMessage.Error("bad_message"))))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The remote went away between its frame and our answer.
+            }
+        } else {
+            controller.handle(command, Source.Remote)
+        }
+    }
+
+    private companion object {
+        val PING_PERIOD = 5.seconds
+        val PING_TIMEOUT = 10.seconds
+        const val MAX_FRAME_BYTES = 64L * 1024
+        const val GRACE_MS = 100L
+        const val TIMEOUT_MS = 500L
+    }
+}

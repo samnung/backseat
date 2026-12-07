@@ -13,6 +13,8 @@ import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.net.wifi.WifiManager
 import android.provider.MediaStore
 import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,6 +22,8 @@ import app.carapp.child.core.CarController
 import app.carapp.child.device.AndroidDeviceControls
 import app.carapp.child.engine.ExoPlayerEngine
 import app.carapp.child.library.MediaStoreVideoSource
+import app.carapp.child.server.Nsd
+import app.carapp.child.server.RemoteServer
 import app.carapp.child.store.PrefsStateStore
 import app.carapp.child.ui.Thumbnails
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +31,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -53,6 +60,11 @@ class PlayerService : Service() {
     private lateinit var controller: CarController
     private lateinit var thumbnails: Thumbnails
     private var rescanJob: Job? = null
+    private var server: RemoteServer? = null
+    private var serverJob: Job? = null
+    private var nsd: Nsd? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = rescan()
@@ -73,6 +85,9 @@ class PlayerService : Service() {
         thumbnails = Thumbnails(this, controller)
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
         scope.launch { controller.refreshLibrary() }
+        acquireLocks()
+        startServer()
+        nsd = Nsd(this).also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -81,10 +96,43 @@ class PlayerService : Service() {
 
     override fun onDestroy() {
         contentResolver.unregisterContentObserver(mediaObserver)
-        // Cancel first: the controller's last act is to save the position, which reads the player.
+        // The network goes first, while the controller is still there; then cancel the scope:
+        // the controller's last act is to save the position, which reads the player.
+        nsd?.stop()
+        runBlocking { serverJob?.cancelAndJoin() }
+        server?.stop()
         scope.cancel()
         engine.release()
+        wifiLock?.release()
+        wakeLock?.release()
         super.onDestroy()
+    }
+
+    /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
+    private fun startServer() {
+        val remote = RemoteServer(controller) { thumbnails.jpeg(it) }
+        server = remote
+        serverJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    remote.start()
+                    Log.i(TAG, "remote server listening")
+                    return@launch
+                } catch (e: Exception) {
+                    Log.e(TAG, "remote server cannot start, retrying", e)
+                }
+                delay(SERVER_RETRY_MS)
+            }
+        }
+    }
+
+    // FULL_HIGH_PERF is deprecated, but it is the only Wi-Fi lock mode that holds with the screen off.
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        val wifi = getSystemService(WifiManager::class.java)
+        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "carapp:remote").apply { acquire() }
+        val power = getSystemService(PowerManager::class.java)
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "carapp:remote").apply { acquire() }
     }
 
     /** Rescans after changes settle; a burst of MediaStore changes (a folder being copied) gives one scan. */
@@ -126,6 +174,7 @@ class PlayerService : Service() {
         const val CHANNEL = "playback"
         const val NOTIFICATION_ID = 1
         const val RESCAN_DELAY_MS = 500L
+        const val SERVER_RETRY_MS = 5_000L
         val VIDEOS = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
     }
 }
