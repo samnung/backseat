@@ -39,6 +39,7 @@ import app.carapp.child.core.Source
 import app.carapp.child.lock.PinAttempts
 import app.carapp.child.setup.SetupChecks
 import app.carapp.child.setup.SetupStatus
+import app.carapp.child.ui.Cover
 import app.carapp.child.ui.LibraryScreen
 import app.carapp.child.ui.LocalSideInset
 import app.carapp.child.ui.LockOverlay
@@ -47,6 +48,8 @@ import app.carapp.child.ui.ParentSettingsScreen
 import app.carapp.child.ui.PlayerScreen
 import app.carapp.child.ui.SetupScreen
 import app.carapp.child.ui.SideMargin
+import app.carapp.child.ui.coverOf
+import app.carapp.child.ui.screensGetBack
 import app.carapp.protocol.BRIGHTNESS_MAX
 import app.carapp.protocol.Command
 import app.carapp.protocol.LibraryResponse
@@ -255,23 +258,24 @@ class MainActivity : ComponentActivity() {
         }
         val status = setupStatus
         val checks = setupChecks
-        val showSetup = !state.locked && status != null && (!status.complete || setupAgain)
-        val showSettings = !state.locked && !showSetup && settingsOpen
+        val cover = coverOf(state.locked, status?.complete, setupAgain, settingsOpen)
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
         ParentEntry(
-            enabled = !state.locked && !showSetup && !showSettings,
+            enabled = cover == Cover.None,
             attempts = pinAttempts,
             checkPin = controller::checkPin,
             onOpen = { settingsOpen = true },
-        ) {
+        ) { entryPadOpen ->
             if (showingLibrary) {
                 library?.let { LibraryScreen(it, service.thumbnails, gridState, onPlay = { id -> send(Command.PlayVideo(id)) }) }
             } else {
-                PlayerScreen(state, service.exoPlayer, send)
+                // Off under any covering layer, so Back goes to that layer even when the player is
+                // composed after it (a remote starts a video while setup or settings are open).
+                PlayerScreen(state, service.exoPlayer, send, backEnabled = screensGetBack(cover, entryPadOpen))
             }
         }
-        if (showSetup && checks != null) {
+        if (cover == Cover.Setup && status != null && checks != null) {
             SetupScreen(
                 status = status,
                 checks = checks,
@@ -280,7 +284,7 @@ class MainActivity : ComponentActivity() {
                 onBack = if (status.complete) ({ setupAgain = false }) else null,
             )
         }
-        if (showSettings && checks != null) {
+        if (cover == Cover.Settings && checks != null) {
             ParentSettingsScreen(
                 store = service.store,
                 checks = checks,

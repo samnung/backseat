@@ -62,7 +62,7 @@ import kotlin.math.roundToInt
  * While locked the controls are hidden (and stay hidden after unlocking until a tap).
  */
 @Composable
-fun PlayerScreen(state: PlayerState, player: ExoPlayer, send: (Command) -> Unit) {
+fun PlayerScreen(state: PlayerState, player: ExoPlayer, send: (Command) -> Unit, backEnabled: Boolean) {
     var overlayShown by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
     var touching by remember { mutableStateOf(false) }
@@ -76,7 +76,8 @@ fun PlayerScreen(state: PlayerState, player: ExoPlayer, send: (Command) -> Unit)
     LaunchedEffect(state.locked) {
         if (state.locked) overlayShown = false
     }
-    BackHandler(enabled = !state.locked) { send(Command.Stop) }
+    // [backEnabled] is false while a parent screen or PIN pad covers the player: Back is theirs then.
+    BackHandler(enabled = backEnabled && !state.locked) { send(Command.Stop) }
 
     Box(
         Modifier

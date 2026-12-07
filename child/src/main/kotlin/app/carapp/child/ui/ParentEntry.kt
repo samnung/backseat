@@ -30,7 +30,8 @@ fun ParentEntry(
     attempts: PinAttempts,
     checkPin: suspend (String) -> Boolean,
     onOpen: () -> Unit,
-    content: @Composable () -> Unit,
+    /** Receives whether this entry's PIN pad is open over it (then Back is the pad's). */
+    content: @Composable (entryPadOpen: Boolean) -> Unit,
 ) {
     var padOpen by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) {
@@ -80,7 +81,7 @@ fun ParentEntry(
                 }
             },
     ) {
-        content()
+        content(padOpen)
         if (padOpen) {
             PinStep(
                 attempts = attempts,

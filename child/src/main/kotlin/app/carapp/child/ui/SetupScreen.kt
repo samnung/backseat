@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -83,6 +84,9 @@ fun SetupScreen(
         permission.launch(name)
     }
 
+    // Back is always handled here, never by the player or library under setup: it returns to parent
+    // settings when setup was run again, and does nothing during the first setup.
+    BackHandler { onBack?.invoke() }
     ParentLayer(
         onIdle = onBack,
         overlay = {
