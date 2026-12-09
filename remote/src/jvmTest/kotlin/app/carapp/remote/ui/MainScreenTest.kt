@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -178,7 +179,7 @@ class MainScreenTest {
         onNodeWithText("Farm animals 03").assertDoesNotExist()
     }
 
-    @Test fun cameraOnWithoutAFrameYetShowsTheTitle() = runComposeUiTest {
+    @Test fun cameraOnWithoutAFrameYetShowsTheTitleWhenThereIsNoThumbnail() = runComposeUiTest {
         setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), null, {}, {}) } }
         onNodeWithText("Farm animals 03").assertExists()
         assertTrue(!pictureShown())
@@ -241,8 +242,14 @@ class MainScreenTest {
                 heights += b.height.value
                 val floor = if (min88) 88.dp else 72.dp
                 assertTrue(b.height >= floor, "$tag is ${b.height}, floor $floor at $where")
-                // With a picture every row gives up what it can: exactly the floor.
-                if (picture) assertTrue(b.height < 72.5.dp, "$tag is ${b.height} with a picture at $where")
+                if (picture && h > w) {
+                    // Portrait: every row gives the picture what it can, exactly the floor.
+                    assertTrue(b.height < 72.5.dp, "$tag is ${b.height} with a picture at $where")
+                } else if (picture) {
+                    // Landscape: the rows have their own column; the camera changes nothing there.
+                    val fitted = ((h - 40) / 4f).coerceIn(72f, 88f)
+                    assertEquals(fitted, b.height.value, 1f, "$tag with a picture at $where") // whole pixels
+                }
             }
         }
         val top = onNodeWithTag("top_area").getBoundsInRoot()
@@ -284,7 +291,7 @@ class MainScreenTest {
         }
     }
 
-    @Test fun withAPictureTheRowsGoToTheirFloorAndNothingScrollsOnIphoneSizes() = runComposeUiTest {
+    @Test fun withAPictureRowsGoToTheirFloorInPortraitOnlyAndNothingScrollsOnIphoneSizes() = runComposeUiTest {
         // A picture only comes with Connected (MainScreen ignores a frame otherwise), so there is no status line.
         val pictures = mutableMapOf<Int, Pair<Float, Float>>()
         for ((w, h, _) in iphoneSizes) {
@@ -296,9 +303,135 @@ class MainScreenTest {
         val (_, portraitHeight) = pictures.getValue(393)
         assertTrue(portraitHeight >= 150f, "the picture is only $portraitHeight dp high at 393x759")
         assertEquals(279f, portraitHeight, 0.5f) // 393x759: 372 x 279 dp
-        assertEquals(212f, pictures.getValue(734).second, 0.5f) // 734x372: 283 x 212 dp
+        assertEquals(201f, pictures.getValue(734).second, 0.5f) // 734x372: 268 x 201 dp
         assertEquals(167f, pictures.getValue(375).second, 0.5f) // 375x647: 223 x 167 dp
-        assertEquals(215f, pictures.getValue(667).second, 0.5f) // 667x375: 287 x 215 dp
+        assertEquals(203.25f, pictures.getValue(667).second, 1f) // 667x375: 271 x 203 dp
+    }
+
+    @Test fun rowsFollowCameraOnNotTheFramesSoTheyNeverJumpUnderAFinger() = runComposeUiTest {
+        for ((w, h, _) in iphoneSizes) {
+            var frame by mutableStateOf<ByteArray?>(null)
+            setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(connected(playing(cameraOn = true)), frame, {}, {}) } }
+            val rows = listOf("btn_back10", "btn_vol_up", "btn_sleep", "btn_videos")
+            val before = rows.map { onNodeWithTag(it).getBoundsInRoot() }
+            if (h > w) assertTrue(before[0].height < 72.5.dp, "camera on, no frame yet: already at the floor at ${w}x$h")
+            frame = jpegBytes()
+            waitUntil(timeoutMillis = 5_000) { pictureShown() }
+            assertEquals(before, rows.map { onNodeWithTag(it).getBoundsInRoot() }, "a frame arrived at ${w}x$h")
+            frame = null // a stall: the 3 s expiry
+            waitForIdle()
+            assertTrue(!pictureShown())
+            assertEquals(before, rows.map { onNodeWithTag(it).getBoundsInRoot() }, "frames stopped at ${w}x$h")
+        }
+    }
+
+    // The current video's thumbnail and title.
+
+    private fun thumbs(fetch: suspend (String) -> ByteArray?) = Thumbs(fetch)
+
+    private fun androidx.compose.ui.test.ComposeUiTest.thumbShown() =
+        onAllNodesWithTag("top_thumb", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun thumbnailShownWithTheTitleWhenTheCameraIsOff() = runComposeUiTest {
+        val calls = mutableListOf<String>()
+        val t = thumbs { calls += it; jpegBytes(argb = 0xFFFF0000.toInt()) }
+        setContent { Box(portrait) { MainScreen(connected(playing(videoId = "v1", title = "Farm animals 03")), null, {}, {}, t) } }
+        val withoutThumb = onNodeWithTag("top_area").getBoundsInRoot()
+        waitUntil(timeoutMillis = 5_000) { thumbShown() }
+        onNodeWithTag("top_title_band", useUnmergedTree = true).assertExists()
+        onNodeWithText("Farm animals 03", useUnmergedTree = true).assertExists()
+        assertEquals(Px.Red, onNodeWithTag("top_area").captureToImage().at(0.5f, 0.4f))
+        assertEquals(listOf("v1"), calls)
+        // The top area does not change size when the thumbnail comes in.
+        assertEquals(withoutThumb, onNodeWithTag("top_area").getBoundsInRoot())
+        t.close()
+    }
+
+    @Test fun titleAloneWhenThereIsNoThumbnail() = runComposeUiTest {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val t = thumbs { calls.incrementAndGet(); null }
+        setContent { Box(portrait) { MainScreen(connected(playing(title = "Farm animals 03")), null, {}, {}, t) } }
+        waitUntil(timeoutMillis = 5_000) { calls.get() == 1 }
+        waitForIdle()
+        assertTrue(!thumbShown())
+        onNodeWithTag("top_title_band", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Farm animals 03").assertExists()
+        t.close()
+    }
+
+    @Test fun nothingPlayingShowsNothingPlaying() = runComposeUiTest {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val t = thumbs { calls.incrementAndGet(); jpegBytes() }
+        setContent { Box(portrait) { MainScreen(connected(playing(videoId = null, title = null)), null, {}, {}, t) } }
+        onNodeWithText("Nothing playing").assertExists()
+        waitForIdle()
+        assertTrue(!thumbShown())
+        assertEquals(0, calls.get())
+        t.close()
+    }
+
+    @Test fun aNewVideoSwapsTheThumbnailAndNeverShowsTheOldOneUnderTheNewTitle() = runComposeUiTest {
+        val second = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val t = thumbs { id ->
+            if (id == "v2") second.await()
+            jpegBytes(argb = if (id == "v1") 0xFFFF0000.toInt() else 0xFF0000FF.toInt())
+        }
+        var ui by mutableStateOf(connected(playing(videoId = "v1", title = "First")))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}, t) } }
+        waitUntil(timeoutMillis = 5_000) { thumbShown() }
+        assertEquals(Px.Red, onNodeWithTag("top_area").captureToImage().at(0.5f, 0.4f))
+        ui = connected(playing(videoId = "v2", title = "Second"))
+        waitForIdle()
+        // The new title alone while its thumbnail loads.
+        assertTrue(!thumbShown())
+        onNodeWithText("Second").assertExists()
+        second.complete(Unit)
+        waitUntil(timeoutMillis = 5_000) { thumbShown() }
+        assertEquals(Px.Blue, onNodeWithTag("top_area").captureToImage().at(0.5f, 0.4f))
+        onNodeWithText("Second", useUnmergedTree = true).assertExists()
+        t.close()
+    }
+
+    @Test fun cameraOnShowsThumbnailAndTitleUntilTheFirstFrameThenThePicture() = runComposeUiTest {
+        val t = thumbs { jpegBytes(argb = 0xFFFF0000.toInt()) }
+        var frame by mutableStateOf<ByteArray?>(null)
+        setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true, title = "Farm animals 03")), frame, {}, {}, t) } }
+        waitUntil(timeoutMillis = 5_000) { thumbShown() }
+        onNodeWithText("Farm animals 03", useUnmergedTree = true).assertExists()
+        assertTrue(!pictureShown())
+        frame = jpegBytes(argb = 0xFF0000FF.toInt())
+        waitUntil(timeoutMillis = 5_000) { pictureShown() }
+        assertTrue(!thumbShown())
+        onNodeWithText("Farm animals 03", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(Px.Blue, onNodeWithTag("top_area").captureToImage().at(0.5f, 0.5f))
+        t.close()
+    }
+
+    @Test fun aTapOnTheThumbnailTurnsTheCameraOn() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        val t = thumbs { jpegBytes() }
+        setContent { Box(portrait) { MainScreen(connected(), null, { sent += it }, {}, t) } }
+        waitUntil(timeoutMillis = 5_000) { thumbShown() }
+        onNodeWithTag("top_thumb", useUnmergedTree = true).performClick()
+        assertEquals(listOf<Command>(Command.SetCamera(true)), sent)
+        t.close()
+    }
+
+    @Test fun withAThumbnailNothingScrollsOnIphoneSizes() = runComposeUiTest {
+        val t = thumbs { jpegBytes() }
+        for ((w, h, _) in iphoneSizes) for (cameraOn in listOf(false, true)) {
+            setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(connected(playing(cameraOn = cameraOn)), null, {}, {}, t) } }
+            waitUntil(timeoutMillis = 5_000) { thumbShown() }
+            val root = onNodeWithTag("root").getBoundsInRoot()
+            val top = onNodeWithTag("top_area").getBoundsInRoot()
+            for (tag in ALL_MAIN_TAGS + "top_thumb" + "top_title_band") {
+                val b = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+                assertTrue(b.top >= root.top && b.bottom <= root.bottom + 0.5.dp && b.left >= root.left && b.right <= root.right + 0.5.dp, "$tag $b outside at ${w}x$h")
+            }
+            val band = onNodeWithTag("top_title_band", useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(band.top >= top.top && band.bottom <= top.bottom + 0.5.dp, "title band $band outside the top area $top at ${w}x$h")
+        }
+        t.close()
     }
 
     @Test fun statusTextIsShownInFullAtEveryWidthFrom320() = runComposeUiTest {

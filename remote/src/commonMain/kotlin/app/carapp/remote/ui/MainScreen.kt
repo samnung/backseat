@@ -1,5 +1,6 @@
 package app.carapp.remote.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -74,21 +80,24 @@ private fun statusText(status: ConnectionStatus): String? = when (status) {
     ConnectionStatus.Connected -> null
 }
 
-/** The driving screen. Shows only what [ui] says; a press calls [onCommand] and nothing else changes. */
+/**
+ * The driving screen. Shows only what [ui] says; a press calls [onCommand] and nothing else changes.
+ * [thumbs] supplies the current video's thumbnail for the top area (none without it).
+ */
 @Composable
 fun MainScreen(
     ui: RemoteUiState,
     cameraFrame: ByteArray?,
     onCommand: (Command) -> Unit,
     onVideos: () -> Unit,
+    thumbs: Thumbs? = null,
 ) {
     val connected = ui.status == ConnectionStatus.Connected
     val player = ui.player.takeIf { connected }
     val status = statusText(ui.status)
     // Only with the camera on: a frame the view model has not cleared yet never outlives what the Android reports.
-    val frame = cameraFrame.takeIf { player?.cameraOn == true }
-    // While a picture is shown it gets all the height the rows can give up: they go to their floor.
-    val picture = frame != null
+    val cameraOn = player?.cameraOn == true
+    val frame = cameraFrame.takeIf { cameraOn }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
         val landscape = maxWidth > maxHeight
@@ -101,6 +110,8 @@ fun MainScreen(
         val top: @Composable (Modifier) -> Unit = { modifier ->
             TopAreaBox(
                 title = player?.title,
+                videoId = player?.videoId,
+                thumbs = thumbs,
                 cameraFrame = frame,
                 enabled = player != null,
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
@@ -114,9 +125,10 @@ fun MainScreen(
         }
 
         if (landscape) {
-            // Four control rows share the height; they shrink (88 -> 72 dp) rather than scroll.
+            // Four control rows share the height; they shrink (88 -> 72 dp) rather than scroll. The camera
+            // changes nothing here: the rows have a column of their own.
             val fit = (maxHeight - PAD * 2 - GAP * 3) / 4
-            val rowHeight = if (picture) BUTTON_MIN_HEIGHT else fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
+            val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
             val needsScroll = fit < BUTTON_MIN_HEIGHT
             Row(
                 Modifier.fillMaxWidth()
@@ -143,7 +155,9 @@ fun MainScreen(
             // MIN_TOP_AREA for the top area; they shrink (88 -> 72 dp) rather than scroll.
             val fixed = PAD * 2 + PROGRESS_HEIGHT + GAP * 6 + statusExtra + MIN_TOP_AREA
             val fit = (maxHeight - fixed) / ROWS
-            val rowHeight = if (picture) BUTTON_MIN_HEIGHT else fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
+            // With the camera on (as the Android reports it, not whether a frame is in), the rows give the
+            // picture all they can: their floor. Following the frames would make them jump at every stall.
+            val rowHeight = if (cameraOn) BUTTON_MIN_HEIGHT else fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
             val needsScroll = fit < BUTTON_MIN_HEIGHT
             val topHeight: Dp = maxHeight - (fixed - MIN_TOP_AREA) - rowHeight * ROWS
             Column(
@@ -223,22 +237,52 @@ private fun RowScope.StepRow(
 @Composable
 private fun TopAreaBox(
     title: String?,
+    videoId: String?,
+    thumbs: Thumbs?,
     cameraFrame: ByteArray?,
     enabled: Boolean,
     onTap: () -> Unit,
     modifier: Modifier,
 ) {
+    // Keyed by the video: a new video starts without a picture, never with the previous one's.
+    val thumb = if (thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
     Box(
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF1C1C1C))
             .testTag("top_area")
-            .clickable(enabled = enabled, role = Role.Button, onClick = onTap), // over the picture too
+            .clickable(enabled = enabled, role = Role.Button, onClick = onTap), // over any picture too
         contentAlignment = Alignment.Center,
     ) {
-        val titleLabel = @Composable { Label(title ?: "Nothing playing", Color.White, 28f, modifier = Modifier.padding(16.dp)) }
-        // Until the first frame has decoded, the title stays.
-        if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = titleLabel) else titleLabel()
+        val video = @Composable { VideoCard(title, thumb) }
+        // Until the first frame has decoded, the video's thumbnail and title stay.
+        if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
+    }
+}
+
+/** The thumbnail fitted and centred, the title on a dark band along its bottom; without one, the title centred. */
+@Composable
+private fun VideoCard(title: String?, thumb: ImageBitmap?) {
+    if (thumb == null) {
+        Label(title ?: "Nothing playing", Color.White, 28f, modifier = Modifier.padding(16.dp))
+        return
+    }
+    Box(Modifier.fillMaxSize()) {
+        Image(thumb, contentDescription = null, Modifier.fillMaxSize().testTag("top_thumb"), contentScale = ContentScale.Fit)
+        if (title != null) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000))
+                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("top_title_band"),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    title,
+                    style = TextStyle(color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

@@ -49,6 +49,7 @@ fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
             cameraFrame = cameraFrame,
             onCommand = send,
             onVideos = { haptics.tick(); onVideos = true },
+            thumbs = thumbs, // the same cache as the Videos screen
         )
     }
 }

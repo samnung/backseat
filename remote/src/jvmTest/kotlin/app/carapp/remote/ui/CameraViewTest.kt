@@ -9,8 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -37,18 +35,6 @@ class CameraViewTest {
         onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun ComposeUiTest.waitForPicture() = waitUntil(timeoutMillis = 5_000) { pictureShown() }
-
-    private enum class Px { Black, Red, Blue, Other }
-
-    private fun ImageBitmap.at(fx: Float, fy: Float): Px {
-        val c = toPixelMap()[(width * fx).toInt().coerceIn(0, width - 1), (height * fy).toInt().coerceIn(0, height - 1)]
-        return when {
-            c.red < 0.1f && c.green < 0.1f && c.blue < 0.1f -> Px.Black
-            c.red > 0.8f && c.green < 0.25f && c.blue < 0.25f -> Px.Red
-            c.blue > 0.8f && c.red < 0.25f && c.green < 0.25f -> Px.Blue
-            else -> Px.Other
-        }
-    }
 
     @Test fun undecodableFrameDoesNotCrash() = runComposeUiTest {
         val decodes = AtomicInteger()

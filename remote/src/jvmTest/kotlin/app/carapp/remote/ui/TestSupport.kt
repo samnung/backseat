@@ -6,6 +6,8 @@ import app.carapp.protocol.PlayerState
 import app.carapp.protocol.VideoItem
 import app.carapp.remote.ConnectionStatus
 import app.carapp.remote.RemoteUiState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
@@ -48,6 +50,19 @@ fun jpegBytes(width: Int = 640, height: Int = 480, argb: Int = 0xFFFF0000.toInt(
     val surface = Surface.makeRasterN32Premul(width, height)
     surface.canvas.clear(argb)
     return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.JPEG)!!.bytes
+}
+
+enum class Px { Black, Red, Blue, Other }
+
+/** The colour class of the pixel at fractions ([fx], [fy]) of the image. */
+fun ImageBitmap.at(fx: Float, fy: Float): Px {
+    val c = toPixelMap()[(width * fx).toInt().coerceIn(0, width - 1), (height * fy).toInt().coerceIn(0, height - 1)]
+    return when {
+        c.red < 0.1f && c.green < 0.1f && c.blue < 0.1f -> Px.Black
+        c.red > 0.8f && c.green < 0.25f && c.blue < 0.25f -> Px.Red
+        c.blue > 0.8f && c.red < 0.25f && c.green < 0.25f -> Px.Blue
+        else -> Px.Other
+    }
 }
 
 val ALL_MAIN_TAGS = listOf(

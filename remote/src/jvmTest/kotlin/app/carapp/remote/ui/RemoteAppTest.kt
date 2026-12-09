@@ -99,11 +99,11 @@ class RemoteAppTest {
         setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
         connect(rig)
         onNodeWithTag("btn_videos").performClick()
-        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.size == 1 }
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 1 }
         onNodeWithTag("btn_back").performClick()
         onNodeWithTag("btn_videos").performClick()
         waitForIdle()
-        assertEquals(1, rig.connector.thumbCalls.size) // kept while the same connection lives
+        assertEquals(1, rig.connector.thumbCalls.count { it.second == "a" }) // kept while the same connection lives
         onNodeWithTag("btn_back").performClick()
         rig.link.close()
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
@@ -111,7 +111,22 @@ class RemoteAppTest {
         rig.link.push(playing())
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
         onNodeWithTag("btn_videos").performClick()
-        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.size == 2 }
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 2 }
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theMainScreenShowsTheCurrentVideosThumbnailThroughTheSharedCache() = runComposeUiTest {
+        val rig = Rig()
+        rig.connector.thumbResult = jpegBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("top_thumb", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        // Going to the list and back reuses the decoded thumbnail: no second fetch.
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("btn_back").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("top_thumb", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        waitForIdle()
+        assertEquals(1, rig.connector.thumbCalls.toList().count { it.second == "v1" })
         rig.vm.stop(); rig.scope.cancel()
     }
 
