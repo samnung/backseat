@@ -1,5 +1,6 @@
 package app.carapp.remote
 
+import app.carapp.remote.net.BonjourHosts
 import app.carapp.remote.net.ServiceBrowser
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UByteVar
@@ -32,9 +33,10 @@ import kotlin.time.TimeSource
  * engine) can use for HTTP and the WebSocket alike.
  *
  * Each collection is one search, on the main run loop; it ends, and everything it made is released,
- * when the collection ends. Each service found is resolved, and every IPv4 address it has (other
- * than loopback) is emitted; a service with no IPv4 address at all emits its `.local` host name
- * instead. Scoped IPv6 literals are never emitted. One log line per search.
+ * when the collection ends. Each service found is resolved, and every private or link-local IPv4
+ * address it has is emitted; a service with no IPv4 address at all emits its `.local` host name
+ * instead. Nothing else (public or loopback addresses, other names, IPv6 literals) is emitted, and at
+ * most eight hosts per search ([BonjourHosts]). One log line per search.
  */
 class BonjourBrowser(
     private val type: String = "_carapp._tcp",
@@ -53,7 +55,7 @@ private class Search(private val out: ProducerScope<String>) {
     private val started = TimeSource.Monotonic.markNow()
     private var browser: NSNetServiceBrowser? = null
     private val services = mutableListOf<NSNetService>()
-    private val emitted = mutableSetOf<String>()
+    private val hosts = BonjourHosts()
     private val log = mutableListOf<String>()
     private var failure: String? = null
 
@@ -106,9 +108,7 @@ private class Search(private val out: ProducerScope<String>) {
 
     private fun resolved(service: NSNetService) {
         val addresses = service.addresses.orEmpty().filterIsInstance<NSData>().mapNotNull(::ipv4)
-        for (address in addresses) {
-            if (!address.startsWith("127.")) emit(service, address)
-        }
+        for (address in addresses) emit(service, address)
         if (addresses.isNotEmpty()) return
         // Only IPv6 so far. The A record often follows the AAAA one within milliseconds; give it a
         // moment before falling back to the host name, which NSURLSession resolves itself.
@@ -122,7 +122,7 @@ private class Search(private val out: ProducerScope<String>) {
     }
 
     private fun emit(service: NSNetService, host: String) {
-        if (!emitted.add(host)) return
+        if (!hosts.admit(host)) return // not local, already emitted, or over the limit
         log += "${service.name} -> $host at ${started.elapsedNow().inWholeMilliseconds} ms"
         out.trySend(host)
     }

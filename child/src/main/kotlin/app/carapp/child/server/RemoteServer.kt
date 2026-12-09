@@ -11,6 +11,8 @@ import app.carapp.protocol.ServerMessage
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
@@ -36,6 +38,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -48,6 +51,9 @@ import kotlin.time.Duration.Companion.seconds
  * Every `/control` socket has its own coroutine that sends the newest state; a socket that does not
  * read only delays itself. Every `/camera` socket likewise sends the newest JPEG of [camera], one binary
  * message each, and counts as a watcher in [watchers] for as long as it is open.
+ *
+ * Only peers on the phone's own network get an answer ([PeerRule]); any other gets 403 on every route,
+ * so no socket opens. Each refused address is logged once.
  */
 class RemoteServer(
     private val controller: CarController,
@@ -63,9 +69,15 @@ class RemoteServer(
      * the same to it. Tests shorten it.
      */
     private val heartbeat: Duration = 2.seconds,
+    /** Whether the socket's peer address may be answered; tests replace it. */
+    private val peerAllowed: (String) -> Boolean = { PeerRule.allows(it) },
+    private val log: (String) -> Unit = {},
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val sockets = AtomicInteger()
+
+    /** Refused peer addresses already logged; bounded, so a flood cannot grow it. */
+    private val refusedLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** `/control` sockets whose handler, sender included, has not finished yet. */
     val controlSockets: Int get() = sockets.get()
@@ -76,6 +88,14 @@ class RemoteServer(
             pingPeriod = this@RemoteServer.pingPeriod
             timeout = pingTimeout
             maxFrameSize = MAX_FRAME_BYTES
+        }
+        // Before routing: a refused peer reaches no route, and a WebSocket upgrade is refused with the rest.
+        intercept(ApplicationCallPipeline.Plugins) {
+            val peer = call.request.local.remoteAddress
+            if (!isAllowed(peer)) {
+                call.respond(HttpStatusCode.Forbidden)
+                finish()
+            }
         }
         routing {
             ping()
@@ -109,6 +129,18 @@ class RemoteServer(
     fun stop() {
         engine?.stop(GRACE_MS, TIMEOUT_MS)
         engine = null
+    }
+
+    private fun isAllowed(peer: String): Boolean {
+        val allowed = try {
+            peerAllowed(peer)
+        } catch (e: Exception) {
+            false
+        }
+        if (!allowed && refusedLogged.size < MAX_REFUSED_LOGGED && refusedLogged.add(peer)) {
+            log("server: refused $peer, not on this phone's network")
+        }
+        return allowed
     }
 
     private fun Route.ping() {
@@ -255,6 +287,7 @@ class RemoteServer(
 
     private companion object {
         const val MAX_FRAME_BYTES = 64L * 1024
+        const val MAX_REFUSED_LOGGED = 256
         const val GRACE_MS = 100L
         const val TIMEOUT_MS = 500L
     }

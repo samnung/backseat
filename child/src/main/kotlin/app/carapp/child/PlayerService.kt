@@ -179,7 +179,11 @@ class PlayerService : Service() {
 
     /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
     private fun startServer() {
-        val remote = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { thumbnails.jpeg(it) })
+        val remote = RemoteServer(
+            controller, camera, controller.cameraWatchers,
+            thumb = { thumbnails.jpeg(it) },
+            log = { Log.w(TAG, it) },
+        )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {
             while (isActive) {

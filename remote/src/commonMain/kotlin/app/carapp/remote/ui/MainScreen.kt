@@ -209,7 +209,7 @@ private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit, rowHeig
         val locked = player?.locked == true
         // Off while sleeping: Sleep holds the lock and restores the one from before, so a press could
         // only change what is restored, with nothing to show for it.
-        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled && player?.sleeping != true, filled = locked,
+        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled && !player.sleeping, filled = locked,
             onClick = { player?.let { onCommand(Command.SetLock(!it.locked)) } }) { Label("Lock", it) }
         val sleeping = player?.sleeping == true
         BigButton("btn_sleep", Modifier.weight(1f).fillMaxHeight(), if (sleeping) "Sleep on" else "Sleep off", enabled, filled = sleeping,
