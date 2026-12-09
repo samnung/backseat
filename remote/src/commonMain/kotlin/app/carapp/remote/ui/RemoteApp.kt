@@ -29,9 +29,11 @@ fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
 
     val send: (Command) -> Unit = { haptics.tick(); vm.send(it) }
 
-    // Thumbnails belong to one connected host: a new one starts empty.
-    val host = if (connected) vm.host else null
-    val thumbs = remember(host) { Thumbs(fetch = { vm.thumb(it) }) }
+    // Thumbnails belong to one host: a new one starts empty. The same host coming back (the app was
+    // left and opened again, the link dropped) keeps them; while none is connected the cache waits.
+    val lastHost = remember { LastHost() }
+    if (connected) vm.host?.let { lastHost.value = it }
+    val thumbs = remember(lastHost.value) { Thumbs(fetch = { vm.thumb(it) }) }
     DisposableEffect(thumbs) { onDispose { thumbs.close() } }
 
     if (onVideos && connected) {
@@ -52,4 +54,9 @@ fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
             thumbs = thumbs, // the same cache as the Videos screen
         )
     }
+}
+
+/** The last host that was connected; written during composition, the same value whenever it runs again. */
+private class LastHost {
+    var value: String? = null
 }

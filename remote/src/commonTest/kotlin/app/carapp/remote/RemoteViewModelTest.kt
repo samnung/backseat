@@ -208,7 +208,7 @@ class RemoteViewModelTest {
 
     @Test fun otherVersionIsMismatchAndSendsNothing() = runTest {
         val h = harness()
-        h.connect(PlayerState(protocolVersion = 2))
+        h.connect(PlayerState(protocolVersion = PROTOCOL_VERSION + 1))
         assertEquals(ConnectionStatus.VersionMismatch, h.ui.status)
         assertNull(h.ui.player)
         assertNull(h.vm.host)
@@ -297,6 +297,52 @@ class RemoteViewModelTest {
         h.link.push(PlayerState(libraryRevision = 3))
         runCurrent()
         assertEquals(library(3), h.ui.library)
+    }
+
+    @Test fun failedLibraryFetchIsRetriedWhileConnected() = runTest {
+        val h = harness()
+        h.connect(PlayerState(libraryRevision = 1)) // libraryResult is null: the fetch fails
+        assertEquals(1, h.connector.libraryCalls)
+        assertNull(h.ui.library)
+        // Retried by itself, without a new revision: after 1 s, 2 s, then every 5 s.
+        h.link.push(PlayerState(libraryRevision = 1)) // keeps the link alive; asks for nothing more
+        advanceTimeBy(999)
+        runCurrent()
+        assertEquals(1, h.connector.libraryCalls)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, h.connector.libraryCalls)
+        h.link.push(PlayerState(libraryRevision = 1))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(3, h.connector.libraryCalls)
+        h.link.push(PlayerState(libraryRevision = 1))
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertEquals(3, h.connector.libraryCalls)
+        h.connector.libraryResult = library(1)
+        h.link.push(PlayerState(libraryRevision = 1))
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(4, h.connector.libraryCalls)
+        assertEquals(library(1), h.ui.library)
+        // Fetched: nothing more while the revision stays the same.
+        repeat(5) {
+            h.link.push(PlayerState(libraryRevision = 1))
+            advanceTimeBy(5_000)
+            runCurrent()
+        }
+        assertEquals(4, h.connector.libraryCalls)
+    }
+
+    @Test fun libraryRetriesStopWithStop() = runTest {
+        val h = harness()
+        h.connect(PlayerState(libraryRevision = 1)) // the fetch fails
+        assertEquals(1, h.connector.libraryCalls)
+        h.vm.stop()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, h.connector.libraryCalls)
     }
 
     @Test fun failedLibraryFetchIsRetriedOnReconnect() = runTest {
@@ -546,10 +592,10 @@ class RemoteViewModelTest {
 
     @Test fun mismatchingStatesAndErrorFramesCountAsNotSilent() = runTest {
         val h = harness()
-        h.connect(PlayerState(protocolVersion = 2))
+        h.connect(PlayerState(protocolVersion = PROTOCOL_VERSION + 1))
         repeat(10) {
             advanceTimeBy(4_000)
-            h.link.push(if (it % 2 == 0) ServerMessage.Error("bad_message") else ServerMessage.State(PlayerState(protocolVersion = 2)))
+            h.link.push(if (it % 2 == 0) ServerMessage.Error("bad_message") else ServerMessage.State(PlayerState(protocolVersion = PROTOCOL_VERSION + 1)))
             runCurrent()
         }
         assertEquals(ConnectionStatus.VersionMismatch, h.ui.status)

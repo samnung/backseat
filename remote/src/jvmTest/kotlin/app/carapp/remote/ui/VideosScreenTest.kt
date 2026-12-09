@@ -2,6 +2,9 @@ package app.carapp.remote.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -56,6 +59,16 @@ class VideosScreenTest {
     @Test fun emptyLibraryShowsMessage() = runComposeUiTest {
         setContent { Box(size) { VideosScreen(connected(library = library()), { null }, {}, {}) } }
         onNodeWithTag("empty_library").assertTextEquals("No videos on the child's phone yet.")
+    }
+
+    @Test fun noLibraryYetShowsAMessageNotAnEmptyList() = runComposeUiTest {
+        var ui by mutableStateOf(connected(library = null))
+        setContent { Box(size) { VideosScreen(ui, { null }, {}, {}) } }
+        onNodeWithTag("library_loading").assertTextEquals("Getting the videos from the child's phone…")
+        onNodeWithTag("empty_library").assertDoesNotExist()
+        ui = connected(library = lib)
+        onNodeWithTag("library_loading").assertDoesNotExist()
+        onNodeWithTag("video_row_a").assertExists()
     }
 
     @Test fun sectionsWithoutVideosCountAsEmpty() = runComposeUiTest {

@@ -32,14 +32,14 @@ class RemoteAppTest {
         override fun tick() { ticks++ }
     }
 
-    private class Rig {
+    private class Rig(hosts: List<String> = listOf("h")) {
         val connector = FakeConnector().apply {
-            answering = setOf("h")
+            answering = setOf(hosts.first())
             libraryResult = library("Animals" to listOf(video("a"), video("x", playable = false)))
         }
         // The view model wants one thread: the compose test sets Main to its own dispatcher.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val vm = RemoteViewModel(connector, Discovery(connector, listOf("h")), FakeHostStore(), scope, silenceTimeoutMs = 3_600_000)
+        val vm = RemoteViewModel(connector, Discovery(connector, hosts), FakeHostStore(), scope, silenceTimeoutMs = 3_600_000)
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
     }
@@ -93,7 +93,7 @@ class RemoteAppTest {
         rig.vm.stop(); rig.scope.cancel()
     }
 
-    @Test fun aNewConnectionStartsWithAnEmptyThumbnailCache() = runComposeUiTest {
+    @Test fun theSameHostComingBackKeepsTheThumbnailCache() = runComposeUiTest {
         val rig = Rig()
         rig.connector.thumbResult = pngBytes()
         setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
@@ -105,6 +105,29 @@ class RemoteAppTest {
         waitForIdle()
         assertEquals(1, rig.connector.thumbCalls.count { it.second == "a" }) // kept while the same connection lives
         onNodeWithTag("btn_back").performClick()
+        // The app is left and opened again (or the link drops): the host goes away and the same one comes back.
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitUntil(timeoutMillis = 15_000) { rig.connector.links.size == 2 }
+        rig.link.push(playing())
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("thumb_image_a", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        waitForIdle()
+        assertEquals(listOf("h"), rig.connector.thumbCalls.filter { it.second == "a" }.map { it.first })
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun aNewHostStartsWithAnEmptyThumbnailCache() = runComposeUiTest {
+        val rig = Rig(hosts = listOf("h", "h2"))
+        rig.connector.thumbResult = pngBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 1 }
+        onNodeWithTag("btn_back").performClick()
+        // The Android is found at another address.
+        rig.connector.answering = setOf("h2")
         rig.link.close()
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
         waitUntil(timeoutMillis = 15_000) { rig.connector.links.size == 2 }
@@ -112,6 +135,7 @@ class RemoteAppTest {
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
         onNodeWithTag("btn_videos").performClick()
         waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 2 }
+        assertEquals(listOf("h", "h2"), rig.connector.thumbCalls.filter { it.second == "a" }.map { it.first })
         rig.vm.stop(); rig.scope.cancel()
     }
 

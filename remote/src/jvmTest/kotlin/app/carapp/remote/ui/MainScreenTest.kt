@@ -82,13 +82,26 @@ class MainScreenTest {
 
     @Test fun pressingWhenOnSendsTheOppositeCommand() = runComposeUiTest {
         val sent = mutableListOf<Command>()
-        setContent {
-            Box(portrait) { MainScreen(connected(playing(locked = true, sleeping = true, cameraOn = true)), null, { sent += it }, {}) }
-        }
+        var ui by mutableStateOf(connected(playing(locked = true, cameraOn = true)))
+        setContent { Box(portrait) { MainScreen(ui, null, { sent += it }, {}) } }
         onNodeWithTag("btn_lock").performClick()
+        ui = connected(playing(locked = true, sleeping = true, cameraOn = true))
         onNodeWithTag("btn_sleep").performClick()
         onNodeWithTag("top_area").performClick()
         assertEquals(listOf(Command.SetLock(false), Command.SetSleep(false), Command.SetCamera(false)), sent)
+    }
+
+    @Test fun lockIsDisabledWhileSleeping() = runComposeUiTest {
+        // Sleep holds the lock and restores the one from before; a press could only clear that, unseen.
+        val sent = mutableListOf<Command>()
+        var ui by mutableStateOf(connected(playing(locked = true, sleeping = true)))
+        setContent { Box(portrait) { MainScreen(ui, null, { sent += it }, {}) } }
+        onNodeWithTag("btn_lock").assertIsNotEnabled().performClick()
+        onNodeWithTag("btn_sleep").assertIsEnabled()
+        assertEquals(emptyList(), sent)
+        ui = connected(playing(locked = true, sleeping = false))
+        onNodeWithTag("btn_lock").assertIsEnabled().performClick()
+        assertEquals(listOf<Command>(Command.SetLock(false)), sent)
     }
 
     @Test fun lockButtonReflectsStateOnly() = runComposeUiTest {
@@ -132,15 +145,22 @@ class MainScreenTest {
     }
 
     @Test fun nothingLoadedDisablesOnlyPlaybackButtons() = runComposeUiTest {
-        setContent { Box(portrait) { MainScreen(connected(playing(videoId = null, title = null, positionMs = 0, durationMs = 0)), null, {}, {}) } }
-        for (tag in listOf("btn_playpause", "btn_back10", "btn_fwd10", "btn_prev", "btn_next")) {
+        val sent = mutableListOf<Command>()
+        setContent {
+            Box(portrait) { MainScreen(connected(playing(videoId = null, title = null, positionMs = 0, durationMs = 0, playing = false)), null, { sent += it }, {}) }
+        }
+        for (tag in listOf("btn_back10", "btn_fwd10", "btn_prev", "btn_next")) {
             onNodeWithTag(tag).assertIsNotEnabled()
         }
-        for (tag in listOf("btn_vol_down", "btn_vol_up", "btn_bright_down", "btn_bright_up", "btn_lock", "btn_sleep", "btn_videos")) {
+        for (tag in listOf("btn_playpause", "btn_vol_down", "btn_vol_up", "btn_bright_down", "btn_bright_up", "btn_lock", "btn_sleep", "btn_videos")) {
             onNodeWithTag(tag).assertIsEnabled()
         }
         onNodeWithTag("progress").assertTextContains("–", substring = true)
         onNodeWithText("Nothing playing").assertExists()
+        // Play with nothing loaded: the Android resumes the last video (spec 6.5). The button still shows Play.
+        onNodeWithTag("btn_playpause").assertContentDescriptionEquals("Play").performClick()
+        assertEquals(listOf<Command>(Command.TogglePlay), sent)
+        onNodeWithTag("btn_playpause").assertContentDescriptionEquals("Play")
     }
 
     @Test fun videosButtonOpensVideos() = runComposeUiTest {

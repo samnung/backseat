@@ -185,8 +185,9 @@ private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit, rowHeig
     Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
         BigButton("btn_back10", Modifier.weight(1f).fillMaxHeight(), "Back 10 seconds", enabled && loaded,
             onClick = { onCommand(Command.SeekBy(-SEEK_STEP_MS)) }) { Label("−10", it, 28f) }
+        // With nothing loaded too: the Android then resumes the last video (spec 6.5).
         BigButton("btn_playpause", Modifier.weight(1.4f).fillMaxHeight(), if (player?.playing == true) "Pause" else "Play",
-            enabled && loaded, onClick = { onCommand(Command.TogglePlay) }) {
+            enabled, onClick = { onCommand(Command.TogglePlay) }) {
             GlyphIcon(if (player?.playing == true) Glyph.Pause else Glyph.Play, it)
         }
         BigButton("btn_fwd10", Modifier.weight(1f).fillMaxHeight(), "Forward 10 seconds", enabled && loaded,
@@ -206,7 +207,9 @@ private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit, rowHeig
         BigButton("btn_next", Modifier.weight(1f).fillMaxHeight(), "Next video", enabled && loaded,
             onClick = { onCommand(Command.Next) }) { GlyphIcon(Glyph.Next, it) }
         val locked = player?.locked == true
-        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled, filled = locked,
+        // Off while sleeping: Sleep holds the lock and restores the one from before, so a press could
+        // only change what is restored, with nothing to show for it.
+        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled && player?.sleeping != true, filled = locked,
             onClick = { player?.let { onCommand(Command.SetLock(!it.locked)) } }) { Label("Lock", it) }
         val sleeping = player?.sleeping == true
         BigButton("btn_sleep", Modifier.weight(1f).fillMaxHeight(), if (sleeping) "Sleep on" else "Sleep off", enabled, filled = sleeping,

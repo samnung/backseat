@@ -162,7 +162,10 @@ class RemoteViewModel(
         var gotState = false
         try {
             coroutineScope {
+                /** The revision whose library is shown; set only once its fetch succeeded. */
                 var fetchedRevision: Int? = null
+                /** The revision being fetched (and retried until it succeeds); null when none is. */
+                var fetchingRevision: Int? = null
                 var libraryJob: Job? = null
                 var watchdog: Job? = null
                 lateinit var reader: Job
@@ -193,12 +196,23 @@ class RemoteViewModel(
                             if (hostStore.lastHost != host) hostStore.lastHost = host
                         }
                         _ui.update { it.copy(status = ConnectionStatus.Connected, player = state) }
-                        if (state.libraryRevision != fetchedRevision) {
-                            fetchedRevision = state.libraryRevision
+                        val revision = state.libraryRevision
+                        if (revision != fetchedRevision && revision != fetchingRevision) {
+                            fetchingRevision = revision
                             libraryJob?.cancel()
+                            // A child of this socket's scope: retrying ends with the socket, and with stop().
                             libraryJob = this@coroutineScope.launch {
-                                val library = connector.library(host) ?: return@launch
-                                _ui.update { it.copy(library = library) }
+                                var attempt = 0
+                                while (true) {
+                                    val library = connector.library(host)
+                                    if (library != null) {
+                                        fetchedRevision = revision
+                                        fetchingRevision = null
+                                        _ui.update { it.copy(library = library) }
+                                        return@launch
+                                    }
+                                    delay(libraryRetryDelayMs(attempt++))
+                                }
                             }
                         }
                     }
@@ -216,6 +230,13 @@ class RemoteViewModel(
             commands.close()
         }
         return gotState
+    }
+
+    /** Between tries of a failed `/library` fetch while connected: 1 s, 2 s, then every 5 s. */
+    private fun libraryRetryDelayMs(attempt: Int): Long = when (attempt) {
+        0 -> 1_000L
+        1 -> 2_000L
+        else -> 5_000L
     }
 
     private fun retryDelayMs(step: Int): Long = when (step) {

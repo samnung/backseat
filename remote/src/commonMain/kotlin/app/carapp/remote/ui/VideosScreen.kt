@@ -76,7 +76,12 @@ fun VideosScreen(
         if (player?.videoId != null) {
             SeekBar(player.positionMs, player.durationMs) { onCommand(Command.SeekTo(it)) }
         }
-        if (ui.library != null && sections.isEmpty()) {
+        if (ui.library == null) {
+            // Not fetched yet (or the fetch is being retried): never an empty list that looks like no videos.
+            Box(Modifier.fillMaxSize().testTag("library_loading").semantics(mergeDescendants = true) {}, contentAlignment = Alignment.Center) {
+                Label("Getting the videos from the child's phone…", Color.White, 24f, modifier = Modifier.padding(24.dp))
+            }
+        } else if (sections.isEmpty()) {
             Box(Modifier.fillMaxSize().testTag("empty_library").semantics(mergeDescendants = true) {}, contentAlignment = Alignment.Center) {
                 Label("No videos on the child's phone yet.", Color.White, 24f, modifier = Modifier.padding(24.dp))
             }
