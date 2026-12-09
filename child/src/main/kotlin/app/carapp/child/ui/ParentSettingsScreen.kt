@@ -90,6 +90,16 @@ fun ParentSettingsScreen(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(ROW_GAP),
         ) {
+            // First, where it is seen: what setup lost since it was done (the child still has the videos).
+            if (missing.isNotEmpty()) {
+                val names = missing.map { stringResource(it.title) }.joinToString(", ")
+                Text(
+                    stringResource(R.string.settings_setup_missing, names),
+                    color = Color(0xFFFFD54F),
+                    fontSize = 20.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                )
+            }
             SettingsRow(stringResource(R.string.settings_change_pin)) { pinStep = PinChange.Current }
             SettingsRow(stringResource(if (backCamera) R.string.settings_camera_back else R.string.settings_camera_front)) {
                 backCamera = !backCamera
@@ -109,15 +119,6 @@ fun ParentSettingsScreen(
                 )
                 BigButton("+", Modifier.width(STEP_BUTTON)) { onSideInsetDp(SideMargin.larger(sideInsetDp)) }
                 Spacer(Modifier.weight(1f))
-            }
-            if (missing.isNotEmpty()) {
-                val names = missing.map { stringResource(it.title) }.joinToString(", ")
-                Text(
-                    stringResource(R.string.settings_setup_missing, names),
-                    color = Color(0xFFFFD54F),
-                    fontSize = 20.sp,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                )
             }
             SettingsRow(stringResource(R.string.settings_run_setup), onRunSetup)
             SettingsRow(stringResource(R.string.settings_change_home)) { context.open(checks.homeIntent()) }
