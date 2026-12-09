@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 @OptIn(ExperimentalTestApi::class)
 class RemoteAppTest {
@@ -110,6 +112,21 @@ class RemoteAppTest {
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
         onNodeWithTag("btn_videos").performClick()
         waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.size == 2 }
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theCameraPictureReachesTheMainScreenAndGoesWhenTheCameraIsOff() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        rig.link.push(playing(cameraOn = true))
+        waitUntil(timeoutMillis = 5_000) { rig.connector.cameras.isNotEmpty() }
+        rig.connector.cameras.last().push(jpegBytes())
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        rig.link.push(playing(cameraOn = false))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        onNodeWithText("Farm animals 03").assertExists()
+        assertNull(rig.vm.cameraFrame.value)
         rig.vm.stop(); rig.scope.cancel()
     }
 

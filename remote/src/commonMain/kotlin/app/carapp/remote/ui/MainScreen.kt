@@ -1,6 +1,5 @@
 package app.carapp.remote.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -47,7 +45,6 @@ import app.carapp.protocol.PlayerState
 import app.carapp.protocol.SEEK_STEP_MS
 import app.carapp.remote.ConnectionStatus
 import app.carapp.remote.RemoteUiState
-import org.jetbrains.compose.resources.decodeToImageBitmap
 
 internal const val STATUS_SEARCHING = "Searching…"
 internal const val STATUS_NOT_CONNECTED = "Not connected — is the hotspot on?"
@@ -88,6 +85,10 @@ fun MainScreen(
     val connected = ui.status == ConnectionStatus.Connected
     val player = ui.player.takeIf { connected }
     val status = statusText(ui.status)
+    // Only with the camera on: a frame the view model has not cleared yet never outlives what the Android reports.
+    val frame = cameraFrame.takeIf { player?.cameraOn == true }
+    // While a picture is shown it gets all the height the rows can give up: they go to their floor.
+    val picture = frame != null
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
         val landscape = maxWidth > maxHeight
@@ -100,7 +101,7 @@ fun MainScreen(
         val top: @Composable (Modifier) -> Unit = { modifier ->
             TopAreaBox(
                 title = player?.title,
-                cameraFrame = cameraFrame,
+                cameraFrame = frame,
                 enabled = player != null,
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
                 modifier = modifier,
@@ -115,7 +116,7 @@ fun MainScreen(
         if (landscape) {
             // Four control rows share the height; they shrink (88 -> 72 dp) rather than scroll.
             val fit = (maxHeight - PAD * 2 - GAP * 3) / 4
-            val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
+            val rowHeight = if (picture) BUTTON_MIN_HEIGHT else fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
             val needsScroll = fit < BUTTON_MIN_HEIGHT
             Row(
                 Modifier.fillMaxWidth()
@@ -142,7 +143,7 @@ fun MainScreen(
             // MIN_TOP_AREA for the top area; they shrink (88 -> 72 dp) rather than scroll.
             val fixed = PAD * 2 + PROGRESS_HEIGHT + GAP * 6 + statusExtra + MIN_TOP_AREA
             val fit = (maxHeight - fixed) / ROWS
-            val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
+            val rowHeight = if (picture) BUTTON_MIN_HEIGHT else fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
             val needsScroll = fit < BUTTON_MIN_HEIGHT
             val topHeight: Dp = maxHeight - (fixed - MIN_TOP_AREA) - rowHeight * ROWS
             Column(
@@ -227,28 +228,17 @@ private fun TopAreaBox(
     onTap: () -> Unit,
     modifier: Modifier,
 ) {
-    val frame = remember(cameraFrame) {
-        cameraFrame?.let {
-            try {
-                it.decodeToImageBitmap()
-            } catch (e: Exception) {
-                null
-            }
-        }
-    }
     Box(
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF1C1C1C))
             .testTag("top_area")
-            .clickable(enabled = enabled, role = Role.Button, onClick = onTap),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onTap), // over the picture too
         contentAlignment = Alignment.Center,
     ) {
-        if (frame != null) {
-            Image(frame, contentDescription = "Camera", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        } else {
-            Label(title ?: "Nothing playing", Color.White, 28f, modifier = Modifier.padding(16.dp))
-        }
+        val titleLabel = @Composable { Label(title ?: "Nothing playing", Color.White, 28f, modifier = Modifier.padding(16.dp)) }
+        // Until the first frame has decoded, the title stays.
+        if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = titleLabel) else titleLabel()
     }
 }
 

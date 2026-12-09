@@ -26,6 +26,10 @@ interface Connector {
     suspend fun library(host: String): LibraryResponse?
     suspend fun thumb(host: String, videoId: String): ByteArray?
 
-    /** Implemented in a later task. */
+    /**
+     * The `/camera` socket: one JPEG per item, as they come. Collecting opens the socket and throws
+     * when it cannot be opened; the flow completes when the socket closes, and cancelling the collector
+     * closes it.
+     */
     fun camera(host: String): Flow<ByteArray>
 }

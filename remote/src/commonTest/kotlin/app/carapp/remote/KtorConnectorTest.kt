@@ -114,8 +114,10 @@ class KtorConnectorTest {
         assertEquals("ws://172.20.10.5:8765/control", requests.first().url.toString())
     }
 
-    @Test fun cameraIsEmptyForNow() = answered {
-        assertEquals(emptyList(), connector { respond("") }.camera("h").toList())
+    @Test fun cameraThrowsWhenTheSocketCannotBeOpened() = answered {
+        assertFailsWith<Exception> { connector { respondError(HttpStatusCode.NotFound) }.camera("172.20.10.5").toList() }
+        assertFailsWith<Exception> { connector { throw IllegalStateException("refused") }.camera("172.20.10.5").toList() }
+        assertEquals("ws://172.20.10.5:8765/camera", requests.first().url.toString())
     }
 
     @Test fun ipv6LiteralsGoInBrackets() {

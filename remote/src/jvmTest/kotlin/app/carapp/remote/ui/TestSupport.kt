@@ -43,6 +43,13 @@ fun pngBytes(): ByteArray {
     return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
 }
 
+/** A JPEG of one colour, as the Android sends them (640x480 by default). */
+fun jpegBytes(width: Int = 640, height: Int = 480, argb: Int = 0xFFFF0000.toInt()): ByteArray {
+    val surface = Surface.makeRasterN32Premul(width, height)
+    surface.canvas.clear(argb)
+    return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.JPEG)!!.bytes
+}
+
 val ALL_MAIN_TAGS = listOf(
     "top_area", "progress", "btn_back10", "btn_playpause", "btn_fwd10", "btn_vol_down", "btn_vol_up",
     "btn_bright_down", "btn_bright_up", "btn_prev", "btn_next", "btn_lock", "btn_sleep", "btn_videos",

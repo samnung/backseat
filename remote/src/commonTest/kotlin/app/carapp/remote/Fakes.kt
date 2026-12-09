@@ -12,7 +12,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
@@ -120,7 +120,57 @@ class FakeConnector : Connector {
         return thumbResult
     }
 
-    override fun camera(host: String): Flow<ByteArray> = emptyFlow()
+    /** One per collection of [camera], in order. */
+    val cameras = mutableListOf<FakeCamera>()
+    val cameraHosts = mutableListOf<String>()
+    val cameraOpenTimes = mutableListOf<Long>()
+
+    /** Set to make the next collections of [camera] throw, as a socket that cannot be opened does. */
+    var cameraError: Exception? = null
+
+    override fun camera(host: String): Flow<ByteArray> = flow {
+        cameraHosts += host
+        cameraOpenTimes += clock()
+        cameraError?.let { throw it }
+        val socket = FakeCamera()
+        cameras += socket
+        emitAll(socket.frames)
+    }
+}
+
+/** One `/camera` socket: the test pushes frames, closes it or breaks it. */
+class FakeCamera {
+    private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+
+    /** True while someone collects the socket; false once the collector went away or the socket ended. */
+    var collecting = false
+        private set
+    var closed = false
+        private set
+
+    val frames: Flow<ByteArray> = flow {
+        collecting = true
+        try {
+            for (f in incoming) emit(f)
+        } finally {
+            collecting = false
+            closed = true
+        }
+    }
+
+    fun push(frame: ByteArray) {
+        incoming.trySend(frame)
+    }
+
+    /** The Android closes the socket. */
+    fun close() {
+        incoming.close()
+    }
+
+    /** The socket breaks. */
+    fun fail(error: Exception = RuntimeException("connection reset")) {
+        incoming.close(error)
+    }
 }
 
 /**

@@ -15,11 +15,12 @@ import androidx.compose.runtime.collectAsState
 
 /**
  * Both screens and the move between them. The platform host calls `vm.start()` and `vm.stop()`;
- * this only reads `vm.ui` and passes presses on, each with a haptic tick.
+ * this only reads `vm.ui` and `vm.cameraFrame` and passes presses on, each with a haptic tick.
  */
 @Composable
 fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
     val ui by vm.ui.collectAsState()
+    val cameraFrame by vm.cameraFrame.collectAsState()
     var onVideos by remember { mutableStateOf(false) }
     val connected = ui.status == ConnectionStatus.Connected
 
@@ -45,7 +46,7 @@ fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
     } else {
         MainScreen(
             ui = ui,
-            cameraFrame = null, // a later task feeds the camera picture
+            cameraFrame = cameraFrame,
             onCommand = send,
             onVideos = { haptics.tick(); onVideos = true },
         )

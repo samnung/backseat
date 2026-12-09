@@ -30,7 +30,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
@@ -50,6 +49,13 @@ class KtorConnector(
         expectSuccess = false
     }
 
+    /** `/camera` only: the same engine, with a message limit set before any message is read. */
+    private val cameraClient = HttpClient(engine) {
+        install(WebSockets) { maxFrameSize = CAMERA_MAX_FRAME_BYTES }
+        install(HttpTimeout)
+        expectSuccess = false
+    }
+
     override suspend fun ping(host: String, timeoutMs: Long): Boolean = try {
         withTimeoutOrNull(timeoutMs) {
             val response = client.get(http(host, "/ping")) {
@@ -65,19 +71,50 @@ class KtorConnector(
         false
     }
 
+    override suspend fun open(host: String): Link = KtorLink(session(client, host, "/control"))
+
+    /**
+     * `/camera`: each binary message is one JPEG, emitted as it came; anything else is ignored. Throws
+     * when the socket cannot be opened. Completes when the socket closes, also when a message is larger
+     * than [CAMERA_MAX_FRAME_BYTES] (the Android never sends one), so memory stays bounded. Cancelling the
+     * collector closes the socket.
+     */
+    override fun camera(host: String): Flow<ByteArray> = flow {
+        val session = session(cameraClient, host, "/camera")
+        try {
+            // A close, with or without an error, ends the loop; only cancellation throws.
+            while (true) {
+                val frame = session.incoming.receiveCatching().getOrNull() ?: break
+                if (frame is Frame.Binary) emit(frame.data)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                try {
+                    withTimeoutOrNull<Unit>(CLOSE_TIMEOUT_MS) {
+                        session.close(CloseReason(CloseReason.Codes.NORMAL, ""))
+                        session.coroutineContext.job.join()
+                    }
+                } catch (e: Exception) {
+                    // already closed: nothing to say goodbye to
+                }
+                session.cancel()
+            }
+        }
+    }
+
     /**
      * Ktor finishes the handshake on the client's own scope, so cancelling the caller does not stop
      * it. A session that completes after the caller gave up is closed here instead of being left
      * open, answering the Android's pings.
      */
-    override suspend fun open(host: String): Link {
+    private suspend fun session(client: HttpClient, host: String, path: String): DefaultClientWebSocketSession {
         val pending = ownScope.async {
-            client.webSocketSession(ws(host, "/control")) {
+            client.webSocketSession(ws(host, path)) {
                 timeout { connectTimeoutMillis = OPEN_TIMEOUT_MS }
             }
         }
         try {
-            return KtorLink(pending.await())
+            return pending.await()
         } catch (e: Throwable) {
             pending.invokeOnCompletion { failure ->
                 if (failure == null) {
@@ -93,6 +130,7 @@ class KtorConnector(
     fun close() {
         ownScope.cancel()
         client.close()
+        cameraClient.close()
     }
 
     override suspend fun library(host: String): LibraryResponse? = fetch(host, "/library") { response ->
@@ -101,8 +139,6 @@ class KtorConnector(
 
     override suspend fun thumb(host: String, videoId: String): ByteArray? =
         fetch(host, "/thumb/${videoId.encodeURLPathPart()}") { it.bodyAsBytes() }
-
-    override fun camera(host: String): Flow<ByteArray> = emptyFlow()
 
     private suspend fun <T : Any> fetch(
         host: String,
@@ -130,6 +166,8 @@ class KtorConnector(
         const val PING_BODY = "carapp ok"
         const val OPEN_TIMEOUT_MS = 3_000L
         const val FETCH_TIMEOUT_MS = 5_000L
+        const val CLOSE_TIMEOUT_MS = 500L
+        const val CAMERA_MAX_FRAME_BYTES = 64L * 1024 // the Android drops anything larger
     }
 }
 

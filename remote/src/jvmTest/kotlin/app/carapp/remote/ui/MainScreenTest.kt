@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import app.carapp.protocol.Command
 import app.carapp.protocol.SEEK_STEP_MS
 import app.carapp.remote.ConnectionStatus
@@ -166,15 +168,44 @@ class MainScreenTest {
         onNodeWithText("Farm animals 03").assertExists()
     }
 
-    @Test fun topAreaShowsCameraFrameInsteadOfTitle() = runComposeUiTest {
-        setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), pngBytes(), {}, {}) } }
-        onNodeWithContentDescription("Camera").assertExists()
+    private fun androidx.compose.ui.test.ComposeUiTest.pictureShown() =
+        onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun topAreaShowsCameraWhenFramePresent() = runComposeUiTest {
+        setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), jpegBytes(2, 2), {}, {}) } }
+        waitUntil(timeoutMillis = 5_000) { pictureShown() }
+        onNodeWithContentDescription("Camera", useUnmergedTree = true).assertExists()
         onNodeWithText("Farm animals 03").assertDoesNotExist()
     }
 
-    @Test fun brokenCameraFrameFallsBackToTitle() = runComposeUiTest {
-        setContent { Box(portrait) { MainScreen(connected(), byteArrayOf(1, 2, 3), {}, {}) } }
+    @Test fun cameraOnWithoutAFrameYetShowsTheTitle() = runComposeUiTest {
+        setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), null, {}, {}) } }
         onNodeWithText("Farm animals 03").assertExists()
+        assertTrue(!pictureShown())
+    }
+
+    @Test fun brokenCameraFrameFallsBackToTitle() = runComposeUiTest {
+        setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), byteArrayOf(1, 2, 3), {}, {}) } }
+        onNodeWithText("Farm animals 03").assertExists()
+        assertTrue(!pictureShown())
+    }
+
+    @Test fun aTapOnThePictureTurnsTheCameraOff() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), jpegBytes(), { sent += it }, {}) } }
+        waitUntil(timeoutMillis = 5_000) { pictureShown() }
+        onNodeWithTag("camera_view", useUnmergedTree = true).performClick()
+        assertEquals(listOf<Command>(Command.SetCamera(false)), sent)
+    }
+
+    @Test fun aFrameIsIgnoredUnlessConnectedWithTheCameraOn() = runComposeUiTest {
+        // A frame the view model has not cleared yet must not change the screen.
+        for (ui in listOf(connected(playing(cameraOn = false))) + statuses.map { RemoteUiState(it.first) }) {
+            setContent { Box(Modifier.size(393.dp, 759.dp)) { MainScreen(ui, jpegBytes(), {}, {}) } }
+            if (ui.status == ConnectionStatus.Connected) onNodeWithText("Farm animals 03").assertExists()
+            onNodeWithTag("btn_back10").assertHeightIsAtLeast(88.dp) // the layout without a picture
+            assertTrue(!pictureShown(), "picture shown for $ui")
+        }
     }
 
     private val iphoneSizes = listOf(
@@ -186,11 +217,20 @@ class MainScreenTest {
         ConnectionStatus.VersionMismatch to "Update the app on both phones",
     )
 
-    private fun androidx.compose.ui.test.ComposeUiTest.assertMainLayout(w: Int, h: Int, status: Pair<ConnectionStatus, String>?, min88: Boolean) {
-        val ui = if (status == null) connected() else RemoteUiState(status.first)
-        setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
+    /** Checks the layout; with [picture] the camera is on and a frame shown. Returns the top area's bounds. */
+    private fun androidx.compose.ui.test.ComposeUiTest.assertMainLayout(
+        w: Int,
+        h: Int,
+        status: Pair<ConnectionStatus, String>?,
+        min88: Boolean,
+        picture: Boolean = false,
+    ): DpRect {
+        val ui = if (status == null) connected(playing(cameraOn = picture)) else RemoteUiState(status.first)
+        val frame = if (picture) jpegBytes() else null
+        setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, frame, {}, {}) } }
+        if (picture) waitUntil(timeoutMillis = 5_000) { pictureShown() }
         val root = onNodeWithTag("root").getBoundsInRoot()
-        val where = "${w}x$h status=${status?.first}"
+        val where = "${w}x$h status=${status?.first} picture=$picture"
         fun inside(b: DpRect, tag: String) =
             assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at $where")
         val heights = mutableListOf<Float>()
@@ -201,6 +241,8 @@ class MainScreenTest {
                 heights += b.height.value
                 val floor = if (min88) 88.dp else 72.dp
                 assertTrue(b.height >= floor, "$tag is ${b.height}, floor $floor at $where")
+                // With a picture every row gives up what it can: exactly the floor.
+                if (picture) assertTrue(b.height < 72.5.dp, "$tag is ${b.height} with a picture at $where")
             }
         }
         val top = onNodeWithTag("top_area").getBoundsInRoot()
@@ -225,6 +267,11 @@ class MainScreenTest {
             assertTrue(result.size.height <= (box.height.value * density.density).toInt() + 1, "status text taller than its box at $where")
             statusH = box.height.value
         }
+        if (picture) {
+            val view = onNodeWithTag("camera_view", useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(view.left >= top.left - 0.5.dp && view.right <= top.right + 0.5.dp && view.top >= top.top - 0.5.dp && view.bottom <= top.bottom + 0.5.dp, "picture $view outside the top area $top at $where")
+        }
+        return top
     }
 
     @Test fun everyControlLiesFullyInsideTheWindowAndNeverScrollsOnIphoneSizes() = runComposeUiTest {
@@ -237,18 +284,40 @@ class MainScreenTest {
         }
     }
 
+    @Test fun withAPictureTheRowsGoToTheirFloorAndNothingScrollsOnIphoneSizes() = runComposeUiTest {
+        // A picture only comes with Connected (MainScreen ignores a frame otherwise), so there is no status line.
+        val pictures = mutableMapOf<Int, Pair<Float, Float>>()
+        for ((w, h, _) in iphoneSizes) {
+            val top = assertMainLayout(w, h, status = null, min88 = false, picture = true)
+            // The 4:3 picture fitted into the top area.
+            val pw = minOf(top.width.value, top.height.value * 4 / 3)
+            pictures[w] = pw to pw * 3 / 4
+        }
+        val (_, portraitHeight) = pictures.getValue(393)
+        assertTrue(portraitHeight >= 150f, "the picture is only $portraitHeight dp high at 393x759")
+        assertEquals(279f, portraitHeight, 0.5f) // 393x759: 372 x 279 dp
+        assertEquals(212f, pictures.getValue(734).second, 0.5f) // 734x372: 283 x 212 dp
+        assertEquals(167f, pictures.getValue(375).second, 0.5f) // 375x647: 223 x 167 dp
+        assertEquals(215f, pictures.getValue(667).second, 0.5f) // 667x375: 287 x 215 dp
+    }
+
     @Test fun statusTextIsShownInFullAtEveryWidthFrom320() = runComposeUiTest {
         for (w in listOf(320, 360, 393, 430)) for (status in statuses) assertMainLayout(w, 700, status, min88 = false)
     }
 
     @Test fun aVerticalSwipeStartingOnAButtonMovesNothing() = runComposeUiTest {
-        for ((w, h, _) in iphoneSizes) {
-            setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(connected(), null, {}, {}) } }
+        for ((w, h, _) in iphoneSizes) for (picture in listOf(false, true)) {
+            setContent {
+                Box(Modifier.size(w.dp, h.dp)) {
+                    MainScreen(connected(playing(cameraOn = picture)), if (picture) jpegBytes() else null, {}, {})
+                }
+            }
+            if (picture) waitUntil(timeoutMillis = 5_000) { pictureShown() }
             for (tag in listOf("btn_vol_up", "btn_prev", "btn_videos")) {
                 val before = onNodeWithTag(tag).getBoundsInRoot()
                 onNodeWithTag(tag).performTouchInput { swipeUp() }
                 onNodeWithTag(tag).performTouchInput { swipeDown() }
-                assertEquals(before, onNodeWithTag(tag).getBoundsInRoot(), "$tag moved at ${w}x$h")
+                assertEquals(before, onNodeWithTag(tag).getBoundsInRoot(), "$tag moved at ${w}x$h picture=$picture")
             }
         }
     }

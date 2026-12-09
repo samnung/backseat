@@ -16,9 +16,11 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,6 +44,9 @@ data class RemoteUiState(
  * A link that sends nothing at all (no state, no error frame) for [silenceTimeoutMs] is treated as
  * closed: the Android sends its state at least every couple of seconds, and a dead Android sends
  * no FIN.
+ *
+ * The camera picture ([cameraFrame]) comes over a second socket of its own ([CameraLink]), in a job
+ * beside the control loop; nothing it does changes [ui] or touches the control socket.
  */
 class RemoteViewModel(
     private val connector: Connector,
@@ -58,13 +63,24 @@ class RemoteViewModel(
     /** The connected Android, for thumbnails; `null` unless [ConnectionStatus.Connected]. */
     val host: String? get() = _host.value
 
+    private val camera = CameraLink(connector)
+
+    /**
+     * The newest camera frame (raw JPEG) while [ConnectionStatus.Connected] and the Android reports the
+     * camera on; `null` otherwise, before the first frame, and when frames stopped coming. See [CameraLink].
+     */
+    val cameraFrame: StateFlow<ByteArray?> = camera.frame
+
     private var job: Job? = null
+    private var cameraJob: Job? = null
     private var outbox: Channel<Command>? = null
 
     fun start() {
         if (job != null) return
         _ui.update { RemoteUiState(library = it.library) }
         job = scope.launch { run() }
+        // A job of its own, beside the control loop: nothing on the camera's path can end or delay that.
+        cameraJob = scope.launch { camera.follow(cameraHost()) }
     }
 
     fun stop() {
@@ -72,6 +88,9 @@ class RemoteViewModel(
         job = null
         outbox = null
         running.cancel()
+        cameraJob?.cancel()
+        cameraJob = null
+        camera.clear()
         _host.value = null
         _ui.update { RemoteUiState(library = it.library) }
     }
@@ -80,6 +99,11 @@ class RemoteViewModel(
     fun send(command: Command) {
         if (_ui.value.status != ConnectionStatus.Connected) return
         outbox?.trySend(command)
+    }
+
+    /** The host whose camera to show: only while connected and the Android reports the camera on. */
+    private fun cameraHost(): Flow<String?> = combine(_ui, _host) { ui, host ->
+        host.takeIf { ui.status == ConnectionStatus.Connected && ui.player?.cameraOn == true }
     }
 
     suspend fun thumb(videoId: String): ByteArray? {
