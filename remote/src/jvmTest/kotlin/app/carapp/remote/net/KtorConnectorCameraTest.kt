@@ -1,5 +1,6 @@
 package app.carapp.remote.net
 
+import app.carapp.protocol.CAMERA_MAX_FRAME_BYTES
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -117,7 +118,7 @@ class KtorConnectorCameraTest {
     @Test fun binaryMessagesArriveWholeUpTo64KbAndTextIsIgnored() = runBlocking {
         val server = server()
         val small = byteArrayOf(1, 2, 3)
-        val full = ByteArray(64 * 1024) { it.toByte() }
+        val full = ByteArray(CAMERA_MAX_FRAME_BYTES) { it.toByte() }
         val serving = thread {
             server.accept()
             server.text("not a picture")
@@ -135,7 +136,7 @@ class KtorConnectorCameraTest {
         val server = server()
         val serving = thread {
             server.accept()
-            server.binary(ByteArray(64 * 1024 + 1))
+            server.binary(ByteArray(CAMERA_MAX_FRAME_BYTES + 1))
             runCatching { server.binary(byteArrayOf(7)) } // the client may already be gone
         }
         val got = mutableListOf<Int>()

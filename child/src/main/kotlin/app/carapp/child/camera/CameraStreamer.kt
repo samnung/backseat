@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import app.carapp.protocol.CAMERA_MAX_FRAME_BYTES
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -34,8 +35,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * [CameraFeed] on CameraX image analysis: about 640×480 (the nearest size the camera has), the newest
- * frame only, at most one every [FRAME_INTERVAL_MS], JPEG quality [JPEG_QUALITY], upright for the
- * display rotation when the feed starts ([feedRotation]). No preview, no audio, nothing written to
+ * frame only, at most one every [FRAME_INTERVAL_MS], JPEG at the first of [FRAME_QUALITIES] that keeps
+ * it within [CAMERA_MAX_FRAME_BYTES] ([fitFrame]), upright for the display rotation when the feed
+ * starts ([feedRotation]). No preview, no audio, nothing written to
  * disk: each frame is encoded in memory and handed to [frames].
  *
  * [start] and [stop] run on the main thread (the controller's); frames are converted on a thread of
@@ -162,12 +164,16 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
         context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
             ?: Surface.ROTATION_0
 
-    /** Runs on [worker] only. Skips frames inside [FRAME_INTERVAL_MS]; reuses its bitmap and output buffer. */
+    /**
+     * Runs on [worker] only, one per camera session. Skips frames inside [FRAME_INTERVAL_MS]; reuses its
+     * bitmap and output buffer. Says once per session when frames need a lower quality to fit.
+     */
     private inner class Encoder : ImageAnalysis.Analyzer {
         @Volatile var active = true
         private var lastAt = 0L
         private var bitmap: Bitmap? = null
         private val out = ByteArrayOutputStream(OUT_BUFFER_BYTES)
+        private var loweredLogged = false
 
         override fun analyze(image: ImageProxy) {
             image.use {
@@ -175,9 +181,16 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
                 if (!active || now - lastAt < FRAME_INTERVAL_MS) return
                 lastAt = now
                 val picture = toBitmap(it)
-                out.reset()
-                picture.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                if (active) _frames.tryEmit(out.toByteArray())
+                val frame = fitFrame { quality ->
+                    out.reset()
+                    picture.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    out.toByteArray()
+                }
+                if (frame.quality != FRAME_QUALITIES.first() && !loweredLogged) {
+                    loweredLogged = true
+                    Log.i(TAG, "camera: a frame was over $CAMERA_MAX_FRAME_BYTES bytes; quality ${frame.quality} now gives ${frame.bytes.size} bytes")
+                }
+                if (active) _frames.tryEmit(frame.bytes)
             }
         }
 
@@ -197,8 +210,7 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
         const val TAG = "CarApp"
         val SIZE = Size(640, 480)
         const val FRAME_INTERVAL_MS = 100L
-        const val JPEG_QUALITY = 60
-        const val OUT_BUFFER_BYTES = 64 * 1024
+        const val OUT_BUFFER_BYTES = CAMERA_MAX_FRAME_BYTES
 
         fun errorName(code: Int): String = when (code) {
             CameraState.ERROR_CAMERA_IN_USE -> "in use"

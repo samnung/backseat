@@ -1,5 +1,6 @@
 package app.carapp.remote.net
 
+import app.carapp.protocol.CAMERA_MAX_FRAME_BYTES
 import app.carapp.protocol.Codec
 import app.carapp.protocol.Command
 import app.carapp.protocol.DEFAULT_PORT
@@ -51,7 +52,7 @@ class KtorConnector(
 
     /** `/camera` only: the same engine, with a message limit set before any message is read. */
     private val cameraClient = HttpClient(engine) {
-        install(WebSockets) { maxFrameSize = CAMERA_MAX_FRAME_BYTES }
+        install(WebSockets) { maxFrameSize = CAMERA_MAX_FRAME_BYTES.toLong() }
         install(HttpTimeout)
         expectSuccess = false
     }
@@ -167,7 +168,6 @@ class KtorConnector(
         const val OPEN_TIMEOUT_MS = 3_000L
         const val FETCH_TIMEOUT_MS = 5_000L
         const val CLOSE_TIMEOUT_MS = 500L
-        const val CAMERA_MAX_FRAME_BYTES = 64L * 1024 // the Android drops anything larger
     }
 }
 

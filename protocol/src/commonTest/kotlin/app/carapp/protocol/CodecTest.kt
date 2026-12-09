@@ -36,6 +36,16 @@ class CodecTest {
         assertEquals(PROTOCOL_VERSION, decoded.state.protocolVersion)
     }
 
+    @Test fun versionIsTwo() {
+        // 2 since SetSleep and SetCamera came in; bump it with every new command or state field.
+        assertEquals(2, PROTOCOL_VERSION)
+    }
+
+    @Test fun cameraFramesAreAtMost64Kb() {
+        // One value for the Android's server and the remote's connector, so the two cannot drift.
+        assertEquals(64 * 1024, CAMERA_MAX_FRAME_BYTES)
+    }
+
     @Test fun unknownTypeIsNull() = assertNull(Codec.decodeCommand("""{"type":"Bogus"}"""))
 
     @Test fun garbageIsNull() {

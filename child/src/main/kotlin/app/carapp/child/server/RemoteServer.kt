@@ -4,6 +4,7 @@ import app.carapp.child.camera.CameraFeed
 import app.carapp.child.camera.CameraWatchers
 import app.carapp.child.core.CarController
 import app.carapp.child.core.Source
+import app.carapp.protocol.CAMERA_MAX_FRAME_BYTES
 import app.carapp.protocol.Codec
 import app.carapp.protocol.DEFAULT_PORT
 import app.carapp.protocol.PlayerState
@@ -87,7 +88,7 @@ class RemoteServer(
         install(WebSockets) {
             pingPeriod = this@RemoteServer.pingPeriod
             timeout = pingTimeout
-            maxFrameSize = MAX_FRAME_BYTES
+            maxFrameSize = MAX_INCOMING_FRAME_BYTES
         }
         // Before routing: a refused peer reaches no route, and a WebSocket upgrade is refused with the rest.
         intercept(ApplicationCallPipeline.Plugins) {
@@ -214,15 +215,22 @@ class RemoteServer(
 
     /**
      * Holds only the newest frame for this socket: a slow remote skips frames, and never makes this
-     * or any other socket queue them. A frame over the frame limit is dropped, not split. A failed send
-     * ends this socket only.
+     * or any other socket queue them. A frame over [CAMERA_MAX_FRAME_BYTES] is dropped, not split (the
+     * remote would close the socket on it), and the first one is logged. A failed send ends this socket only.
      */
     private suspend fun DefaultWebSocketServerSession.sendFrames() {
         val newest = Channel<ByteArray>(Channel.CONFLATED)
         val listener = launch { camera.frames.collect { newest.trySend(it) } }
+        var oversizeLogged = false
         try {
             for (jpeg in newest) {
-                if (jpeg.size > MAX_FRAME_BYTES) continue
+                if (jpeg.size > CAMERA_MAX_FRAME_BYTES) {
+                    if (!oversizeLogged) {
+                        oversizeLogged = true
+                        log("camera: dropped a ${jpeg.size}-byte frame, over the $CAMERA_MAX_FRAME_BYTES-byte limit")
+                    }
+                    continue
+                }
                 send(Frame.Binary(true, jpeg))
             }
         } catch (e: CancellationException) {
@@ -286,7 +294,8 @@ class RemoteServer(
     }
 
     private companion object {
-        const val MAX_FRAME_BYTES = 64L * 1024
+        /** What a remote may send in one message (its commands are a few hundred bytes); not the camera limit. */
+        const val MAX_INCOMING_FRAME_BYTES = 64L * 1024
         const val MAX_REFUSED_LOGGED = 256
         const val GRACE_MS = 100L
         const val TIMEOUT_MS = 500L

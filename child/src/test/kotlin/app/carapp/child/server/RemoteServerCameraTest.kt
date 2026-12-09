@@ -6,6 +6,7 @@ import app.carapp.child.core.FakeDevice
 import app.carapp.child.core.FakeEngine
 import app.carapp.child.core.FakeSource
 import app.carapp.child.core.FakeStore
+import app.carapp.protocol.CAMERA_MAX_FRAME_BYTES
 import app.carapp.protocol.Codec
 import app.carapp.protocol.Command
 import app.carapp.protocol.PlayerState
@@ -171,14 +172,40 @@ class RemoteServerCameraTest {
         serve(controller())
         val peer = cameraPeer()
         awaitCondition("the socket listens") { camera.frameCollectors == 1 }
-        camera.emitFrame(ByteArray(64 * 1024 + 1))
+        camera.emitFrame(ByteArray(CAMERA_MAX_FRAME_BYTES + 1))
         Thread.sleep(300) // time enough to send it, if it were sent
-        camera.emitFrame(ByteArray(64 * 1024) { 1 }) // exactly the limit goes out
+        camera.emitFrame(ByteArray(CAMERA_MAX_FRAME_BYTES) { 1 }) // exactly the limit goes out
         val frame = peer.binaries.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        assertEquals(64 * 1024, frame?.size)
+        assertEquals(CAMERA_MAX_FRAME_BYTES, frame?.size)
         Thread.sleep(200)
         assertNull(peer.binaries.poll())
         assertFalse(peer.closed)
+    }
+
+    @Test fun anOversizedFrameIsLoggedOncePerSocket() {
+        val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val controller = controller()
+        val server = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, log = { logs += it })
+        server.start(port)
+        running += server
+        val a = cameraPeer()
+        awaitCondition("the socket listens") { camera.frameCollectors == 1 }
+        repeat(3) {
+            camera.emitFrame(ByteArray(CAMERA_MAX_FRAME_BYTES + 1 + it))
+            Thread.sleep(100)
+        }
+        camera.emitFrame(byteArrayOf(7))
+        assertArrayEquals(byteArrayOf(7), a.binaries.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+        assertEquals(logs.toString(), 1, logs.size)
+        assertTrue(logs.single(), logs.single().contains("${CAMERA_MAX_FRAME_BYTES + 1}"))
+        // A new socket logs its own first one.
+        val b = cameraPeer()
+        awaitCondition("both sockets listen") { camera.frameCollectors == 2 }
+        camera.emitFrame(ByteArray(CAMERA_MAX_FRAME_BYTES + 1))
+        Thread.sleep(200)
+        camera.emitFrame(byteArrayOf(8))
+        assertArrayEquals(byteArrayOf(8), b.binaries.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+        awaitCondition("one more line") { logs.size == 2 }
     }
 
     @Test fun controlConnectCallsOnRemoteConnected() {
