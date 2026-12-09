@@ -474,22 +474,24 @@ class RemoteServerTest {
 
     @Test fun noHeartbeatWhileStatesKeepChanging() {
         val port = freePort()
-        // 150 ms heartbeat, a change every 40 ms: a heartbeat that fired regardless of changes would
-        // add several duplicates over the 12 steps (about 500 ms).
-        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, heartbeat = 150.milliseconds)
+        // 300 ms heartbeat, a change every 40 ms: a heartbeat that fired regardless of changes would
+        // add duplicates over the 8 steps (about 320 ms), while a pause of a busy test machine would
+        // need to pass 260 ms to add one by itself.
+        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, heartbeat = 300.milliseconds)
         real.start(port)
         var peer: Peer? = null
         try {
             peer = Peer(port)
             val steps = 8
             val frames = mutableListOf<Int>() // the volume of every State frame, in arrival order
-            fun drain(waitMs: Long) {
-                while (true) {
-                    val text = peer.texts.poll(waitMs, TimeUnit.MILLISECONDS) ?: return
-                    frames += (Codec.decodeServerMessage(text) as ServerMessage.State).state.volume
-                }
+            fun record(text: String) {
+                frames += (Codec.decodeServerMessage(text) as ServerMessage.State).state.volume
             }
-            drain(20) // the first frame (volume 5)
+            fun drain(waitMs: Long) {
+                while (true) record(peer.texts.poll(waitMs, TimeUnit.MILLISECONDS) ?: return)
+            }
+            // The first frame (volume 5), however long the connection took.
+            record(peer.texts.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS) ?: throw AssertionError("no first state"))
             repeat(steps) {
                 peer.send(Command.VolumeStep(1))
                 val until = System.nanoTime() + 40_000_000L

@@ -1,13 +1,16 @@
 package app.carapp.child.lock
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,9 +25,13 @@ class RelaunchScheduleTest {
     /** Virtual times and try counts at which the schedule reported that the app is still away. */
     private val stillAway = mutableListOf<Pair<Long, Int>>()
 
+    /** The schedule's own scope; its children are the lock collector and, while one runs, the relaunch timer. */
+    private lateinit var scheduleJob: Job
+
     private fun TestScope.schedule(screenOn: Boolean = true): RelaunchSchedule {
+        scheduleJob = Job(backgroundScope.coroutineContext[Job])
         val schedule = RelaunchSchedule(
-            backgroundScope,
+            backgroundScope + scheduleJob,
             locked,
             relaunch = { relaunches += currentTime },
             onStillAway = { stillAway += currentTime to it },
@@ -34,11 +41,13 @@ class RelaunchScheduleTest {
         return schedule
     }
 
-    /** True when no timer is pending: running everything left does not move the virtual clock. */
+    /**
+     * True when no relaunch timer is running: the schedule's scope holds nothing but the lock collector.
+     * (Advancing the clock cannot tell: timers in `backgroundScope` do not count as pending work.)
+     */
     private fun TestScope.noTimers(): Boolean {
-        val before = currentTime
-        testScheduler.advanceUntilIdle()
-        return currentTime == before
+        runCurrent() // a cancelled timer finishes
+        return scheduleJob.children.count() == 1
     }
 
     private fun TestScope.setLocked(value: Boolean) {
@@ -49,6 +58,18 @@ class RelaunchScheduleTest {
     private fun TestScope.at(time: Long) {
         advanceTimeBy(time - currentTime)
         runCurrent()
+    }
+
+    @Test fun noTimersSeesARunningSchedule() = runTest {
+        // The helper must be able to fail: while a schedule runs, it says so.
+        val schedule = schedule()
+        assertTrue(noTimers())
+        schedule.activityLeft()
+        assertFalse(noTimers())
+        at(5_000)
+        assertFalse(noTimers()) // the slow phase waits too
+        schedule.activityBack()
+        assertTrue(noTimers())
     }
 
     @Test fun lockedAndLeftRelaunchesAfter300AndThenEvery700() = runTest {
