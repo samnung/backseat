@@ -113,7 +113,8 @@ class CarControllerSleepTest {
         assertFalse(restarted.now.sleeping)
         assertFalse(restarted.now.locked)
         assertFalse(restarted.now.cameraOn)
-        assertEquals(BRIGHTNESS_MAX, restarted.now.brightness)
+        // The level from before Sleep, which a remote set; Sleep's black is never remembered.
+        assertEquals(6, restarted.now.brightness)
     }
 
     @Test fun restartAfterSleepKeepsALockFromBefore() = runTest {
@@ -302,6 +303,19 @@ class CarControllerSleepTest {
         runCurrent()
         assertEquals(5, controller.now.volume)
         assertEquals(5, device.volume)
+    }
+
+    @Test fun theNextVideoLoadedDuringSleepIsPausedEvenIfTheEngineWasPlaying() = runTest {
+        val controller = sleepingWhilePlaying()
+        // ExoPlayer keeps playWhenReady across items, and can resume by itself (audio focus coming back).
+        engine.play()
+        runCurrent()
+        engine.emitEnded()
+        runCurrent()
+        assertEquals("b", controller.now.videoId)
+        assertFalse(engine.playing)
+        assertFalse(controller.now.playing)
+        assertTrue(controller.now.sleeping)
     }
 
     @Test fun aVideoEndingDuringSleepDoesNotStartTheNextOne() = runTest {

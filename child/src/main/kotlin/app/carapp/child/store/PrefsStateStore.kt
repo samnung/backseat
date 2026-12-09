@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import app.carapp.child.core.StateStore
+import app.carapp.protocol.BRIGHTNESS_MAX
 
 /**
  * [StateStore] in one SharedPreferences file. Every write uses `apply()`: memory is updated at once
@@ -12,6 +13,12 @@ import app.carapp.child.core.StateStore
 class PrefsStateStore(context: Context) : StateStore {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    init {
+        // Earlier versions kept the videos the player failed on here, for good. They are kept for the
+        // process only now; a set left from before is dropped, so those videos can be played again.
+        if (prefs.contains(LEGACY_UNPLAYABLE)) write { remove(LEGACY_UNPLAYABLE) }
+    }
 
     override fun position(id: String): Long = prefs.getLong(POSITION + id, 0L)
 
@@ -42,12 +49,9 @@ class PrefsStateStore(context: Context) : StateStore {
         get() = prefs.getInt(SIDE_INSET, DEFAULT_SIDE_INSET_DP)
         set(value) = write { putInt(SIDE_INSET, value) }
 
-    override fun markUnplayable(id: String) {
-        // The returned set must not be modified, so write a copy.
-        write { putStringSet(UNPLAYABLE, unplayable() + id) }
-    }
-
-    override fun unplayable(): Set<String> = prefs.getStringSet(UNPLAYABLE, null)?.toSet() ?: emptySet()
+    override var brightness: Int
+        get() = prefs.getInt(BRIGHTNESS, BRIGHTNESS_MAX)
+        set(value) = write { putInt(BRIGHTNESS, value) }
 
     /** `commit = false`: `apply()`, an asynchronous disk write. */
     private inline fun write(change: SharedPreferences.Editor.() -> Unit) = prefs.edit(commit = false, action = change)
@@ -59,7 +63,8 @@ class PrefsStateStore(context: Context) : StateStore {
         const val LOCKED = "locked"
         const val PIN = "pin"
         const val BACK_CAMERA = "use_back_camera"
-        const val UNPLAYABLE = "unplayable"
+        const val LEGACY_UNPLAYABLE = "unplayable"
+        const val BRIGHTNESS = "brightness"
         const val SIDE_INSET = "side_inset_dp"
         const val DEFAULT_SIDE_INSET_DP = 96
     }

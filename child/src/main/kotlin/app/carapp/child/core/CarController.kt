@@ -60,7 +60,12 @@ class CarController(
     val cameraWatchers = CameraWatchers(scope, cameraIdleMs) { handle(Command.SetCamera(false), Source.Remote) }
 
     private val _state = MutableStateFlow(
-        PlayerState(volume = device.volume, volumeMax = device.volumeMax, locked = startsLocked()),
+        PlayerState(
+            volume = device.volume,
+            volumeMax = device.volumeMax,
+            brightness = store.brightness.coerceIn(0, BRIGHTNESS_MAX),
+            locked = startsLocked(),
+        ),
     )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -93,6 +98,13 @@ class CarController(
     /** Replaced as a whole, so [library] and [uriOf] can read it from any thread. */
     @Volatile private var catalog = Catalog(emptyList())
 
+    /**
+     * Videos the engine failed on, for this process only: a hiccup that is not the file's fault (storage
+     * briefly gone, a decoder or audio failure, a file still being copied) must not grey a video out
+     * for good. Replaced as a whole, so [library] can read it from any thread.
+     */
+    @Volatile private var unplayable: Set<String> = emptySet()
+
     // Owned by the processing coroutine.
     /** The uri passed to the engine for the loaded video; engine events for any other uri are stale. */
     private var loadedUri: String? = null
@@ -102,6 +114,11 @@ class CarController(
     private var playRequested = false
     /** While sleeping: what to restore when Sleep ends. Null while awake. */
     private var beforeSleep: BeforeSleep? = null
+    /**
+     * The loaded video was reached by moving on from a failed one, and nothing has really played since.
+     * Another failure now is the second in a row: it ends on the library and marks nothing.
+     */
+    private var advancedAfterError = false
 
     private data class BeforeSleep(val brightness: Int, val locked: Boolean)
 
@@ -143,10 +160,10 @@ class CarController(
     }
 
     fun library(): LibraryResponse {
-        // State is published after the store is written, so the revision read here is never newer
+        // State is published after the set is replaced, so the revision read here is never newer
         // than the unplayable set read with it.
         val revision = _state.value.libraryRevision
-        return LibraryBuilder.build(catalog.files, store.positions(), store.unplayable(), store.lastVideoId, revision)
+        return LibraryBuilder.build(catalog.files, store.positions(), unplayable, store.lastVideoId, revision)
     }
 
     fun uriOf(videoId: String): String? = catalog.byId[videoId]?.uri
@@ -248,7 +265,9 @@ class CarController(
                 update { copy(volume = volume) }
             }
             is Command.BrightnessStep -> if (beforeSleep == null) {
-                update { copy(brightness = (brightness + command.delta).coerceIn(0, BRIGHTNESS_MAX)) }
+                val brightness = (_state.value.brightness + command.delta).coerceIn(0, BRIGHTNESS_MAX)
+                store.brightness = brightness // a parent's choice; Sleep's black never gets here
+                update { copy(brightness = brightness) }
             }
             is Command.SetLock -> setLocked(command.locked)
             is Command.SetSleep -> if (command.sleeping) sleep() else leaveSleep()
@@ -378,11 +397,19 @@ class CarController(
                 store.setPosition(finished, 0)
                 advance(saveCurrent = false)
             }
+            is EngineEvent.Started -> if (loadedFrom(event.uri) != null) advancedAfterError = false
             is EngineEvent.Error -> {
                 val broken = loadedFrom(event.uri) ?: return
-                store.markUnplayable(broken)
+                if (advancedAfterError) {
+                    // Two in a row with nothing played between: probably not the files. Stop here
+                    // rather than grey out the rest of the section one by one.
+                    stopOnLibrary()
+                    return
+                }
+                unplayable = unplayable + broken
                 update { copy(libraryRevision = libraryRevision + 1) }
                 advance(saveCurrent = false)
+                advancedAfterError = loaded != null
             }
         }
     }
@@ -467,8 +494,12 @@ class CarController(
         load(id)
     }
 
-    /** Loads [id] at its saved position and plays it if [play]. The caller has checked it is playable. */
+    /**
+     * Loads [id] at its saved position and plays it if [play], else leaves it paused (the engine may
+     * keep playing across items otherwise). The caller has checked it is playable.
+     */
     private fun load(id: String, play: Boolean = true) {
+        advancedAfterError = false
         val file = catalog.byId.getValue(id)
         val saved = store.position(id)
         val nearEnd = file.durationMs > 0 && file.durationMs - saved <= NEAR_END_MS
@@ -486,11 +517,12 @@ class CarController(
             )
         }
         playRequested = play
-        if (play) engine.play()
+        if (play) engine.play() else engine.pause()
         store.lastVideoId = id
     }
 
     private fun stopOnLibrary() {
+        advancedAfterError = false
         stopTicker()
         playRequested = false
         loadedUri = null
@@ -525,7 +557,7 @@ class CarController(
 
     private fun isPlayable(id: String): Boolean {
         val file = catalog.byId[id] ?: return false
-        return file.playable && file.uri.isNotBlank() && id !in store.unplayable()
+        return file.playable && file.uri.isNotBlank() && id !in unplayable
     }
 
     /** The nearest playable video [step] places away in [id]'s section, in library order. */

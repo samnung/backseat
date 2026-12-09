@@ -74,6 +74,23 @@ class CarControllerPlaybackTest {
     private fun CarController.playable(id: String): Boolean =
         library().sections.flatMap { it.videos }.single { it.id == id }.playable
 
+    /** The videos the library shows greyed out. */
+    private fun CarController.unplayable(): Set<String> =
+        library().sections.flatMap { it.videos }.filterNot { it.playable }.map { it.id }.toSet()
+
+    /** Plays [id] and lets the engine fail on it, so it is marked; playback moves on from there. */
+    private fun TestScope.broken(controller: CarController, id: String) {
+        send(controller, Command.PlayVideo(id))
+        failed()
+        assertFalse(controller.playable(id))
+    }
+
+    /** The engine reports that the video it holds is really playing (frames moving). */
+    private fun TestScope.started() {
+        engine.emitStarted()
+        runCurrent()
+    }
+
     // --- PlayVideo ---
 
     @Test fun playVideoLoadsAtSavedPosition() = runTest {
@@ -110,13 +127,14 @@ class CarControllerPlaybackTest {
     }
 
     @Test fun playVideoUnknownOrUnplayableIsIgnored() = runTest {
-        store.markUnplayable("b")
         val source = FakeSource(listOf(video("a"), video("b"), video("c", playable = false), video("d").copy(uri = "")))
         val controller = controller(source)
-        send(controller, Command.PlayVideo("x"), Command.PlayVideo("b"), Command.PlayVideo("c"), Command.PlayVideo("d"))
-        assertNull(engine.loaded)
+        broken(controller, "b") // nothing playable after it: back on the library
         assertNull(controller.state.value.videoId)
-        assertNull(store.lastVideoId)
+        send(controller, Command.PlayVideo("x"), Command.PlayVideo("b"), Command.PlayVideo("c"), Command.PlayVideo("d"))
+        assertEquals(1, engine.loadCount)
+        assertNull(controller.state.value.videoId)
+        assertEquals("b", store.lastVideoId)
     }
 
     @Test fun commandsBeforeTheFirstRefreshSeeAnEmptyLibrary() = runTest {
@@ -314,8 +332,9 @@ class CarControllerPlaybackTest {
     }
 
     @Test fun previousSkipsUnplayableVideos() = runTest {
-        store.markUnplayable("b")
-        val controller = playing("c")
+        val controller = controller()
+        broken(controller, "b")
+        assertEquals("c", controller.state.value.videoId)
         send(controller, Command.Previous)
         assertEquals("a", controller.state.value.videoId)
     }
@@ -362,9 +381,9 @@ class CarControllerPlaybackTest {
     }
 
     @Test fun unplayableVideoIsSkippedByNext() = runTest {
-        store.markUnplayable("b")
-        val controller = playing("a")
-        send(controller, Command.Next)
+        val controller = controller()
+        broken(controller, "b")
+        send(controller, Command.PlayVideo("a"), Command.Next)
         assertEquals("c", controller.state.value.videoId)
     }
 
@@ -401,35 +420,82 @@ class CarControllerPlaybackTest {
         val revision = controller.state.value.libraryRevision
         failed()
         assertEquals("b", controller.state.value.videoId)
-        assertTrue("a" in store.unplayable())
+        assertEquals(setOf("a"), controller.unplayable())
         assertFalse(controller.playable("a"))
         assertEquals(revision + 1, controller.state.value.libraryRevision)
         assertEquals(revision + 1, controller.library().revision)
     }
 
-    @Test fun errorOnEveryVideoEndsOnLibrary() = runTest {
+    @Test fun aSecondErrorInARowStopsOnTheLibraryAndMarksNothingMore() = runTest {
+        // Two failures with nothing played in between: more likely the phone (storage, decoder) than
+        // the files, so the rest of the section is not greyed out one by one.
         val controller = playing("a")
         failed()
         assertEquals("b", controller.state.value.videoId)
         failed()
+        assertNull(controller.state.value.videoId)
+        assertFalse(controller.state.value.playing)
+        assertTrue(engine.stopped)
+        assertEquals(2, engine.loadCount)
+        assertEquals(setOf("a"), controller.unplayable())
+        assertEquals(2, controller.state.value.libraryRevision)
+        // "b" is not marked: Play tries it again.
+        send(controller, Command.Play)
+        assertEquals("b", controller.state.value.videoId)
+        assertEquals(3, engine.loadCount)
+    }
+
+    @Test fun anErrorAfterAVideoReallyPlayedStartsANewChain() = runTest {
+        val controller = playing("a")
+        failed()
+        assertEquals("b", controller.state.value.videoId)
+        started() // "b" played for a while
+        failed()
         assertEquals("c", controller.state.value.videoId)
+        assertEquals(setOf("a", "b"), controller.unplayable())
+        failed() // the second in a row since "b" played
+        assertNull(controller.state.value.videoId)
+        assertEquals(setOf("a", "b"), controller.unplayable())
+    }
+
+    @Test fun aChosenVideoStartsANewChain() = runTest {
+        val source = FakeSource(listOf(video("a"), video("b"), video("c"), video("d")))
+        val controller = playing("a", source)
+        failed()
+        assertEquals("b", controller.state.value.videoId)
+        send(controller, Command.PlayVideo("c")) // chosen, not reached by the error
+        failed()
+        assertEquals("d", controller.state.value.videoId)
+        assertEquals(setOf("a", "c"), controller.unplayable())
+    }
+
+    @Test fun aStartedEventForAnotherVideoDoesNotEndTheChain() = runTest {
+        val controller = playing("a")
+        failed()
+        engine.emit(EngineEvent.Started("a-uri")) // late, about the video already replaced
+        runCurrent()
         failed()
         assertNull(controller.state.value.videoId)
-        assertTrue(engine.stopped)
-        assertEquals(3, engine.loadCount)
-        assertEquals(setOf("a", "b", "c"), store.unplayable())
-        assertEquals(4, controller.state.value.libraryRevision)
-        // Nothing playable is left, so nothing more happens.
-        send(controller, Command.Play, Command.PlayVideo("a"))
-        assertNull(controller.state.value.videoId)
-        assertEquals(3, engine.loadCount)
+        assertEquals(setOf("a"), controller.unplayable())
+    }
+
+    @Test fun marksLastOnlyAsLongAsTheProcess() = runTest {
+        val controller = playing("a")
+        failed()
+        assertFalse(controller.playable("a"))
+        // The app starts again (a new process) with the same saved state.
+        val restarted = CarController(FakeEngine(), FakeDevice(), store, FakeSource(), FakeCamera(), backgroundScope)
+        restarted.refreshLibrary()
+        runCurrent()
+        assertTrue(restarted.playable("a"))
+        assertTrue(restarted.unplayable().isEmpty())
     }
 
     @Test fun errorWithNothingLoadedIsIgnored() = runTest {
         val controller = controller()
         emit(EngineEvent.Error("a-uri"))
         emit(EngineEvent.Ended("a-uri"))
-        assertTrue(store.unplayable().isEmpty())
+        assertTrue(controller.unplayable().isEmpty())
         assertEquals(1, controller.state.value.libraryRevision)
         assertNull(controller.state.value.videoId)
         assertNull(engine.loaded)
@@ -440,7 +506,7 @@ class CarControllerPlaybackTest {
         val controller = playing("c")
         send(controller, Command.Next)
         emit(EngineEvent.Error("c-uri"))
-        assertTrue(store.unplayable().isEmpty())
+        assertTrue(controller.unplayable().isEmpty())
         assertEquals(1, controller.state.value.libraryRevision)
     }
 
@@ -451,8 +517,7 @@ class CarControllerPlaybackTest {
         emit(EngineEvent.Error("a-uri"))
         assertEquals("b", controller.state.value.videoId)
         assertEquals("b-uri" to 0L, engine.loaded)
-        assertFalse("b" in store.unplayable())
-        assertTrue(store.unplayable().isEmpty())
+        assertTrue(controller.unplayable().isEmpty())
         assertEquals(revision, controller.state.value.libraryRevision)
     }
 
@@ -463,7 +528,7 @@ class CarControllerPlaybackTest {
         engine.emitError("a-uri")
         runCurrent()
         assertEquals("b", controller.state.value.videoId)
-        assertTrue(store.unplayable().isEmpty())
+        assertTrue(controller.unplayable().isEmpty())
     }
 
     @Test fun staleEndedForReplacedVideoIsIgnored() = runTest {
@@ -570,6 +635,19 @@ class CarControllerPlaybackTest {
         assertEquals(9, controller.state.value.volume)
         send(controller, Command.VolumeStep(1))
         assertEquals(10, device.volume)
+    }
+
+    @Test fun brightnessIsRememberedAcrossRestarts() = runTest {
+        val controller = controller()
+        send(controller, Command.BrightnessStep(-3))
+        assertEquals(7, controller.state.value.brightness)
+        val restarted = CarController(FakeEngine(), FakeDevice(), store, FakeSource(), FakeCamera(), backgroundScope)
+        runCurrent()
+        assertEquals(7, restarted.state.value.brightness)
+    }
+
+    @Test fun aFreshInstallStartsAtFullBrightness() = runTest {
+        assertEquals(BRIGHTNESS_MAX, controller().state.value.brightness)
     }
 
     @Test fun brightnessStepClamps() = runTest {

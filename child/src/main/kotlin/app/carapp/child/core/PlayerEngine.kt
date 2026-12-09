@@ -9,6 +9,12 @@ sealed interface EngineEvent {
     /** The video loaded from [uri] cannot be played. */
     data class Error(val uri: String) : EngineEvent
 
+    /**
+     * The video loaded from [uri] is really playing: frames are moving, not just asked for. A failure
+     * after this is not the second in a row of an advance chain.
+     */
+    data class Started(val uri: String) : EngineEvent
+
     /** The engine started or stopped actually playing. */
     data class PlayingChanged(val playing: Boolean) : EngineEvent
 }

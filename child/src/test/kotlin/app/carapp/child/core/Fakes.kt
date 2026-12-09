@@ -3,6 +3,7 @@ package app.carapp.child.core
 import app.carapp.child.camera.CameraFeed
 import app.carapp.child.library.VideoFile
 import app.carapp.child.library.VideoSource
+import app.carapp.protocol.BRIGHTNESS_MAX
 import java.io.IOException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -66,6 +67,9 @@ class FakeEngine : PlayerEngine {
     /** The video loaded from [uri] (by default the loaded one) failed. */
     fun emitError(uri: String = loadedUri()) = emit(EngineEvent.Error(uri))
 
+    /** The video loaded from [uri] (by default the loaded one) is really playing. */
+    fun emitStarted(uri: String = loadedUri()) = emit(EngineEvent.Started(uri))
+
     private fun loadedUri(): String = checkNotNull(loaded) { "nothing loaded; pass a uri" }.first
 
     private fun setPlaying(value: Boolean) {
@@ -99,7 +103,6 @@ class FakeDevice(volume: Int = 5, override val volumeMax: Int = 15) : DeviceCont
 
 class FakeStore : StateStore {
     private val positions = mutableMapOf<String, Long>()
-    private val unplayable = mutableSetOf<String>()
 
     /** When set, the next [setPosition] throws (as a failing disk would). */
     var failNextSetPosition = false
@@ -133,11 +136,7 @@ class FakeStore : StateStore {
         }
     override var useBackCamera: Boolean = false
     override var sideInsetDp: Int = 96
-
-    override fun markUnplayable(id: String) {
-        unplayable += id
-    }
-    override fun unplayable(): Set<String> = unplayable.toSet()
+    override var brightness: Int = BRIGHTNESS_MAX
 }
 
 /** A camera that records what it was asked; [emitFrame] and [fail] act as the real feed would. */

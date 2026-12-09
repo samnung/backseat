@@ -15,6 +15,6 @@ interface StateStore {
     /** Space kept clear at each side of the screen, in dp (the zip ties holding the phone cross the display there). */
     var sideInsetDp: Int
 
-    fun markUnplayable(id: String)
-    fun unplayable(): Set<String>
+    /** The window brightness a parent chose, 0..[app.carapp.protocol.BRIGHTNESS_MAX]; Sleep's black is never stored. */
+    var brightness: Int
 }

@@ -48,6 +48,11 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
             if (playbackState == Player.STATE_ENDED) currentUri?.let { channel.trySend(EngineEvent.Ended(it)) }
         }
 
+        // Ready and playing: frames are really moving (not just asked for, as PlayingChanged reports).
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) currentUri?.let { channel.trySend(EngineEvent.Started(it)) }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             reportPlaying()
             currentUri?.let { channel.trySend(EngineEvent.Error(it)) }
