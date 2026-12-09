@@ -163,6 +163,17 @@ private fun rowFor(item: SetupItem, checks: SetupChecks): Row = when (item) {
 }
 
 /** Asks with the system's dialog, or, once the system no longer shows it, opens the app's settings page. */
+/** The row's name, as setup shows it; parent settings lists lost rows by it too. */
+internal val SetupItem.title: Int
+    get() = when (this) {
+        SetupItem.Pin -> R.string.setup_pin
+        SetupItem.Videos -> R.string.setup_videos
+        SetupItem.Camera -> R.string.setup_camera
+        SetupItem.Overlay -> R.string.setup_overlay
+        SetupItem.Home -> R.string.setup_home
+        SetupItem.Battery -> R.string.setup_battery
+    }
+
 private fun permissionRow(title: Int, purpose: Int, name: String, checks: SetupChecks): Row =
     if (checks.isBlocked(name)) {
         Row(title, purpose, R.string.setup_open_settings, RowAction.Screen(checks.appDetailsIntent()))

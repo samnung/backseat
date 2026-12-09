@@ -43,6 +43,43 @@ class SetupStatusTest {
         assertTrue(SetupItem.entries.none(none::isDone))
     }
 
+    @Test fun missingListsTheRowsNotDoneInSetupOrder() {
+        assertEquals(emptyList<SetupItem>(), all.missing)
+        assertEquals(
+            listOf(SetupItem.Camera, SetupItem.Battery),
+            all.copy(batteryUnrestricted = false, cameraPermission = false).missing,
+        )
+    }
+
+    @Test fun beforeTheFirstCompletionAnythingMissingNeedsSetup() {
+        assertFalse(all.needsSetup(completedOnce = false))
+        SetupItem.entries.forEach { item ->
+            val missing = SetupStatus(
+                pinSet = item != SetupItem.Pin,
+                videoPermission = item != SetupItem.Videos,
+                cameraPermission = item != SetupItem.Camera,
+                overlayPermission = item != SetupItem.Overlay,
+                isHomeApp = item != SetupItem.Home,
+                batteryUnrestricted = item != SetupItem.Battery,
+            )
+            assertTrue(item.name, missing.needsSetup(completedOnce = false))
+        }
+    }
+
+    @Test fun onceCompletedOnlyThePinAndTheVideoPermissionNeedSetup() {
+        assertTrue(all.copy(pinSet = false).needsSetup(completedOnce = true))
+        assertTrue(all.copy(videoPermission = false).needsSetup(completedOnce = true))
+        val lostTheRest = all.copy(cameraPermission = false, overlayPermission = false, isHomeApp = false, batteryUnrestricted = false)
+        assertFalse(lostTheRest.needsSetup(completedOnce = true))
+        assertFalse(all.needsSetup(completedOnce = true))
+    }
+
+    @Test fun completedOnceIsRememberedFromTheFirstCompleteStatus() {
+        assertFalse(completedOnce(stored = false, status = all.copy(isHomeApp = false)))
+        assertTrue(completedOnce(stored = false, status = all))
+        assertTrue(completedOnce(stored = true, status = all.copy(isHomeApp = false, pinSet = false)))
+    }
+
     @Test fun rowsAreInSetupOrder() {
         assertEquals(
             listOf(SetupItem.Pin, SetupItem.Videos, SetupItem.Camera, SetupItem.Overlay, SetupItem.Home, SetupItem.Battery),

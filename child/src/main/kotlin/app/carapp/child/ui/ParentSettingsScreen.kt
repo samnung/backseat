@@ -56,6 +56,7 @@ import app.carapp.child.R
 import app.carapp.child.core.StateStore
 import app.carapp.child.lock.PinAttempts
 import app.carapp.child.setup.SetupChecks
+import app.carapp.child.setup.SetupItem
 import kotlinx.coroutines.delay
 
 /**
@@ -66,6 +67,8 @@ import kotlinx.coroutines.delay
 fun ParentSettingsScreen(
     store: StateStore,
     checks: SetupChecks,
+    /** Setup rows lost since setup was done; listed above `Run setup again`, which fixes them. */
+    missing: List<SetupItem>,
     sideInsetDp: Int,
     onSideInsetDp: (Int) -> Unit,
     attempts: PinAttempts,
@@ -106,6 +109,15 @@ fun ParentSettingsScreen(
                 )
                 BigButton("+", Modifier.width(STEP_BUTTON)) { onSideInsetDp(SideMargin.larger(sideInsetDp)) }
                 Spacer(Modifier.weight(1f))
+            }
+            if (missing.isNotEmpty()) {
+                val names = missing.map { stringResource(it.title) }.joinToString(", ")
+                Text(
+                    stringResource(R.string.settings_setup_missing, names),
+                    color = Color(0xFFFFD54F),
+                    fontSize = 20.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                )
             }
             SettingsRow(stringResource(R.string.settings_run_setup), onRunSetup)
             SettingsRow(stringResource(R.string.settings_change_home)) { context.open(checks.homeIntent()) }

@@ -48,6 +48,7 @@
     <string name="settings_camera_back">Camera: back</string>
     <string name="settings_side_margin">Side margin</string>
     <string name="settings_side_margin_value">%1$d dp</string>
+    <string name="settings_setup_missing">Not set up any more: %1$s. Run setup again to fix it.</string>
     <string name="settings_run_setup">Run setup again</string>
     <string name="settings_change_home">Change home app</string>
     <string name="settings_android">Open Android settings</string>

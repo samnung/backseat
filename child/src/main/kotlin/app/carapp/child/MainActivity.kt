@@ -40,6 +40,7 @@ import app.carapp.child.core.Source
 import app.carapp.child.lock.PinAttempts
 import app.carapp.child.setup.SetupChecks
 import app.carapp.child.setup.SetupStatus
+import app.carapp.child.setup.completedOnce
 import app.carapp.child.ui.Cover
 import app.carapp.child.ui.LibraryScreen
 import app.carapp.child.ui.LocalSideInset
@@ -96,6 +97,9 @@ class MainActivity : ComponentActivity() {
 
     /** Null until the service is bound; read again on every resume and whenever setup changes something. */
     private var setupStatus by mutableStateOf<SetupStatus?>(null)
+
+    /** Setup has been completed once (stored); read with [setupStatus]. */
+    private var setupDoneOnce by mutableStateOf(false)
     private var sideInsetDp by mutableIntStateOf(SideMargin.DEFAULT_DP)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,10 +179,17 @@ class MainActivity : ComponentActivity() {
         refreshSetup()
     }
 
-    /** Reads the setup status again; once videos are allowed, the library is scanned with them. */
+    /**
+     * Reads the setup status again; once videos are allowed, the library is scanned with them. The
+     * first complete status is remembered for good.
+     */
     private fun refreshSetup() {
         val status = setupChecks?.status() ?: return
+        val store = service?.store ?: return
         if (status.videoPermission && setupStatus?.videoPermission == false) service?.rescan()
+        val doneOnce = completedOnce(store.setupCompletedOnce, status)
+        if (doneOnce && !store.setupCompletedOnce) store.setupCompletedOnce = true
+        setupDoneOnce = doneOnce
         setupStatus = status
     }
 
@@ -287,7 +298,7 @@ class MainActivity : ComponentActivity() {
         }
         val status = setupStatus
         val checks = setupChecks
-        val cover = coverOf(state.sleeping, state.locked, status?.complete, setupAgain, settingsOpen)
+        val cover = coverOf(state.sleeping, state.locked, status, setupDoneOnce, setupAgain, settingsOpen)
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
         ParentEntry(
@@ -310,13 +321,16 @@ class MainActivity : ComponentActivity() {
                 checks = checks,
                 setPin = controller::setPin,
                 onChanged = ::refreshSetup,
-                onBack = if (status.complete) ({ setupAgain = false }) else null,
+                // A way back whenever the library would not need it: complete, or only a later loss
+                // that leaves the videos (setup was run again from parent settings).
+                onBack = if (!status.needsSetup(setupDoneOnce)) ({ setupAgain = false }) else null,
             )
         }
         if (cover == Cover.Settings && checks != null) {
             ParentSettingsScreen(
                 store = service.store,
                 checks = checks,
+                missing = status?.missing.orEmpty(),
                 sideInsetDp = sideInsetDp,
                 onSideInsetDp = ::changeSideInset,
                 attempts = pinAttempts,

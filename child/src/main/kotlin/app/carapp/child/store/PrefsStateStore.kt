@@ -49,6 +49,10 @@ class PrefsStateStore(context: Context) : StateStore {
         get() = prefs.getInt(SIDE_INSET, DEFAULT_SIDE_INSET_DP)
         set(value) = write { putInt(SIDE_INSET, value) }
 
+    override var setupCompletedOnce: Boolean
+        get() = prefs.getBoolean(SETUP_DONE_ONCE, false)
+        set(value) = write { putBoolean(SETUP_DONE_ONCE, value) }
+
     override var brightness: Int
         get() = prefs.getInt(BRIGHTNESS, BRIGHTNESS_MAX)
         set(value) = write { putInt(BRIGHTNESS, value) }
@@ -65,6 +69,7 @@ class PrefsStateStore(context: Context) : StateStore {
         const val BACK_CAMERA = "use_back_camera"
         const val LEGACY_UNPLAYABLE = "unplayable"
         const val BRIGHTNESS = "brightness"
+        const val SETUP_DONE_ONCE = "setup_completed_once"
         const val SIDE_INSET = "side_inset_dp"
         const val DEFAULT_SIDE_INSET_DP = 96
     }

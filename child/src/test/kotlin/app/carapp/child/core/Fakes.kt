@@ -137,6 +137,7 @@ class FakeStore : StateStore {
     override var useBackCamera: Boolean = false
     override var sideInsetDp: Int = 96
     override var brightness: Int = BRIGHTNESS_MAX
+    override var setupCompletedOnce: Boolean = false
 }
 
 /** A camera that records what it was asked; [emitFrame] and [fail] act as the real feed would. */

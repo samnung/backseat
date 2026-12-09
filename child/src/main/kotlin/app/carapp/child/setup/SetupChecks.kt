@@ -16,7 +16,10 @@ import app.carapp.child.core.StateStore
 /** The setup rows, in the order shown. A new row is a new entry here, in [SetupStatus] and in the setup screen. */
 enum class SetupItem { Pin, Videos, Camera, Overlay, Home, Battery }
 
-/** What setup has done so far. The app shows the setup screen instead of the library until [complete]. */
+/**
+ * What setup has done so far. Until setup has been [complete] once, the app shows the setup screen
+ * instead of the library until it is; after that only for what the child's videos need ([needsSetup]).
+ */
 data class SetupStatus(
     val pinSet: Boolean,
     val videoPermission: Boolean,
@@ -36,7 +39,22 @@ data class SetupStatus(
 
     /** Every row is done. */
     val complete: Boolean get() = SetupItem.entries.all(::isDone)
+
+    /** The rows not done, in setup order. */
+    val missing: List<SetupItem> get() = SetupItem.entries.filterNot(::isDone)
+
+    /**
+     * Whether the setup screen must cover the library. Before setup has been completed once, until
+     * every row is done. After that only without a PIN (the phone could not be unlocked) or without
+     * the video permission (there would be no videos): a camera, overlay, home or battery item lost
+     * later must not take the videos away from the child, and setup is not behind the PIN.
+     */
+    fun needsSetup(completedOnce: Boolean): Boolean =
+        if (completedOnce) !pinSet || !videoPermission else !complete
 }
+
+/** Whether setup has been completed once: [stored] from before, or [status] is complete now. Never goes back. */
+fun completedOnce(stored: Boolean, status: SetupStatus): Boolean = stored || status.complete
 
 /**
  * Reads what setup has done from the system, and builds the intents that open the system screens
