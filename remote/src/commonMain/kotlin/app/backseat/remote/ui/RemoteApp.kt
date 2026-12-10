@@ -1,5 +1,6 @@
 package app.backseat.remote.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,9 +17,15 @@ import androidx.compose.runtime.collectAsState
 /**
  * Both screens and the move between them. The platform host calls `vm.start()` and `vm.stop()`;
  * this only reads `vm.ui` and `vm.cameraFrame` and passes presses on, each with a haptic tick.
+ * Light or [dark] as the system is set; there is no switch in the app.
  */
 @Composable
-fun RemoteApp(vm: RemoteViewModel, haptics: Haptics) {
+fun RemoteApp(vm: RemoteViewModel, haptics: Haptics, dark: Boolean = isSystemInDarkTheme()) {
+    BackseatTheme(dark) { Screens(vm, haptics) }
+}
+
+@Composable
+private fun Screens(vm: RemoteViewModel, haptics: Haptics) {
     val ui by vm.ui.collectAsState()
     val cameraFrame by vm.cameraFrame.collectAsState()
     var onVideos by remember { mutableStateOf(false) }
