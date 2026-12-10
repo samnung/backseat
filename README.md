@@ -191,4 +191,4 @@ The design, with the reasoning behind these choices, is in [`docs/superpowers/sp
 
 ## License
 
-No license has been chosen yet.
+Backseat is released under the [MIT License](LICENSE).
