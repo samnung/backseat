@@ -12,6 +12,7 @@ import app.backseat.protocol.Command
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.Haptics
 import app.backseat.remote.RemoteViewModel
+import app.backseat.remote.Transport
 import androidx.compose.runtime.collectAsState
 
 /**
@@ -40,8 +41,12 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics) {
     // left and opened again, the link dropped) keeps them; while none is connected the cache waits.
     val lastHost = remember { LastHost() }
     if (connected) vm.host?.let { lastHost.value = it }
-    val thumbs = remember(lastHost.value) { Thumbs(fetch = { vm.thumb(it) }) }
-    DisposableEffect(thumbs) { onDispose { thumbs.close() } }
+    val wifiThumbs = remember(lastHost.value) { Thumbs(fetch = { vm.thumb(it) }) }
+    DisposableEffect(wifiThumbs) { onDispose { wifiThumbs.close() } }
+    // Over Bluetooth there are none, not even the ones kept from Wi-Fi: every row has the same plain look.
+    val noThumbs = remember { Thumbs(fetch = { null }) }
+    DisposableEffect(noThumbs) { onDispose { noThumbs.close() } }
+    val thumbs = if (ui.transport == Transport.Bluetooth) noThumbs else wifiThumbs
 
     if (onVideos && connected) {
         VideosScreen(

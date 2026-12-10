@@ -66,16 +66,27 @@ import app.backseat.protocol.Command
 import app.backseat.protocol.PlayerState
 import app.backseat.protocol.SEEK_STEP_MS
 import app.backseat.remote.ConnectionStatus
+import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.Transport
 
 // The header's status word.
 internal const val STATUS_CONNECTED = "Connected"
+internal const val STATUS_BLUETOOTH = "Bluetooth"
 internal const val STATUS_SEARCHING = "Searching…"
 internal const val STATUS_NOT_CONNECTED = "Not connected"
 
 // The picture area's message while not connected: a headline, and for no connection a hint under it.
 internal const val STATUS_VERSION = "Update the app on both phones"
 internal const val STATUS_HINT = "Is the hotspot on?\nBackseat keeps looking for the player."
+
+// Bluetooth: the picture area while connected over it, and the pairing hints while not connected.
+internal const val BLUETOOTH_NO_PICTURE = "No picture over Bluetooth"
+internal const val BLUETOOTH_NO_PICTURE_DETAIL = "Join the same Wi-Fi as the player to see the camera."
+internal const val PAIR_HEADLINE = "Pair this phone"
+internal const val PAIR_DETAIL = "On the player, open parent settings and tap “Add a Bluetooth remote”."
+internal const val PAIRING_HEADLINE = "Pairing…"
+internal const val PAIRING_DETAIL = "Accept the pairing request on both phones."
 
 internal const val NOTHING_PLAYING = "Nothing playing"
 
@@ -110,17 +121,24 @@ internal fun formatTime(ms: Long): String {
     return if (h > 0) "$h:${m.toString().padStart(2, '0')}:$ss" else "$m:$ss"
 }
 
-private fun statusWord(status: ConnectionStatus): String = when (status) {
-    ConnectionStatus.Connected -> STATUS_CONNECTED
-    ConnectionStatus.Searching -> STATUS_SEARCHING
+private fun statusWord(ui: RemoteUiState): String = when (ui.status) {
+    ConnectionStatus.Connected -> if (ui.transport == Transport.Bluetooth) STATUS_BLUETOOTH else STATUS_CONNECTED
+    // With a pairing hint the word stays "Not connected", even while Wi-Fi is still being looked for.
+    ConnectionStatus.Searching -> if (ui.pairing != null) STATUS_NOT_CONNECTED else STATUS_SEARCHING
     ConnectionStatus.NotConnected, ConnectionStatus.VersionMismatch -> STATUS_NOT_CONNECTED
 }
 
-private class Message(val headline: String, val detail: String?)
+/** The picture area's message: [glyph] over it, in the warning colour when [warn]. */
+private class Message(val headline: String, val detail: String?, val glyph: Glyph = Glyph.NoSignal, val warn: Boolean = true)
 
-private fun messageFor(status: ConnectionStatus): Message? = when (status) {
-    ConnectionStatus.Connected -> null
-    ConnectionStatus.Searching, ConnectionStatus.NotConnected -> Message(STATUS_NOT_CONNECTED, STATUS_HINT)
+private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
+    ConnectionStatus.Connected ->
+        if (ui.transport == Transport.Bluetooth) Message(BLUETOOTH_NO_PICTURE, BLUETOOTH_NO_PICTURE_DETAIL, Glyph.Bluetooth, warn = false) else null
+    ConnectionStatus.Searching, ConnectionStatus.NotConnected -> when (ui.pairing) {
+        PairingHint.PairThisPhone -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Bluetooth)
+        PairingHint.Pairing -> Message(PAIRING_HEADLINE, PAIRING_DETAIL, Glyph.Bluetooth, warn = false)
+        null -> Message(STATUS_NOT_CONNECTED, STATUS_HINT)
+    }
     ConnectionStatus.VersionMismatch -> Message(STATUS_VERSION, null)
 }
 
@@ -173,9 +191,11 @@ fun MainScreen(
 ) {
     val connected = ui.status == ConnectionStatus.Connected
     val player = ui.player.takeIf { connected }
-    val message = messageFor(ui.status)
+    val message = messageFor(ui)
+    // No picture of any kind over Bluetooth: the picture area holds the message, and a tap does nothing.
+    val pictures = connected && ui.transport == Transport.WiFi
     // Only with the camera on: a frame the view model has not cleared yet never outlives what the Android reports.
-    val cameraOn = player?.cameraOn == true
+    val cameraOn = pictures && player?.cameraOn == true
     val frame = cameraFrame.takeIf { cameraOn }
     val c = colors
 
@@ -190,7 +210,7 @@ fun MainScreen(
         val messageHeight = rememberMessageHeight(message, pictureWidth)
         val minTop = if (message != null) max(MIN_TOP_AREA, messageHeight + MESSAGE_PAD * 2) else MIN_TOP_AREA
 
-        val header = @Composable { Header(statusWord(ui.status), connected, headerHeight) }
+        val header = @Composable { Header(statusWord(ui), connected, headerHeight) }
         val picture: @Composable (Modifier, Dp) -> Unit = { modifier, height ->
             PictureArea(
                 message = message,
@@ -200,7 +220,7 @@ fun MainScreen(
                 thumbs = thumbs,
                 cameraFrame = frame,
                 cameraOn = cameraOn,
-                enabled = player != null,
+                enabled = pictures && player != null,
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
                 modifier = modifier,
             )
@@ -431,7 +451,8 @@ private fun PictureArea(
 ) {
     val c = colors
     // Keyed by the video: a new video starts without a picture, never with the previous one's.
-    val thumb = if (thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
+    // Not fetched at all under a message (over Bluetooth there is no thumbnail to fetch).
+    val thumb = if (message == null && thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
     Box(
         modifier
             .clip(RoundedCornerShape(24.dp))
@@ -493,7 +514,7 @@ private fun StatusMessage(message: Message, icon: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MESSAGE_GAP),
     ) {
-        if (icon) GlyphIcon(Glyph.NoSignal, c.warn, MESSAGE_ICON)
+        if (icon) GlyphIcon(message.glyph, if (message.warn) c.warn else c.muted, MESSAGE_ICON)
         BasicText(message.headline, Modifier.fillMaxWidth().testTag("status_headline"), style = headlineStyle())
         if (message.detail != null) BasicText(message.detail, Modifier.fillMaxWidth().testTag("status_detail"), style = detailStyle())
     }

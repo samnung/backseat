@@ -6,7 +6,7 @@
 
 <p align="center"><strong>A video player for the child in the back seat, with a remote for the parent in the front.</strong></p>
 
-Backseat turns a spare Android phone into a locked-down video player for a small child, and an iPhone into its remote control. The two phones talk directly over local Wi-Fi, such as the iPhone's personal hotspot. It needs no internet, no account and no server.
+Backseat turns a spare Android phone into a locked-down video player for a small child, and an iPhone into its remote control. The two phones talk directly over local Wi-Fi, such as the iPhone's personal hotspot, or over Bluetooth when they share no Wi-Fi. It needs no internet, no account and no server.
 
 <p align="center">
   <img src="docs/images/remote-light.png" width="280" alt="The Backseat remote in light mode: the video's picture with a Camera button, its title and progress, then large keys for seeking, play and pause, volume, brightness, previous and next, Lock, Sleep and Videos">
@@ -38,6 +38,7 @@ Backseat moves that help to the dashboard. The driver's iPhone sits in its mount
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
+- **Bluetooth when there is no Wi-Fi.** A remote paired once with the player connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture and thumbnails need Wi-Fi.
 - **Reconnects quietly** after a dropped connection, and says plainly when it cannot find the player.
 
 ## How it works
@@ -54,9 +55,13 @@ flowchart LR
     end
     remote -- "commands (WebSocket)" --> server
     server -- "state, library, thumbnails, camera frames" --> remote
+    remote -. "commands (Bluetooth LE)" .-> player
+    player -. "state, library" .-> remote
 ```
 
 The player runs a small server inside a foreground service. The remote is a client: it sends commands, and the player answers with its complete state after every change. Buttons on the remote show a new state only once the player has confirmed it.
+
+The same service also offers the link over Bluetooth LE: commands one way, state and the library the other, on an encrypted connection between paired phones. The remote looks on Wi-Fi and on Bluetooth at the same time and uses whichever answers first. Wi-Fi wins whenever it is there; when it drops and Bluetooth is up, the remote carries on over Bluetooth without a gap. The header then says **Bluetooth** instead of **Connected**.
 
 The remote looks for the player in three ways at the same time:
 
@@ -72,7 +77,7 @@ The camera is sent as a stream of JPEG stills (about 640×480) on its own socket
 |---|---|
 | **Child's phone** | Android 12 or newer. Developed on a Samsung Galaxy Note 20 with Android 13. Best on a phone given over to this use, because the app becomes its home screen. |
 | **Parent's phone** | iPhone with iOS 18 or newer. |
-| **Network** | Both phones on the same Wi-Fi. In the car, the iPhone's personal hotspot with the Android joined to it. |
+| **Network** | Both phones on the same Wi-Fi. In the car, the iPhone's personal hotspot with the Android joined to it. Or Bluetooth, once the phones are paired: everything but the camera picture and thumbnails. |
 | **To build** | macOS, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), JDK 21, the Android SDK, and an Apple developer team for installing on a real iPhone. |
 
 Backseat is not in the App Store or on Google Play. You build it and install it on your own phones.
@@ -97,7 +102,7 @@ Open **Backseat**. The setup screen lists what it needs, each with a button that
 | Display over other apps | Brings the app back if the child leaves it |
 | Home app | Starts the app when the phone starts |
 | Battery | Keeps the remote connected while the screen is off |
-| Bluetooth | Lets the remote work without Wi-Fi (the remote's side is still to come) |
+| Bluetooth | Lets the remote work without Wi-Fi |
 
 Restart the phone once after setup. The phone should have no lock-screen PIN or pattern, or it will stop at the lock screen after a restart.
 
@@ -113,11 +118,21 @@ cd iosApp && xcodegen
 open iosApp.xcodeproj
 ```
 
-Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player.
+Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player, and for Bluetooth, which it needs to work without Wi-Fi. Both can be changed later in the iPhone's Settings; without Bluetooth the remote works over Wi-Fi as before and never mentions it.
 
 ### 4. Connect
 
 Join the Android phone to the iPhone's hotspot, or put both phones on the same Wi-Fi, and open **Backseat Remote**. Android remembers the hotspot, so on later trips the phone joins by itself.
+
+### 5. Pair for Bluetooth (once per iPhone)
+
+1. Turn Bluetooth on on both phones. On the player, the setup row **Bluetooth** must be done.
+2. Open **Backseat Remote**. When it sees the player over Bluetooth but is not yet one of its remotes, and has no Wi-Fi connection, it says **Pair this phone**.
+3. On the player, hold a corner, enter the PIN, and tap **Add a Bluetooth remote**. The player accepts one new remote for the next 2 minutes.
+4. The remote says **Pairing…** and both phones show the system's pairing request. Accept it on both.
+5. That is all: from then on the remote connects over Bluetooth by itself whenever Wi-Fi is not there.
+
+Pairing works while the remote is connected over Wi-Fi too. **Forget Bluetooth remotes** in parent settings removes every iPhone from the player's list; a forgotten iPhone shows **Pair this phone** again.
 
 ## Parent settings
 
@@ -180,8 +195,10 @@ Commands and state are small JSON messages, defined in [`protocol/`](protocol/sr
 
 Backseat is made for a network you trust: your own hotspot or your home Wi-Fi.
 
-- **No pairing, no login, no encryption.** Anyone on the same Wi-Fi who has the remote can control the player and see the camera. Do not use it on a public or shared network.
-- **Local only.** The player answers only devices on its own network, and nothing is sent to the internet.
+- **No pairing, no login, no encryption on Wi-Fi.** Anyone on the same Wi-Fi who has the remote can control the player and see the camera. Do not use it on a public or shared network.
+- **Bluetooth is paired and encrypted.** The player's Bluetooth commands and state need an encrypted link between bonded phones, and the player also keeps its own list of remotes, which only a parent adds to (with the PIN, for 2 minutes at a time). A pairing request accepted on the player by mistake gives a stranger a bond, never control. Only a short version note can be read without pairing. The camera picture and thumbnails are never sent over Bluetooth.
+- **The remote never asks to pair by accident.** It touches the encrypted parts only when it paired with that player before or the player is in pairing mode, so a parked phone nearby never sees a pairing request.
+- **Local only.** The player answers only devices on its own network and, over Bluetooth, the remotes on its list. Nothing is sent to the internet.
 - **Nothing is stored.** The camera picture is neither recorded nor saved, and has no sound.
 - **The lock is a soft lock**, sized for a toddler. The app comes back to the front if it is left, but a determined older child could get out.
 
@@ -191,6 +208,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 
 - The connection between an iPhone hotspot and a joined Android phone is confirmed on real devices. The full apps are still being tested on a real drive.
 - A second iPhone joined to the same hotspot is untested.
+- The Bluetooth link has not run on real phones yet: neither the player's side nor the remote's (simulators and emulators have no Bluetooth). Everything above the radio is tested without phones.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
 - There is no parent role on Android and no child role on iOS.
 

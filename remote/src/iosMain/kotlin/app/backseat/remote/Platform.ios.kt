@@ -6,16 +6,23 @@ import platform.UIKit.UIImpactFeedbackGenerator
 import platform.UIKit.UIImpactFeedbackStyle
 
 private const val LAST_HOST_KEY = "lastHost"
+private const val PAIRED_PLAYER_KEY = "pairedPlayer"
 
 internal class UserDefaultsHostStore : HostStore {
     private val defaults = NSUserDefaults.standardUserDefaults
 
     override var lastHost: String?
         get() = defaults.stringForKey(LAST_HOST_KEY)
-        set(value) {
-            if (value == null) defaults.removeObjectForKey(LAST_HOST_KEY)
-            else defaults.setObject(value, forKey = LAST_HOST_KEY)
-        }
+        set(value) = put(LAST_HOST_KEY, value)
+
+    override var pairedPlayer: String?
+        get() = defaults.stringForKey(PAIRED_PLAYER_KEY)
+        set(value) = put(PAIRED_PLAYER_KEY, value)
+
+    private fun put(key: String, value: String?) {
+        if (value == null) defaults.removeObjectForKey(key)
+        else defaults.setObject(value, forKey = key)
+    }
 }
 
 internal class MediumHaptics : Haptics {

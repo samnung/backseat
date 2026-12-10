@@ -214,6 +214,6 @@ class FakeServiceBrowser(
     }
 }
 
-class FakeHostStore(override var lastHost: String? = null) : HostStore
+class FakeHostStore(override var lastHost: String? = null, override var pairedPlayer: String? = null) : HostStore
 
 fun library(revision: Int) = LibraryResponse(revision = revision, continueVideoId = null, sections = emptyList())

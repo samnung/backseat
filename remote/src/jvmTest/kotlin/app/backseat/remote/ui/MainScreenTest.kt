@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.width
 import app.backseat.protocol.Command
 import app.backseat.protocol.SEEK_STEP_MS
 import app.backseat.remote.ConnectionStatus
+import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.Transport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -63,6 +65,53 @@ class MainScreenTest {
         ui = connected()
         onNodeWithTag("status_line").assertTextEquals("Connected")
         onNodeWithTag("status_message").assertDoesNotExist()
+    }
+
+    @Test fun bluetoothCopy() = runComposeUiTest {
+        // The brief's wording, verbatim.
+        var ui by mutableStateOf(connected().copy(transport = Transport.Bluetooth))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        onNodeWithTag("status_line").assertTextEquals("Bluetooth")
+        onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("No picture over Bluetooth")
+        onNodeWithTag("status_detail", useUnmergedTree = true).assertTextEquals("Join the same Wi-Fi as the player to see the camera.")
+        for (status in listOf(ConnectionStatus.Searching, ConnectionStatus.NotConnected)) {
+            ui = RemoteUiState(status, pairing = PairingHint.PairThisPhone)
+            onNodeWithTag("status_line").assertTextEquals("Not connected")
+            onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Pair this phone")
+            onNodeWithTag("status_detail", useUnmergedTree = true)
+                .assertTextEquals("On the player, open parent settings and tap “Add a Bluetooth remote”.")
+            ui = RemoteUiState(status, pairing = PairingHint.Pairing)
+            onNodeWithTag("status_line").assertTextEquals("Not connected")
+            onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Pairing…")
+            onNodeWithTag("status_detail", useUnmergedTree = true).assertTextEquals("Accept the pairing request on both phones.")
+        }
+    }
+
+    @Test fun overBluetoothEveryKeyWorksButThereIsNoPicture() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        var videos = 0
+        val thumbCalls = java.util.concurrent.atomic.AtomicInteger()
+        val t = Thumbs({ thumbCalls.incrementAndGet(); jpegBytes() })
+        // The camera on (a Wi-Fi remote elsewhere watches) and a frame not cleared yet: still no picture here.
+        val ui = connected(playing(cameraOn = true)).copy(transport = Transport.Bluetooth)
+        setContent { Box(portrait) { MainScreen(ui, jpegBytes(), { sent += it }, { videos++ }, t) } }
+        onNodeWithTag("btn_camera").assertDoesNotExist()
+        onNodeWithTag("top_area").assertIsNotEnabled().performClick()
+        assertEquals(emptyList(), sent)
+        for (tag in ALL_MAIN_TAGS.filter { it.startsWith("btn_") && it != "btn_videos" }) {
+            onNodeWithTag(tag).assertIsEnabled().performClick()
+        }
+        assertEquals(11, sent.size) // one command per key
+        assertTrue(sent.none { it is Command.SetCamera })
+        onNodeWithTag("btn_videos").assertIsEnabled().performClick()
+        assertEquals(1, videos)
+        onNodeWithText("Farm animals 03").assertExists()
+        onNodeWithText("7 / 15").assertExists()
+        waitForIdle()
+        assertTrue(!pictureShown())
+        assertTrue(!thumbShown())
+        assertEquals(0, thumbCalls.get())
+        t.close()
     }
 
     @Test fun everyButtonSendsItsCommand() = runComposeUiTest {
@@ -140,8 +189,10 @@ class MainScreenTest {
     @Test fun buttonsDisabledWhenNotConnected() = runComposeUiTest {
         val sent = mutableListOf<Command>()
         var videos = 0
-        for (status in listOf(ConnectionStatus.Searching, ConnectionStatus.NotConnected, ConnectionStatus.VersionMismatch)) {
-            setContent { Box(portrait) { MainScreen(RemoteUiState(status), null, { sent += it }, { videos++ }) } }
+        val notConnected = listOf(ConnectionStatus.Searching, ConnectionStatus.NotConnected, ConnectionStatus.VersionMismatch).map { RemoteUiState(it) } +
+            PairingHint.entries.map { RemoteUiState(ConnectionStatus.Searching, pairing = it) }
+        for (ui in notConnected) {
+            setContent { Box(portrait) { MainScreen(ui, null, { sent += it }, { videos++ }) } }
             for (tag in ALL_MAIN_TAGS.filter { it.startsWith("btn_") }) {
                 onNodeWithTag(tag).assertIsNotEnabled().performClick()
             }
@@ -237,7 +288,8 @@ class MainScreenTest {
 
     @Test fun aFrameIsIgnoredUnlessConnectedWithTheCameraOn() = runComposeUiTest {
         // A frame the view model has not cleared yet must not change the screen.
-        for (ui in listOf(connected(playing(cameraOn = false))) + statuses.map { RemoteUiState(it.first) }) {
+        val overBluetooth = connected(playing(cameraOn = true)).copy(transport = Transport.Bluetooth)
+        for (ui in listOf(connected(playing(cameraOn = false)), overBluetooth) + statuses.map { it.ui }) {
             setContent { Box(Modifier.size(393.dp, 759.dp)) { MainScreen(ui, jpegBytes(), {}, {}) } }
             if (ui.status == ConnectionStatus.Connected) onNodeWithText("Farm animals 03").assertExists()
             onNodeWithTag("btn_back10").assertHeightIsAtLeast(88.dp) // the layout without a picture
@@ -248,27 +300,41 @@ class MainScreenTest {
     private val iphoneSizes = listOf(
         Triple(393, 759, true), Triple(734, 372, false), Triple(375, 647, true), Triple(667, 375, false),
     )
-    /** Status, the header's word, the picture area's headline. */
+    /** A state with a message in the picture area: the header's word, the message's headline and detail. */
+    private class Case(val ui: RemoteUiState, val word: String, val headline: String, val detail: String?) {
+        override fun toString() = "${ui.status}/${ui.transport}/${ui.pairing}"
+    }
+
+    private val hotspotHint = "Is the hotspot on?\nBackseat keeps looking for the player."
+    private val pairDetail = "On the player, open parent settings and tap “Add a Bluetooth remote”."
+    private val pairingDetail = "Accept the pairing request on both phones."
+    private val bluetoothDetail = "Join the same Wi-Fi as the player to see the camera."
+
+    /** Every state with a message; all but the last are not connected. */
     private val statuses = listOf(
-        Triple(ConnectionStatus.Searching, "Searching…", "Not connected"),
-        Triple(ConnectionStatus.NotConnected, "Not connected", "Not connected"),
-        Triple(ConnectionStatus.VersionMismatch, "Not connected", "Update the app on both phones"),
+        Case(RemoteUiState(ConnectionStatus.Searching), "Searching…", "Not connected", hotspotHint),
+        Case(RemoteUiState(ConnectionStatus.NotConnected), "Not connected", "Not connected", hotspotHint),
+        Case(RemoteUiState(ConnectionStatus.VersionMismatch), "Not connected", "Update the app on both phones", null),
+        Case(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.PairThisPhone), "Not connected", "Pair this phone", pairDetail),
+        Case(RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone), "Not connected", "Pair this phone", pairDetail),
+        Case(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing), "Not connected", "Pairing…", pairingDetail),
+        Case(connected(playing()).copy(transport = Transport.Bluetooth), "Bluetooth", "No picture over Bluetooth", bluetoothDetail),
     )
 
     /** Checks the layout; with [picture] the camera is on and a frame shown. Returns the top area's bounds. */
     private fun androidx.compose.ui.test.ComposeUiTest.assertMainLayout(
         w: Int,
         h: Int,
-        status: Triple<ConnectionStatus, String, String>?,
+        status: Case?,
         min88: Boolean,
         picture: Boolean = false,
     ): DpRect {
-        val ui = if (status == null) connected(playing(cameraOn = picture)) else RemoteUiState(status.first)
+        val ui = status?.ui ?: connected(playing(cameraOn = picture))
         val frame = if (picture) jpegBytes() else null
         setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, frame, {}, {}) } }
         if (picture) waitUntil(timeoutMillis = 5_000) { pictureShown() }
         val root = onNodeWithTag("root").getBoundsInRoot()
-        val where = "${w}x$h status=${status?.first} picture=$picture"
+        val where = "${w}x$h status=$status picture=$picture"
         fun inside(b: DpRect, tag: String) =
             assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at $where")
         val heights = mutableListOf<Float>()
@@ -309,14 +375,16 @@ class MainScreenTest {
         val box = onNodeWithTag("status_box").getBoundsInRoot()
         inside(box, "status_box")
         assertTrue(box.bottom <= top.top, "status ${box} overlaps the picture ${top} at $where")
-        assertShownInFull("status_line", status?.second ?: "Connected", box)
+        assertShownInFull("status_line", status?.word ?: "Connected", box)
         if (status != null) {
             // Not connected: the message is in the picture area, in full, and every key stays below it.
             val message = onNodeWithTag("status_message").getBoundsInRoot()
             assertTrue(message.top >= top.top && message.bottom <= top.bottom && message.left >= top.left && message.right <= top.right, "message $message outside the picture area $top at $where")
-            assertShownInFull("status_headline", status.third, message)
-            if (status.first != ConnectionStatus.VersionMismatch) {
-                assertShownInFull("status_detail", "Is the hotspot on?\nBackseat keeps looking for the player.", message)
+            assertShownInFull("status_headline", status.headline, message)
+            if (status.detail != null) {
+                assertShownInFull("status_detail", status.detail, message)
+            } else {
+                onNodeWithTag("status_detail", useUnmergedTree = true).assertDoesNotExist()
             }
             val below = onNodeWithTag(if (w > h) "btn_videos" else "btn_back10").getBoundsInRoot()
             assertTrue(top.bottom <= below.top, "the picture area ${top} overlaps the first button ${below} at $where")
