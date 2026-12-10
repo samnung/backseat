@@ -396,3 +396,71 @@ On such a network the remote finds the player by its Bonjour name (`backseat`, `
 The hotspot path is unchanged: remembered address first, then the sweep of the hotspot range.
 Anyone on the same Wi-Fi who runs the remote can control the player, as there is no pairing; the
 owner accepted this for the hotspot, and it now holds for the home Wi-Fi too.
+
+## Amendment 2026-12-10: Bluetooth LE link
+
+The owner asked for the remote to work when the phones share no Wi-Fi. Decided with the owner: Wi-Fi
+and Bluetooth are tried together; pairing happens once per parent phone, with the system's prompt;
+afterwards the remote connects by itself. Written from the code: `protocol/.../Ble.kt` and
+`BleFraming.kt`, `child/.../ble/`, `remote/.../ble/` and `RemoteViewModel.kt`.
+
+**Roles.** The player is the GATT server and advertises one service (`83c7cd39-…`, connectable, no
+device name). The remote is a central. Nothing goes through Android's or iOS's "Bluetooth devices"
+lists beyond the bond itself.
+
+**What goes over it.** Three characteristics:
+
+- *info* (plain read, no encryption): `{"link":1,"protocol":2,"pairing":false}`: the link version, the
+  protocol version, and whether the player is in pairing mode. The only thing a stranger can read.
+- *to player* (write with response, encrypted): `Cmd` (any command, exactly as over Wi-Fi) and
+  `GetLibrary`.
+- *from player* (notify, encrypted, its descriptor too): `State` (the full player state, at once on
+  subscribing, on every change and at least every 2 s), `Library` (the answer to `GetLibrary`, the
+  same JSON as `GET /library`), and `Error` (`bad_message`, `too_large`, `not_paired`).
+
+Messages are UTF-8 JSON of at most 128 KiB, cut into fragments of one header byte (index 0-127,
+wrapping; bit 7 marks the last) plus payload. A fragment fits one write or notification (ATT MTU − 3;
+the player refuses prepared writes, so on iOS the fragment size is `maximumWriteValueLength(for:
+.withoutResponse)`). Because the index wraps, a sender never abandons a message part-way: a fragment
+that cannot be sent ends the connection.
+
+**What does not go over it.** The camera picture, thumbnails, and `/ping`. A Bluetooth remote does not
+bring the camera back during Sleep and does not count as a camera watcher. Over Bluetooth the remote
+shows "No picture over Bluetooth" where the picture would be; every key and the Videos screen (without
+thumbnails) work.
+
+**Pairing and the allow-list (player).** The data characteristics need an encrypted link, so the
+first write or subscription of a phone without a bond brings up the system pairing prompt on both
+phones. A bond is not enough: the player keeps its own list of remotes (by Bluetooth address) and
+serves only bonded phones on it. Only a parent adds to it: parent settings → "Add a Bluetooth remote"
+opens pairing mode for 2 minutes, and the first bonded phone that writes or subscribes meanwhile is
+added; pairing mode then closes. Anything else is refused with ATT error 0x08 (insufficient
+authorization) and sent nothing, so a pairing accepted on the player by mistake gives a stranger a
+bond, never control. "Forget Bluetooth remotes" empties the list; a subscribed remote is sent
+`not_paired` and disconnected. Android lets no app remove a bond, so a forgotten phone can be added
+again without a new prompt.
+
+**Never a prompt by accident (remote).** The remote reads *info* first, and subscribes (the step that
+can prompt) only when it paired with that player before (it remembers the peripheral's identifier next
+to the remembered Wi-Fi host) or *info* says pairing mode is open. Otherwise, once Wi-Fi has had its
+first try, it shows "Pair this phone" with the way to open pairing mode, and keeps reading *info*
+every second. While it subscribes to a player in pairing mode it shows "Pairing…". A refusal (0x08)
+while pairing mode is open is tried again up to five times a second apart (the player may still be
+finishing the bond); otherwise, and on `not_paired`, the remote forgets that player and goes back to
+the hint. A pairing that fails or is declined is not asked for again for 10 s. Another link or
+protocol version in *info* is "Update the app on both phones", unless Wi-Fi is connected.
+
+**Wi-Fi wins (remote).** The Wi-Fi search runs exactly as before, and the Bluetooth link beside it, all
+the time the app is in front. The link in use is Wi-Fi whenever Wi-Fi has a matching state, otherwise
+Bluetooth when it has one; so a remote connects over whichever answers first, moves to Wi-Fi as soon
+as it is found, and falls back to Bluetooth at once when Wi-Fi drops (the Bluetooth link was kept up
+meanwhile). The screen shows only the state last reported on the link in use; a command goes over the
+link in use only, so none is sent twice. The header says "Bluetooth" instead of "Connected". The same
+6-second silence rule closes a dead link; over Bluetooth any fragment counts, since a long library
+holds the states back while it is sent. The library is fetched over the link in use when its revision
+changes; a new Wi-Fi link fetches it afresh, Bluetooth only when the revision is not the one shown.
+
+**Quiet without Bluetooth.** Bluetooth off, permission denied, or no Bluetooth at all (the desktop
+build, the simulator): the remote behaves exactly as before and says nothing. The power alert is
+switched off; iOS asks for the permission once, when the remote first starts. No background modes and
+no state restoration: Bluetooth runs only while the app is in front, like everything else.
