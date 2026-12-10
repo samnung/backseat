@@ -52,6 +52,12 @@ kotlin {
     }
 }
 
+// The bundled Rubik font (composeResources/font, with its OFL.txt) is read through this class.
+compose.resources {
+    publicResClass = false
+    packageOfResClass = "app.backseat.remote.resources"
+}
+
 compose.desktop {
     application {
         mainClass = "app.backseat.remote.MainKt"

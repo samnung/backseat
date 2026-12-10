@@ -196,3 +196,5 @@ The design, with the reasoning behind these choices, is in [`docs/superpowers/sp
 ## License
 
 Backseat is released under the [MIT License](LICENSE).
+
+The remote bundles the [Rubik](https://github.com/googlefonts/rubik) font (weights 500, 600 and 700, made from the variable font in [google/fonts](https://github.com/google/fonts/tree/main/ofl/rubik)), which is licensed under the SIL Open Font License 1.1; see [`remote/src/commonMain/composeResources/font/OFL.txt`](remote/src/commonMain/composeResources/font/OFL.txt).
