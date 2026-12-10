@@ -320,6 +320,9 @@ class AndroidBleCentral(context: Context) : BleCentral {
             val ready = CompletableDeferred<Unit>()
             connecting = ready
             val g = try {
+                // Deprecated in API 37 for connectGatt(BluetoothGattConnectionSettings, Executor, ...),
+                // which API 31–36 do not have; this one (API 26) works on all of them.
+                @Suppress("DEPRECATION")
                 device.connectGatt(app, false, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main)
             } catch (e: SecurityException) {
                 null

@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
+import androidx.core.content.edit
 
 private const val PREFERENCES = "remote"
 private const val LAST_HOST_KEY = "lastHost"
@@ -23,9 +24,7 @@ class PreferencesHostStore(context: Context) : HostStore {
         set(value) = put(PAIRED_PLAYER_KEY, value)
 
     private fun put(key: String, value: String?) {
-        val edit = preferences.edit()
-        if (value == null) edit.remove(key) else edit.putString(key, value)
-        edit.apply()
+        preferences.edit { if (value == null) remove(key) else putString(key, value) }
     }
 }
 
