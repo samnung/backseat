@@ -1,6 +1,7 @@
 package app.backseat.child.ble
 
 import app.backseat.child.core.CarController
+import app.backseat.child.core.FakeBattery
 import app.backseat.child.core.FakeCamera
 import app.backseat.child.core.FakeDevice
 import app.backseat.child.core.FakeEngine
@@ -32,12 +33,13 @@ class BleLinkTest {
     private val engine = FakeEngine()
     private val device = FakeDevice(volume = 5, volumeMax = 15)
     private val camera = FakeCamera()
+    private val battery = FakeBattery()
     private val logs = mutableListOf<String>()
 
     private lateinit var controller: CarController
 
     private suspend fun TestScope.link(): BleLink {
-        controller = CarController(engine, device, store, FakeSource(listOf(video("a"), video("b"))), camera, backgroundScope)
+        controller = CarController(engine, device, store, FakeSource(listOf(video("a"), video("b"))), camera, backgroundScope, battery = battery)
         controller.refreshLibrary()
         val link = BleLink(
             port = port,
@@ -260,6 +262,17 @@ class BleLinkTest {
         command(DAD, Command.VolumeStep(1))
         command(DAD, Command.VolumeStep(1))
         assertEquals(listOf(5, 6, 7), port.states(DAD).map { it.volume })
+    }
+
+    @Test fun aBatteryChangeIsSentLikeAnyOther() = runTest {
+        link()
+        allowed(DAD)
+        subscribe(DAD)
+        battery.emit(19)
+        runCurrent()
+        battery.emit(19, charging = true)
+        runCurrent()
+        assertEquals(listOf(null to false, 19 to false, 19 to true), port.states(DAD).map { it.batteryPercent to it.charging })
     }
 
     @Test fun aQuietPlayerSendsTheStateEveryTwoSeconds() = runTest {

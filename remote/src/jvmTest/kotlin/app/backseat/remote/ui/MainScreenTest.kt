@@ -236,6 +236,92 @@ class MainScreenTest {
         onNodeWithText("6 / 10").assertExists()
     }
 
+    // --- The player's battery, in the header ---
+
+    @Test fun theBatteryIsShownWhileConnectedWithItsLevelAndDescription() = runComposeUiTest {
+        var ui by mutableStateOf(connected(playing(batteryPercent = 82)))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        onNodeWithTag("player_battery").assertIsDisplayed().assertContentDescriptionEquals("Player battery 82 percent")
+        onNodeWithTag("player_battery_level", useUnmergedTree = true).assertTextEquals("82%")
+        onNodeWithTag("player_battery_glyph", useUnmergedTree = true).assertIsDisplayed()
+        ui = connected(playing(batteryPercent = 82, charging = true))
+        onNodeWithTag("player_battery").assertContentDescriptionEquals("Player battery 82 percent, charging")
+        onNodeWithTag("player_battery_level", useUnmergedTree = true).assertTextEquals("82%")
+        ui = connected(playing(batteryPercent = 100)).copy(transport = Transport.Bluetooth) // over Bluetooth too
+        onNodeWithTag("player_battery").assertContentDescriptionEquals("Player battery 100 percent")
+        onNodeWithTag("player_battery_level", useUnmergedTree = true).assertTextEquals("100%")
+        ui = connected(playing(batteryPercent = 0))
+        onNodeWithTag("player_battery").assertContentDescriptionEquals("Player battery 0 percent")
+    }
+
+    @Test fun theBatteryIsHiddenWhileItsLevelIsUnknown() = runComposeUiTest {
+        var ui by mutableStateOf(connected(playing(batteryPercent = null)))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        onNodeWithTag("player_battery").assertDoesNotExist()
+        ui = connected(playing(batteryPercent = null, charging = true)) // plugged in, level unknown: still nothing
+        onNodeWithTag("player_battery").assertDoesNotExist()
+        ui = connected(playing(batteryPercent = 50))
+        onNodeWithTag("player_battery").assertExists()
+    }
+
+    @Test fun theBatteryIsHiddenWhileNotConnected() = runComposeUiTest {
+        // Even with a last state the view model still holds: a level that is no longer known is not shown.
+        val last = playing(batteryPercent = 82)
+        var ui by mutableStateOf(connected(last))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        onNodeWithTag("player_battery").assertExists()
+        for (status in listOf(ConnectionStatus.Searching, ConnectionStatus.NotConnected, ConnectionStatus.VersionMismatch)) {
+            ui = RemoteUiState(status, last)
+            onNodeWithTag("player_battery").assertDoesNotExist()
+        }
+        ui = RemoteUiState(ConnectionStatus.Searching, last, pairing = PairingHint.PairThisPhone)
+        onNodeWithTag("player_battery").assertDoesNotExist()
+    }
+
+    @Test fun theBatteryWarnsAt20PercentOrLessUnlessCharging() {
+        assertTrue(batteryWarns(20, charging = false))
+        assertTrue(batteryWarns(0, charging = false))
+        assertTrue(!batteryWarns(21, charging = false))
+        assertTrue(!batteryWarns(100, charging = false))
+        assertTrue(!batteryWarns(20, charging = true))
+        assertTrue(!batteryWarns(3, charging = true))
+    }
+
+    @Test fun theBatteryIsDrawnInTheWarnColourOnlyWhenItWarns() = runComposeUiTest {
+        for (dark in listOf(false, true)) {
+            val c = backseatColors(dark)
+            for ((percent, charging, warn) in listOf(Triple(20, false, true), Triple(21, false, false), Triple(20, true, false), Triple(5, true, false), Triple(82, false, false))) {
+                setContent { BackseatTheme(dark) { Box(portrait) { MainScreen(connected(playing(batteryPercent = percent, charging = charging)), null, {}, {}) } } }
+                val where = "$percent% charging=$charging dark=$dark"
+                for (tag in listOf("player_battery_glyph", "player_battery_level")) {
+                    val image = onNodeWithTag(tag, useUnmergedTree = true).captureToImage()
+                    val (shown, other) = if (warn) c.warn to c.muted else c.muted to c.warn
+                    assertTrue(image.has(shown), "$tag is not drawn in ${if (warn) "warn" else "muted"} at $where")
+                    assertTrue(!image.has(other), "$tag is drawn in ${if (warn) "muted" else "warn"} at $where")
+                }
+            }
+        }
+    }
+
+    @Test fun theGlyphIsFilledAsFarAsTheLevel() = runComposeUiTest {
+        // The share of the glyph's width in the battery's colour grows with the level.
+        fun fill(percent: Int): Int {
+            setContent { Box(portrait) { MainScreen(connected(playing(batteryPercent = percent)), null, {}, {}) } }
+            return onNodeWithTag("player_battery_glyph", useUnmergedTree = true).captureToImage().count(LightColors.muted)
+        }
+        val levels = listOf(0, 25, 50, 75, 100).map { it to fill(it) }
+        for ((a, b) in levels.zipWithNext()) assertTrue(b.second > a.second, "the fill at ${b.first}% is not larger than at ${a.first}%: $levels")
+    }
+
+    @Test fun chargingAddsTheBolt() = runComposeUiTest {
+        // The bolt is cut out of the fill with the ground's colour; without it the full battery is solid.
+        fun groundInside(charging: Boolean): Int {
+            setContent { Box(portrait) { MainScreen(connected(playing(batteryPercent = 100, charging = charging)), null, {}, {}) } }
+            return onNodeWithTag("player_battery_glyph", useUnmergedTree = true).captureToImage().count(LightColors.ground, middleOnly = true)
+        }
+        assertTrue(groundInside(charging = true) > groundInside(charging = false))
+    }
+
     @Test fun progressShowsElapsedAndTotal() = runComposeUiTest {
         var ui by mutableStateOf(connected(playing(positionMs = 65_000, durationMs = 760_000)))
         setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
@@ -318,7 +404,8 @@ class MainScreenTest {
         Case(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.PairThisPhone), "Not connected", "Pair this phone", pairDetail),
         Case(RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone), "Not connected", "Pair this phone", pairDetail),
         Case(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing), "Not connected", "Pairing…", pairingDetail),
-        Case(connected(playing()).copy(transport = Transport.Bluetooth), "Bluetooth", "No picture over Bluetooth", bluetoothDetail),
+        // The longest word while connected, with the widest battery.
+        Case(connected(playing(batteryPercent = 100)).copy(transport = Transport.Bluetooth), "Bluetooth", "No picture over Bluetooth", bluetoothDetail),
     )
 
     /** Checks the layout; with [picture] the camera is on and a frame shown. Returns the top area's bounds. */
@@ -329,7 +416,7 @@ class MainScreenTest {
         min88: Boolean,
         picture: Boolean = false,
     ): DpRect {
-        val ui = status?.ui ?: connected(playing(cameraOn = picture))
+        val ui = status?.ui ?: connected(playing(cameraOn = picture, batteryPercent = 100))
         val frame = if (picture) jpegBytes() else null
         setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, frame, {}, {}) } }
         if (picture) waitUntil(timeoutMillis = 5_000) { pictureShown() }
@@ -376,6 +463,35 @@ class MainScreenTest {
         inside(box, "status_box")
         assertTrue(box.bottom <= top.top, "status ${box} overlaps the picture ${top} at $where")
         assertShownInFull("status_line", status?.word ?: "Connected", box)
+
+        // The header: logo, name, battery and status side by side, none over another, all above the picture.
+        val header = onNodeWithTag("header").getBoundsInRoot()
+        inside(header, "header")
+        assertTrue(header.bottom <= top.top, "the header $header overlaps the picture $top at $where")
+        assertTrue(box.left >= header.left && box.right <= header.right + 0.5.dp, "status $box outside the header $header at $where")
+        fun shown(tag: String) = onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        val nameShown = shown("brand_name")
+        if (nameShown) assertShownInFull("brand_name", "Backseat", header)
+        val percent = ui.player?.batteryPercent
+        if (ui.status == ConnectionStatus.Connected && percent != null) {
+            val battery = onNodeWithTag("player_battery").getBoundsInRoot()
+            assertTrue(battery.left >= header.left && battery.right <= header.right && battery.top >= header.top && battery.bottom <= header.bottom, "battery $battery outside the header $header at $where")
+            assertTrue(battery.right <= box.left, "battery $battery overlaps the status $box at $where")
+            // The glyph never gives way: always there, at its full size.
+            val glyph = onNodeWithTag("player_battery_glyph", useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(glyph.width >= 23.5.dp && glyph.left >= battery.left && glyph.right <= battery.right, "glyph $glyph cut short at $where")
+            val numberShown = shown("player_battery_level")
+            if (numberShown) assertShownInFull("player_battery_level", "$percent%", battery)
+            if (nameShown) {
+                val name = onNodeWithTag("brand_name", useUnmergedTree = true).getBoundsInRoot()
+                assertTrue(name.right + 11.5.dp <= battery.left, "the name $name runs into the battery $battery at $where")
+            }
+            // The name gives way first: the number goes only once the name has gone.
+            assertTrue(numberShown || !nameShown, "the battery's number gave way before the name at $where")
+        } else {
+            onNodeWithTag("player_battery").assertDoesNotExist()
+        }
+
         if (status != null) {
             // Not connected: the message is in the picture area, in full, and every key stays below it.
             val message = onNodeWithTag("status_message").getBoundsInRoot()
@@ -560,7 +676,65 @@ class MainScreenTest {
     }
 
     @Test fun statusTextIsShownInFullAtEveryWidthFrom320() = runComposeUiTest {
-        for (w in listOf(320, 360, 393, 430)) for (status in statuses) assertMainLayout(w, 700, status, min88 = false)
+        for (w in listOf(320, 360, 393, 430)) for (status in listOf(null) + statuses) assertMainLayout(w, 700, status, min88 = false)
+    }
+
+    @Test fun theBatteryMovesNothingButTheHeadersOwnParts() = runComposeUiTest {
+        // The same window with the level unknown and with the widest battery: the picture, the title and
+        // every key stay exactly where they were, so the header did not grow.
+        val sizes = iphoneSizes.map { (w, h, _) -> w to h } + listOf(320 to 700, 360 to 700, 430 to 700, 390 to 844, 844 to 390)
+        val tags = ALL_MAIN_TAGS + "header" + "status_box"
+        for ((w, h) in sizes) for (transport in Transport.entries) {
+            fun bounds(percent: Int?): List<DpRect> {
+                val ui = connected(playing(batteryPercent = percent, charging = percent != null)).copy(transport = transport)
+                setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(ui, null, {}, {}) } }
+                return tags.map { onNodeWithTag(it).getBoundsInRoot() }
+            }
+            val without = bounds(null)
+            onNodeWithTag("brand_name", useUnmergedTree = true).assertExists() // the name is there without a battery
+            assertEquals(without, bounds(100), "the battery moved something at ${w}x$h over $transport")
+        }
+    }
+
+    @Test fun whereRoomRunsOutTheNameGivesWayFirst() = runComposeUiTest {
+        val bluetooth100 = connected(playing(batteryPercent = 100)).copy(transport = Transport.Bluetooth)
+        fun header(w: Int, h: Int): Pair<androidx.compose.ui.unit.Dp?, Boolean> {
+            setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(bluetooth100, null, {}, {}) } }
+            val name = onAllNodesWithTag("brand_name", useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let {
+                onNodeWithTag("brand_name", useUnmergedTree = true).getBoundsInRoot().width
+            }
+            val number = onAllNodesWithTag("player_battery_level", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            onNodeWithTag("player_battery_glyph", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithTag("status_line").assertTextEquals("Bluetooth")
+            return name to number
+        }
+        val (full, _) = header(393, 759)
+        // 320 dp: the name shrinks to keep the number.
+        val (narrow, number320) = header(320, 700)
+        assertTrue(number320, "the number gave way at 320 dp")
+        assertTrue(narrow != null && narrow < full!!, "the name did not shrink at 320 dp: $narrow, $full in full")
+        // Landscape, where the header has the left column only: no room for the name at all, the number stays.
+        val (landscape, numberLandscape) = header(667, 375)
+        assertEquals(null, landscape)
+        assertTrue(numberLandscape, "the number gave way at 667x375")
+        // Narrower than any phone: the glyph and the word alone.
+        val (tiny, numberTiny) = header(200, 700)
+        assertEquals(null, tiny)
+        assertTrue(!numberTiny, "the number stayed at 200 dp")
+    }
+
+    @Test fun onAPhoneEverythingInTheHeaderFits() = runComposeUiTest {
+        // From 360 dp wide the name, the battery's number and the longest word connected all fit, in portrait.
+        for (w in listOf(360, 393, 430)) {
+            setContent {
+                Box(Modifier.size(w.dp, 759.dp)) {
+                    MainScreen(connected(playing(batteryPercent = 100, charging = true)).copy(transport = Transport.Bluetooth), null, {}, {})
+                }
+            }
+            onNodeWithTag("brand_name", useUnmergedTree = true).assertTextEquals("Backseat")
+            onNodeWithTag("player_battery_level", useUnmergedTree = true).assertTextEquals("100%")
+            onNodeWithTag("status_line").assertTextEquals("Bluetooth")
+        }
     }
 
     @Test fun aVerticalSwipeStartingOnAButtonMovesNothing() = runComposeUiTest {

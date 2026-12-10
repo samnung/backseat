@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -62,6 +64,14 @@ internal class Glyph private constructor(data: List<String>, val stroke: Float?)
         val Back = stroked(2.6f, "M14.5 5.5L8 12l6.5 6.5")
         val Check = stroked(2.6f, "M5 12.5l4.5 4.5L19 7.5")
 
+        /** The battery's outline and terminal; [BatteryIcon] adds the fill and the bolt. */
+        val BatteryBody = stroked(1.8f, rrect(1.5f, 6.5f, 19f, 11f, 2.8f))
+        val BatteryTip = filled(rrect(21.6f, 9.6f, 1.8f, 4.8f, 0.9f))
+        private const val BOLT = "M12.6 4.6L7.2 12.9h3.7l-1 6.5 5.4-8.3h-3.7z"
+        val Bolt = filled(BOLT)
+        /** Drawn in the ground's colour under [Bolt], so the bolt stands out of the fill. */
+        val BoltHalo = stroked(2.4f, BOLT)
+
         /** The brand mark: a seat and a play triangle. */
         val LogoSeat = stroked(3.4f, "M6 5l1.5 13H17")
         val LogoTriangle = filled("M12 7.5v6l5.2-3z")
@@ -79,6 +89,33 @@ internal class Glyph private constructor(data: List<String>, val stroke: Float?)
 @Composable
 internal fun GlyphIcon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifier) {
     Canvas(modifier.size(size)) { glyph.draw(this, color) }
+}
+
+/**
+ * A battery on the same 24 x 24 grid: the outline filled as far as [percent] (0 to 100), in [color], with a
+ * bolt while [charging], cut out of the fill with [ground] (the colour behind the icon).
+ */
+@Composable
+internal fun BatteryIcon(percent: Int, charging: Boolean, color: Color, ground: Color, size: Dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) {
+        val unit = this.size.width / 24f
+        Glyph.BatteryBody.draw(this, color)
+        Glyph.BatteryTip.draw(this, color)
+        // Inside the outline, with a gap: x 3.6 to 18.4, y 8.6 to 15.4.
+        val fraction = percent.coerceIn(0, 100) / 100f
+        if (fraction > 0f) {
+            drawRoundRect(
+                color,
+                topLeft = Offset(3.6f * unit, 8.6f * unit),
+                size = Size(14.8f * fraction * unit, 6.8f * unit),
+                cornerRadius = CornerRadius(1.2f * unit),
+            )
+        }
+        if (charging) {
+            Glyph.BoltHalo.draw(this, ground)
+            Glyph.Bolt.draw(this, color)
+        }
+    }
 }
 
 /** The logo mark in the theme's colours. */
