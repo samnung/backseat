@@ -3,6 +3,8 @@ package app.backseat.child.store
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import app.backseat.child.ble.BluetoothRemote
+import app.backseat.child.ble.BluetoothRemotes
 import app.backseat.child.core.StateStore
 import app.backseat.protocol.BRIGHTNESS_MAX
 
@@ -57,6 +59,10 @@ class PrefsStateStore(context: Context) : StateStore {
         get() = prefs.getInt(BRIGHTNESS, BRIGHTNESS_MAX)
         set(value) = write { putInt(BRIGHTNESS, value) }
 
+    override var bluetoothRemotes: List<BluetoothRemote>
+        get() = BluetoothRemotes.decode(prefs.getString(BLUETOOTH_REMOTES, null))
+        set(value) = write { putString(BLUETOOTH_REMOTES, BluetoothRemotes.encode(value)) }
+
     /** `commit = false`: `apply()`, an asynchronous disk write. */
     private inline fun write(change: SharedPreferences.Editor.() -> Unit) = prefs.edit(commit = false, action = change)
 
@@ -71,6 +77,7 @@ class PrefsStateStore(context: Context) : StateStore {
         const val BRIGHTNESS = "brightness"
         const val SETUP_DONE_ONCE = "setup_completed_once"
         const val SIDE_INSET = "side_inset_dp"
+        const val BLUETOOTH_REMOTES = "bluetooth_remotes"
         const val DEFAULT_SIDE_INSET_DP = 96
     }
 }
