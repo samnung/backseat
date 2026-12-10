@@ -298,6 +298,7 @@ class MainActivity : ComponentActivity() {
         }
         val status = setupStatus
         val checks = setupChecks
+        val bluetoothOn by service.bluetoothOn.collectAsState()
         val cover = coverOf(state.sleeping, state.locked, status, setupDoneOnce, setupAgain, settingsOpen)
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
@@ -333,6 +334,9 @@ class MainActivity : ComponentActivity() {
                 missing = status?.missing.orEmpty(),
                 sideInsetDp = sideInsetDp,
                 onSideInsetDp = ::changeSideInset,
+                bluetooth = service.bluetooth,
+                bluetoothAllowed = status?.bluetoothPermission == true,
+                bluetoothOn = bluetoothOn,
                 attempts = pinAttempts,
                 checkPin = controller::checkPin,
                 setPin = controller::setPin,

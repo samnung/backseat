@@ -1,5 +1,7 @@
 package app.backseat.child.core
 
+import app.backseat.child.ble.BluetoothRemote
+
 /** Everything that survives a restart. */
 interface StateStore {
     /** Saved position of video [id], 0 if none. */
@@ -20,4 +22,7 @@ interface StateStore {
 
     /** The window brightness a parent chose, 0..[app.backseat.protocol.BRIGHTNESS_MAX]; Sleep's black is never stored. */
     var brightness: Int
+
+    /** The remotes a parent added for Bluetooth, in the order added; see [app.backseat.child.ble.BleLink]. */
+    var bluetoothRemotes: List<BluetoothRemote>
 }

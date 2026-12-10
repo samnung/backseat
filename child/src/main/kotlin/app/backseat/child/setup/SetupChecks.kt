@@ -14,7 +14,7 @@ import androidx.core.content.edit
 import app.backseat.child.core.StateStore
 
 /** The setup rows, in the order shown. A new row is a new entry here, in [SetupStatus] and in the setup screen. */
-enum class SetupItem { Pin, Videos, Camera, Overlay, Home, Battery }
+enum class SetupItem { Pin, Videos, Camera, Overlay, Home, Battery, Bluetooth }
 
 /**
  * What setup has done so far. Until setup has been [complete] once, the app shows the setup screen
@@ -27,6 +27,8 @@ data class SetupStatus(
     val overlayPermission: Boolean,
     val isHomeApp: Boolean,
     val batteryUnrestricted: Boolean,
+    /** Both Bluetooth permissions, for remotes over Bluetooth. */
+    val bluetoothPermission: Boolean,
 ) {
     fun isDone(item: SetupItem): Boolean = when (item) {
         SetupItem.Pin -> pinSet
@@ -35,6 +37,7 @@ data class SetupStatus(
         SetupItem.Overlay -> overlayPermission
         SetupItem.Home -> isHomeApp
         SetupItem.Battery -> batteryUnrestricted
+        SetupItem.Bluetooth -> bluetoothPermission
     }
 
     /** Every row is done. */
@@ -46,7 +49,7 @@ data class SetupStatus(
     /**
      * Whether the setup screen must cover the library. Before setup has been completed once, until
      * every row is done. After that only without a PIN (the phone could not be unlocked) or without
-     * the video permission (there would be no videos): a camera, overlay, home or battery item lost
+     * the video permission (there would be no videos): a camera, overlay, home, battery or Bluetooth item lost
      * later must not take the videos away from the child, and setup is not behind the PIN.
      */
     fun needsSetup(completedOnce: Boolean): Boolean =
@@ -72,6 +75,7 @@ class SetupChecks(private val context: Context, private val store: StateStore) {
         overlayPermission = Settings.canDrawOverlays(context),
         isHomeApp = isHomeApp(),
         batteryUnrestricted = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+        bluetoothPermission = BLUETOOTH_PERMISSIONS.all(::granted),
     )
 
     private fun granted(permission: String): Boolean {
@@ -136,6 +140,13 @@ class SetupChecks(private val context: Context, private val store: StateStore) {
                 Manifest.permission.READ_EXTERNAL_STORAGE
             }
         const val CAMERA_PERMISSION: String = Manifest.permission.CAMERA
+
+        /**
+         * Asked for together (one "Nearby devices" dialog). Whether the system still shows the request
+         * is remembered under the first ([isBlocked]).
+         */
+        val BLUETOOTH_PERMISSIONS: List<String> =
+            listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
 
         /** The key under which a declined home request is remembered by [isBlocked]. */
         const val HOME_REQUEST: String = "home_role_request"

@@ -62,6 +62,20 @@ fun SetupScreen(
         answers++
         onChanged()
     }
+    // Several permissions in one dialog (Bluetooth's two): blocked once any refused one has no rationale left.
+    var askingAll by remember { mutableStateOf<List<String>>(emptyList()) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        val asked = askingAll
+        if (asked.isNotEmpty()) {
+            val blocked = asked.any { name ->
+                results[name] != true && activity?.shouldShowRequestPermissionRationale(name) == false
+            }
+            checks.setBlocked(asked.first(), blocked)
+        }
+        askingAll = emptyList()
+        answers++
+        onChanged()
+    }
     val systemScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { onChanged() }
     // Declined (or no longer shown by the system): the next press opens the home settings instead.
     val homeRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -82,6 +96,11 @@ fun SetupScreen(
     fun requestPermission(name: String) {
         asking = name
         permission.launch(name)
+    }
+
+    fun requestPermissions(names: List<String>) {
+        askingAll = names
+        permissions.launch(names.toTypedArray())
     }
 
     // Back is always handled here, never by the player or library under setup: it returns to parent
@@ -122,6 +141,7 @@ fun SetupScreen(
                         when (val action = row.action) {
                             RowAction.Pin -> pinPadOpen = true
                             is RowAction.Permission -> requestPermission(action.name)
+                            is RowAction.Permissions -> requestPermissions(action.names)
                             is RowAction.Screen -> openSystemScreen(action.intent)
                             is RowAction.HomeRequest -> try {
                                 homeRequest.launch(action.intent)
@@ -141,6 +161,7 @@ fun SetupScreen(
 private sealed interface RowAction {
     data object Pin : RowAction
     data class Permission(val name: String) : RowAction
+    data class Permissions(val names: List<String>) : RowAction
     data class Screen(val intent: Intent) : RowAction
     data class HomeRequest(val intent: Intent) : RowAction
 }
@@ -160,6 +181,14 @@ private fun rowFor(item: SetupItem, checks: SetupChecks): Row = when (item) {
     }
     SetupItem.Battery ->
         Row(R.string.setup_battery, R.string.setup_battery_why, R.string.setup_allow, RowAction.Screen(checks.batteryIntent()))
+    SetupItem.Bluetooth -> {
+        val names = SetupChecks.BLUETOOTH_PERMISSIONS
+        if (checks.isBlocked(names.first())) {
+            Row(R.string.setup_bluetooth, R.string.setup_bluetooth_why, R.string.setup_open_settings, RowAction.Screen(checks.appDetailsIntent()))
+        } else {
+            Row(R.string.setup_bluetooth, R.string.setup_bluetooth_why, R.string.setup_allow, RowAction.Permissions(names))
+        }
+    }
 }
 
 /** Asks with the system's dialog, or, once the system no longer shows it, opens the app's settings page. */
@@ -172,6 +201,7 @@ internal val SetupItem.title: Int
         SetupItem.Overlay -> R.string.setup_overlay
         SetupItem.Home -> R.string.setup_home
         SetupItem.Battery -> R.string.setup_battery
+        SetupItem.Bluetooth -> R.string.setup_bluetooth
     }
 
 private fun permissionRow(title: Int, purpose: Int, name: String, checks: SetupChecks): Row =
