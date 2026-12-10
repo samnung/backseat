@@ -90,6 +90,14 @@ internal const val PAIRING_DETAIL = "Accept the pairing request on both phones."
 
 internal const val NOTHING_PLAYING = "Nothing playing"
 
+/** At this level or below, and not charging, the player's battery is shown in the warning colour. */
+internal const val BATTERY_LOW_PERCENT = 20
+
+internal fun batteryWarns(percent: Int, charging: Boolean): Boolean = !charging && percent <= BATTERY_LOW_PERCENT
+
+internal fun batteryDescription(percent: Int, charging: Boolean): String =
+    "Player battery $percent percent" + if (charging) ", charging" else ""
+
 private val H_PAD = 16.dp
 private val V_PAD = 8.dp
 private val GAP = 10.dp // between the parts, top to bottom
@@ -100,6 +108,15 @@ private val MIN_TOP_AREA = 56.dp
 private const val PORTRAIT_ROWS = 4 // play/seek, the cards' keys, navigation, Videos
 private const val RIGHT_ROWS = 3 // landscape: play/seek, the cards' keys, navigation
 private val HEADER_MIN = 28.dp
+private val LOGO = 22.dp
+private val LOGO_GAP = 8.dp // logo to name
+private val HEADER_GAP = 12.dp // before the battery and before the status, at least
+private val STATUS_DOT = 10.dp
+private val STATUS_DOT_GAP = 8.dp
+private val BATTERY_GLYPH = 24.dp
+private val BATTERY_GAP = 4.dp // glyph to number
+private const val BRAND_SP = 19f
+private const val BRAND_MIN_SP = 15f // the name shrinks this far for the battery, then goes
 private val TITLE_GAP = 8.dp
 private val BAR = 10.dp
 private val CARD_PAD = 12.dp
@@ -143,7 +160,7 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
 }
 
 // Type, as in the mock-ups.
-@Composable private fun brandStyle() = textStyle(19f, FontWeight.Bold)
+@Composable private fun brandStyle() = textStyle(BRAND_SP, FontWeight.Bold)
 @Composable private fun statusStyle() = textStyle(15f, FontWeight.Medium, colors.muted)
 @Composable private fun titleStyle() = textStyle(21f, FontWeight.Bold)
 @Composable private fun timeStyle() = textStyle(16f, FontWeight.Medium, colors.muted)
@@ -210,7 +227,9 @@ fun MainScreen(
         val messageHeight = rememberMessageHeight(message, pictureWidth)
         val minTop = if (message != null) max(MIN_TOP_AREA, messageHeight + MESSAGE_PAD * 2) else MIN_TOP_AREA
 
-        val header = @Composable { Header(statusWord(ui), connected, headerHeight) }
+        // The battery only while connected (player is null otherwise) and only with a known level.
+        val battery = player?.batteryPercent?.coerceIn(0, 100)
+        val header = @Composable { Header(statusWord(ui), connected, battery, player?.charging == true, headerHeight) }
         val picture: @Composable (Modifier, Dp) -> Unit = { modifier, height ->
             PictureArea(
                 message = message,
@@ -289,19 +308,76 @@ fun MainScreen(
     }
 }
 
-/** Logo mark and name; the connection's dot and word on the right, never cut short. */
+/** Width of [text] on one line, in this platform's font and text size, rounded up to whole pixels. */
 @Composable
-private fun Header(status: String, connected: Boolean, height: Dp) {
+private fun rememberTextWidth(text: String, style: TextStyle): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, style, density, measurer) {
+        val laidOut = measurer.measure(text, style, softWrap = false, maxLines = 1)
+        with(density) { laidOut.size.width.toDp() }
+    }
+}
+
+/**
+ * Logo mark and name; on the right the player's battery ([percent], null when unknown or not connected),
+ * then the connection's dot and word. The word and the battery's glyph are never cut short: when room
+ * runs out the name gives way first (it shrinks, down to [BRAND_MIN_SP], then goes), then the battery's number.
+ */
+@Composable
+private fun Header(status: String, connected: Boolean, percent: Int?, charging: Boolean, height: Dp) {
     val c = colors
-    Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LogoMark(22.dp)
-            BasicText("Backseat", style = brandStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(height).testTag("header")) {
+        // The arithmetic uses the texts' measured widths; 1 dp to spare covers any rounding in the layout.
+        val statusWidth = STATUS_DOT + STATUS_DOT_GAP + rememberTextWidth(status, statusStyle())
+        val nameWidth = LOGO_GAP + rememberTextWidth("Backseat", brandStyle().copy(fontSize = BRAND_MIN_SP.sp))
+        val number = percent?.let { "$it%" }
+        val numberWidth = number?.let { BATTERY_GAP + rememberTextWidth(it, statusStyle()) } ?: 0.dp
+        val glyphWidth = if (percent != null) BATTERY_GLYPH + HEADER_GAP else 0.dp
+        val fixed = LOGO + glyphWidth + HEADER_GAP + statusWidth + 1.dp
+        val showNumber = number != null && fixed + numberWidth <= maxWidth
+        val showName = fixed + (if (showNumber) numberWidth else 0.dp) + nameWidth <= maxWidth
+
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            LogoMark(LOGO)
+            // Takes what the parts on the right leave (they are measured first), keeping a gap before the battery.
+            Box(Modifier.weight(1f).padding(start = LOGO_GAP, end = if (percent != null) HEADER_GAP else 0.dp)) {
+                if (showName) {
+                    BasicText(
+                        "Backseat", Modifier.width(IntrinsicSize.Max).testTag("brand_name"), style = brandStyle(),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(BRAND_MIN_SP.sp, BRAND_SP.sp, 1.sp),
+                    )
+                }
+            }
+            if (percent != null) {
+                PlayerBattery(percent, charging, if (showNumber) number else null)
+            }
+            Spacer(Modifier.width(HEADER_GAP))
+            Row(Modifier.testTag("status_box"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(STATUS_DOT_GAP)) {
+                Box(Modifier.size(STATUS_DOT).background(if (connected) c.ok else c.warn, CircleShape))
+                // One line at its own width, never cut short.
+                BasicText(status, Modifier.width(IntrinsicSize.Max).testTag("status_line"), style = statusStyle(), softWrap = false, maxLines = 1)
+            }
         }
-        Row(Modifier.testTag("status_box"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(10.dp).background(if (connected) c.ok else c.warn, CircleShape))
-            // One line at its own width: it is measured before the name, which gives way if room runs out.
-            BasicText(status, Modifier.width(IntrinsicSize.Max).testTag("status_line"), style = statusStyle(), softWrap = false, maxLines = 1)
+    }
+}
+
+/**
+ * The player's battery: the glyph, filled as far as [percent], with a bolt while [charging]; then [number]
+ * unless there is no room for it. In the muted colour, or the warning colour when low and not charging.
+ */
+@Composable
+private fun PlayerBattery(percent: Int, charging: Boolean, number: String?) {
+    val c = colors
+    val color = if (batteryWarns(percent, charging)) c.warn else c.muted
+    Row(
+        Modifier.testTag("player_battery").semantics(mergeDescendants = true) { contentDescription = batteryDescription(percent, charging) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BATTERY_GAP),
+    ) {
+        BatteryIcon(percent, charging, color, c.ground, BATTERY_GLYPH, Modifier.testTag("player_battery_glyph"))
+        if (number != null) {
+            BasicText(number, Modifier.width(IntrinsicSize.Max).testTag("player_battery_level"), style = statusStyle().copy(color = color), softWrap = false, maxLines = 1)
         }
     }
 }

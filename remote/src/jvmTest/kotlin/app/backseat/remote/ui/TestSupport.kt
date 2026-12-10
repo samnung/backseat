@@ -6,8 +6,10 @@ import app.backseat.protocol.PlayerState
 import app.backseat.protocol.VideoItem
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.RemoteUiState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import kotlin.math.abs
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 
@@ -23,10 +25,12 @@ fun playing(
     brightness: Int = 6,
     positionMs: Long = 65_000,
     durationMs: Long = 760_000,
+    batteryPercent: Int? = null,
+    charging: Boolean = false,
 ) = PlayerState(
     videoId = videoId, title = title, playing = playing, locked = locked, sleeping = sleeping,
     cameraOn = cameraOn, volume = volume, volumeMax = volumeMax, brightness = brightness,
-    positionMs = positionMs, durationMs = durationMs,
+    positionMs = positionMs, durationMs = durationMs, batteryPercent = batteryPercent, charging = charging,
 )
 
 fun connected(player: PlayerState = playing(), library: LibraryResponse? = null) =
@@ -64,6 +68,25 @@ fun ImageBitmap.at(fx: Float, fy: Float): Px {
         else -> Px.Other
     }
 }
+
+/**
+ * Pixels of [color] (each channel within [tolerance]), in the middle half of the width and the middle 40 % of
+ * the height when [middleOnly].
+ */
+fun ImageBitmap.count(color: Color, tolerance: Float = 0.03f, middleOnly: Boolean = false): Int {
+    val pixels = toPixelMap()
+    val xs = if (middleOnly) (width / 4) until (width * 3 / 4) else 0 until width
+    val ys = if (middleOnly) (height * 3 / 10) until (height * 7 / 10) else 0 until height
+    var n = 0
+    for (x in xs) for (y in ys) {
+        val p = pixels[x, y]
+        if (abs(p.red - color.red) <= tolerance && abs(p.green - color.green) <= tolerance && abs(p.blue - color.blue) <= tolerance) n++
+    }
+    return n
+}
+
+/** At least one pixel of [color]. */
+fun ImageBitmap.has(color: Color): Boolean = count(color) > 0
 
 val ALL_MAIN_TAGS = listOf(
     "top_area", "progress", "btn_back10", "btn_playpause", "btn_fwd10", "btn_vol_down", "btn_vol_up",

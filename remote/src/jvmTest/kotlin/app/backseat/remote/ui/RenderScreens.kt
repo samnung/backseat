@@ -52,7 +52,7 @@ class RenderScreens {
         out!!.mkdirs()
         val scene = sceneJpeg(sky = 0xFF8FCBEA.toInt(), hill = 0xFF5FA455.toInt())
         val thumbs = Thumbs({ scene })
-        val locked = connected(playing(title = "Farm animals 03", playing = true, locked = true, volume = 4, brightness = 7, positionMs = 252_000, durationMs = 890_000))
+        val locked = connected(playing(title = "Farm animals 03", playing = true, locked = true, volume = 4, brightness = 7, positionMs = 252_000, durationMs = 890_000, batteryPercent = 82))
 
         for (dark in listOf(false, true)) {
             val theme = if (dark) "dark" else "light"
@@ -102,6 +102,24 @@ class RenderScreens {
         render("main-bluetooth-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
         render("main-pair-this-phone-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
         render("main-pair-this-phone-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
+        // The player's battery: low (the warning), and charging at the same level (no warning).
+        for (dark in listOf(false, true)) {
+            val theme = if (dark) "dark" else "light"
+            for ((name, charging) in listOf("low" to false, "charging" to true)) {
+                val state = locked.copy(player = locked.player!!.copy(batteryPercent = 20, charging = charging))
+                render("main-battery-$name-portrait-$theme", 393, 759, listOf("top_thumb")) {
+                    BackseatTheme(dark) { MainScreen(state, null, {}, {}, thumbs) }
+                }
+                render("main-battery-$name-landscape-$theme-667x375", 667, 375, listOf("top_thumb")) {
+                    BackseatTheme(dark) { MainScreen(state, null, {}, {}, thumbs) }
+                }
+            }
+        }
+        val full = overBluetooth.copy(player = overBluetooth.player!!.copy(batteryPercent = 100, charging = true))
+        render("main-battery-100-bluetooth-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(full, null, {}, {}, thumbs) } }
+        render("main-battery-100-landscape-dark-734x372", 734, 372, listOf("top_thumb")) {
+            BackseatTheme(true) { MainScreen(full.copy(transport = Transport.WiFi), null, {}, {}, thumbs) }
+        }
         render("videos-bluetooth-light", 393, 759) {
             BackseatTheme(false) { VideosScreen(videosState().copy(transport = Transport.Bluetooth), { null }, {}, {}) }
         }
