@@ -51,7 +51,6 @@ import platform.CoreBluetooth.CBService
 import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSData
 import platform.Foundation.NSError
-import platform.Foundation.NSLog
 import platform.Foundation.NSNumber
 import platform.Foundation.NSUUID
 import platform.Foundation.create
@@ -157,7 +156,7 @@ internal class CoreBluetoothCentral : BleCentral {
             CBManagerStateUnsupported -> BleRadio.Unsupported
             else -> BleRadio.Unknown // unknown, resetting
         }
-        NSLog("%@", "backseat: ble radio $radio")
+        iosLog("backseat: ble radio $radio")
         if (radio != BleRadio.On) {
             // Below poweredOn every connection is gone, and the docs do not promise a didDisconnect
             // for each: end them here. Below poweredOff the peripheral objects are invalid too.
@@ -283,7 +282,7 @@ internal class CoreBluetoothCentral : BleCentral {
         fun end(why: String) {
             if (ended) return
             ended = true
-            NSLog("%@", "backseat: ble $peripheral ended: $why")
+            iosLog("backseat: ble $peripheral ended: $why")
             val gone = BleException(BleFailure.Failed, why)
             connecting?.completeExceptionally(gone)
             pending?.completeExceptionally(gone)
