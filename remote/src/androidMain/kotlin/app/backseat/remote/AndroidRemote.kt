@@ -1,0 +1,90 @@
+package app.backseat.remote
+
+import android.content.Context
+import android.util.Log
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
+import app.backseat.remote.ble.BluetoothFinder
+import app.backseat.remote.net.Discovery
+import app.backseat.remote.net.KtorConnector
+import app.backseat.remote.net.NoServiceBrowser
+import app.backseat.remote.net.searchPlan
+import app.backseat.remote.ui.RemoteApp
+import io.ktor.client.engine.cio.CIO
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+
+/**
+ * The Android remote, the counterpart of the iPhone's `MainViewController`: one view model for the
+ * life of the activity, confined to the main thread. The activity calls [resume] and [pause], so the
+ * remote runs only while it is in front and connects afresh every time it comes back.
+ *
+ * Ktor's engine is CIO, as on desktop (and in the tests): coroutine sockets with no per-host or overall
+ * cap on parallel requests worth speaking of (OkHttp's dispatcher runs 64 at once and queues the rest,
+ * which would hold most of a 500-host sweep back past its 1.5 s), and WebSockets without another
+ * library.
+ *
+ * With a development [hostOverride] it is the only host: no Bonjour, no Bluetooth, and the phone's
+ * networks are not read.
+ */
+class AndroidRemote(context: Context, hostOverride: String?) {
+    private val app = context.applicationContext
+    private val connector = KtorConnector(CIO.create())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val store = PreferencesHostStore(app)
+    private val plan = searchPlan(hostOverride, sweep = NetworkAddresses(app)::sweep)
+
+    /** Null with the override, as on iOS; on API 26–30 or without LE it reports itself Unsupported. */
+    private val central: AndroidBleCentral? = if (plan.bluetooth) AndroidBleCentral(app) else null
+
+    private val vm = RemoteViewModel(
+        connector = connector,
+        discovery = Discovery(connector, plan.hosts, if (plan.browse) NsdBrowser(app) else NoServiceBrowser),
+        hostStore = store,
+        scope = scope,
+        bluetooth = central?.let { BluetoothFinder(it, store, log = { Log.i(TAG, it) }) },
+    )
+
+    init {
+        if (hostOverride != null) Log.i(TAG, "development host $hostOverride: no Bonjour, no Bluetooth")
+    }
+
+    /** Whether Bluetooth is used at all (no override); the activity asks for its permissions only then. */
+    val usesBluetooth: Boolean get() = central != null
+
+    /** The app came to the front: re-read Bluetooth's permissions and state, then search and connect. */
+    fun resume() {
+        Log.i(TAG, "resume, start")
+        central?.refresh()
+        vm.start()
+    }
+
+    /** The app left the front: everything stops, Bluetooth too. */
+    fun pause() {
+        Log.i(TAG, "pause, stop")
+        vm.stop()
+        central?.pause()
+    }
+
+    /** The activity is gone for good. */
+    fun close() {
+        pause()
+        central?.close()
+        scope.cancel()
+        connector.close()
+    }
+
+    @Composable
+    fun Content() {
+        val view = LocalView.current
+        val haptics = remember(view) { ViewHaptics(view) }
+        RemoteApp(vm, haptics)
+    }
+
+    private companion object {
+        const val TAG = "Backseat"
+    }
+}
