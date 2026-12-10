@@ -155,6 +155,37 @@ class VideosScreenTest {
         assertEquals<List<Command>>(List(3) { Command.PlayVideo("a") }, sent)
     }
 
+    @Test fun theCurrentVideoIsMarkedPlayingAndNoOtherIs() = runComposeUiTest {
+        var ui by mutableStateOf(connected(playing(videoId = "a"), lib))
+        setContent { Box(size) { VideosScreen(ui, { null }, {}, {}) } }
+        onNodeWithTag("mark_playing_a", useUnmergedTree = true).assertExists()
+        onNodeWithTag("video_row_a").assertTextContains("Playing", substring = true)
+        onNodeWithTag("mark_playing_b", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("mark_playing_c", useUnmergedTree = true).assertDoesNotExist()
+        ui = connected(playing(videoId = "b"), lib)
+        onNodeWithTag("mark_playing_a", useUnmergedTree = true).assertDoesNotExist()
+        // The current one shows Playing rather than how far it was watched.
+        onNodeWithTag("mark_playing_b", useUnmergedTree = true).assertExists()
+        onNodeWithTag("mark_partly_b", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun partlyWatchedIsASmallBar() = runComposeUiTest {
+        setContent { Box(size) { VideosScreen(connected(library = lib), { null }, {}, {}) } }
+        onNodeWithTag("mark_partly_b", useUnmergedTree = true).assertExists()
+        onNodeWithTag("mark_partly_a", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("mark_partly_c", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun rowsShowTheLengthAndUnplayableOnesSaySo() = runComposeUiTest {
+        val l = library("Animals" to listOf(video("a"), video("x", positionMs = 5_000, playable = false)))
+        setContent { Box(size) { VideosScreen(connected(playing(videoId = "x"), l), { null }, {}, {}) } }
+        onNodeWithTag("video_row_a").assertTextContains("5:00", substring = true)
+        onNodeWithTag("video_row_x").assertTextContains("Can’t play this file", substring = true)
+        // No mark on a file that cannot play, even the current or a partly watched one.
+        onNodeWithTag("mark_playing_x", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithTag("mark_partly_x", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun backButtonGoesBackAndRowTapUsesOnBack() = runComposeUiTest {
         var back = 0
         var button = 0
