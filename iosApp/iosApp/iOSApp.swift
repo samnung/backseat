@@ -7,7 +7,7 @@ struct iOSApp: App {
             ContentView()
                 .ignoresSafeArea(.all)
                 .ignoresSafeArea(.keyboard)
-                .background(Color.black)
+                .background(Color("LaunchBackground"))
         }
     }
 }
