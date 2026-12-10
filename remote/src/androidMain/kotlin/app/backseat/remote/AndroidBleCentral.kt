@@ -53,7 +53,7 @@ import java.util.UUID
  * The Android remote's Bluetooth LE central, on BluetoothLeScanner and BluetoothGatt: the counterpart
  * of the iPhone's CoreBluetoothCentral, and as thin. Every rule is in the common code (BluetoothFinder,
  * BluetoothLink); this turns the platform's callbacks into suspending calls and a channel. It has never
- * run on a phone (emulators have no Bluetooth).
+ * run on a phone; it has run between two API 36 emulators, whose virtual radios see each other.
  *
  * Only Android 12+ (API 31): BLUETOOTH_SCAN (never for location) and BLUETOOTH_CONNECT, asked for once
  * by the app. Below API 31, without Bluetooth LE, or without the permissions, the radio is Unsupported

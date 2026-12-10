@@ -200,6 +200,8 @@ adb -s emulator-5556 shell am start -S -n app.backseat.remote/.android.MainActiv
 
 Pin each `adb` command to the right emulator with `-s` when more than one device is attached.
 
+Without the extra, the Android remote searches as on a phone. Two recent emulators (API 36 images, emulator 37.2) share a virtual Wi-Fi network and a virtual Bluetooth radio, so the remote finds the player on the other emulator by its sweep or by Bonjour, and can pair with it and work over Bluetooth with Wi-Fi switched off (`adb -s … shell svc wifi disable`).
+
 ### Protocol
 
 The player listens on port `8765`:
@@ -231,8 +233,8 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 
 - The connection between an iPhone hotspot and a joined Android phone is confirmed on real devices. The full apps are still being tested on a real drive.
 - A second iPhone joined to the same hotspot is untested.
-- The Bluetooth link has not run on real phones yet: neither the player's side nor the remote's, on the iPhone or on Android (simulators and emulators have no Bluetooth). Everything above the radio is tested without phones.
-- The Android remote has run on emulators only, over Wi-Fi.
+- The Bluetooth link has not run on real phones yet: neither the player's side nor the remote's, on the iPhone or on Android. It has run between two Android emulators (pairing, keys, the video list, forgetting and adding again); the iOS Simulator has no Bluetooth. Everything above the radio is tested without phones.
+- The Android remote has run on emulators only.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
 - There is no child role on iOS.
 
