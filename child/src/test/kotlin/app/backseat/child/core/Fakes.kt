@@ -102,6 +102,16 @@ class FakeDevice(volume: Int = 5, override val volumeMax: Int = 15) : DeviceCont
     }
 }
 
+/** A battery whose every status comes from [emit]. */
+class FakeBattery : Battery {
+    private val _status = MutableSharedFlow<BatteryStatus>(extraBufferCapacity = 64)
+    override val status: Flow<BatteryStatus> = _status
+
+    fun emit(percent: Int?, charging: Boolean = false) {
+        check(_status.tryEmit(BatteryStatus(percent, charging)))
+    }
+}
+
 class FakeStore : StateStore {
     private val positions = mutableMapOf<String, Long>()
 

@@ -44,6 +44,8 @@ import kotlinx.coroutines.launch
  * `SetSleep(false)`, by a remote command that plays or stops, or by the right PIN on the phone (which
  * also unlocks). While sleeping, nothing starts playing unless a remote asks. The camera is turned on
  * and off only here; [cameraWatchers] turns it off through the queue when nobody has watched for a while.
+ *
+ * The battery's level and charging come from [battery] through the same queue, and only go into the state.
  */
 class CarController(
     private val engine: PlayerEngine,
@@ -55,6 +57,8 @@ class CarController(
     /** Receives anything an engine, device or store call throws; the controller carries on. */
     private val onError: (Throwable) -> Unit = {},
     cameraIdleMs: Long = CameraWatchers.IDLE_MS,
+    /** The phone's battery; unknown (and never reported) without one. */
+    private val battery: Battery = Battery.Unknown,
 ) {
     /** The `/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
     val cameraWatchers = CameraWatchers(scope, cameraIdleMs) { handle(Command.SetCamera(false), Source.Remote) }
@@ -84,6 +88,7 @@ class CarController(
         data class Cmd(val command: Command, val from: Source) : Input
         data class Engine(val event: EngineEvent) : Input
         data class VolumeChanged(val volume: Int) : Input
+        data class BatteryChanged(val status: BatteryStatus) : Input
         data object Tick : Input
         data class Scanned(val files: List<VideoFile>, val applied: CompletableDeferred<Unit>) : Input
         data class Pin(val request: PinRequest, val pin: String, val answer: CompletableDeferred<Boolean>) : Input
@@ -131,6 +136,10 @@ class CarController(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             device.volumeChanges.collect { inbox.trySend(Input.VolumeChanged(it)) }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Only something to show: a battery that fails leaves the level unknown, and the player plays on.
+            reportingErrors { battery.status.collect { inbox.trySend(Input.BatteryChanged(it)) } }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             camera.failures.collect { inbox.trySend(Input.CameraFailed) }
@@ -212,6 +221,7 @@ class CarController(
             is Input.Cmd -> if (accepts(input.command, input.from)) applyCommand(input.command)
             is Input.Engine -> onEngineEvent(input.event)
             is Input.VolumeChanged -> onOutsideVolume(input.volume)
+            is Input.BatteryChanged -> update { copy(batteryPercent = input.status.percent, charging = input.status.charging) }
             Input.Tick -> onTick()
             is Input.Scanned ->
                 try {

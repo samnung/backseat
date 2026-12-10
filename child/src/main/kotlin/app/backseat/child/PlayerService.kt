@@ -29,6 +29,7 @@ import app.backseat.child.ble.BleLink
 import app.backseat.child.camera.CameraStreamer
 import app.backseat.child.core.CarController
 import app.backseat.child.core.StateStore
+import app.backseat.child.device.AndroidBattery
 import app.backseat.child.device.AndroidDeviceControls
 import app.backseat.child.engine.ExoPlayerEngine
 import app.backseat.child.library.MediaStoreVideoSource
@@ -145,6 +146,8 @@ class PlayerService : Service() {
             camera = camera,
             scope = scope,
             onError = { Log.e(TAG, "player call failed", it) },
+            // Collected in this service's scope: the receiver goes when the scope is cancelled in onDestroy.
+            battery = AndroidBattery(this),
         )
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
