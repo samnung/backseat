@@ -1,7 +1,9 @@
 package app.backseat.remote
 
 import app.backseat.remote.net.Discovery
+import app.backseat.remote.net.InterfaceAddress
 import app.backseat.remote.net.ServiceBrowser
+import app.backseat.remote.net.sweepHosts
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -227,7 +229,67 @@ class DiscoveryTest {
         assertFalse(tooLate.collecting)
     }
 
+    // --- A sweep list read at every search (Android: the phone's own networks) ---
+
+    @Test fun theSweepListIsReadAtEverySearch() = runTest {
+        var hosts = listOf("172.20.10.2")
+        var reads = 0
+        val connector = FakeConnector().apply { answering = setOf("192.168.1.9") }
+        val discovery = Discovery(connector, sweep = { reads++; hosts })
+        assertNull(discovery.find(null))
+        assertEquals(1, reads)
+        hosts = listOf("172.20.10.2", "192.168.1.9") // the phone joined the home Wi-Fi meanwhile
+        assertEquals("192.168.1.9", discovery.find(null))
+        assertEquals(2, reads)
+    }
+
+    @Test fun theSweepListIsNotReadWhenTheRememberedHostAnswersInItsHeadStart() = runTest {
+        var reads = 0
+        val connector = FakeConnector().apply { answering = setOf(HOME); latencyOf = mapOf(HOME to 50L) }
+        assertEquals(HOME, Discovery(connector, sweep = { reads++; LARGEST_SWEEP }).find(HOME))
+        assertEquals(0, reads)
+        assertEquals(listOf(HOME), connector.pinged)
+    }
+
+    @Test fun theBoundsHoldWithTheLargestSweep() = runTest {
+        assertEquals(13 + 2 * 253, LARGEST_SWEEP.size)
+
+        // Nobody answers: over when the sweep's pings time out, each host pinged once.
+        val silent = FakeConnector()
+        assertNull(Discovery(silent, sweep = { LARGEST_SWEEP }).find(null))
+        assertEquals(1_500, currentTime)
+        assertEquals(LARGEST_SWEEP.size, silent.pinged.size)
+        assertEquals(LARGEST_SWEEP.toSet(), silent.pinged.toSet())
+
+        // With a remembered host that is silent: its head start, then the same.
+        var before = currentTime
+        val remembered = FakeConnector()
+        assertNull(Discovery(remembered, sweep = { LARGEST_SWEEP }).find(HOME))
+        assertEquals(150 + 1_500, currentTime - before)
+        assertTrue(HOME in LARGEST_SWEEP)
+        assertEquals(LARGEST_SWEEP.size, remembered.pinged.size) // the remembered host is not pinged twice
+
+        // The first answer ends the rest at once.
+        before = currentTime
+        val found = FakeConnector().apply { answering = setOf("192.168.49.200"); pingLatencyMs = 40 }
+        assertEquals("192.168.49.200", Discovery(found, sweep = { LARGEST_SWEEP }).find(null))
+        assertEquals(40, currentTime - before)
+
+        // Pings that never complete and a browser that never ends: the overall bound.
+        before = currentTime
+        val hanging = FakeConnector().apply { pingsHang = true }
+        val browser = FakeServiceBrowser(end = FakeServiceBrowser.End.Hang)
+        assertNull(Discovery(hanging, sweep = { LARGEST_SWEEP }, browser = browser).find(HOME))
+        assertEquals(2_200, currentTime - before)
+        assertFalse(browser.collecting)
+    }
+
     private companion object {
         const val HOME = "192.168.1.130"
+
+        /** Two /24 networks (Wi-Fi and the phone's own hotspot) and the iPhone hotspot range. */
+        val LARGEST_SWEEP = sweepHosts(
+            listOf(InterfaceAddress("192.168.1.37", 24), InterfaceAddress("192.168.49.1", 24)),
+        )
     }
 }

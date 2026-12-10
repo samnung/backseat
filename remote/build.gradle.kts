@@ -3,10 +3,26 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
+    alias(libs.plugins.android.lint) // lint for the androidMain code: `:remote:lintAndroidMain`
 }
 
 kotlin {
     jvm()
+    // The Android remote (`:remote-android` is the app). AGP 9's Android-KMP library plugin: one variant,
+    // configured here rather than in a top-level `android {}` block.
+    android {
+        namespace = "app.backseat.remote"
+        // Compose Multiplatform 1.13's Android artifacts (androidx Compose 1.13, androidx.core 1.19) need
+        // compileSdk 37.1 or later in every module that uses them; :child stays on 36.
+        compileSdk {
+            version = release(37) { minorApiLevel = 1 }
+        }
+        minSdk = 26
+        // Compose resources (the bundled Rubik font) are packed into Android assets only with this on.
+        androidResources.enable = true
+        withHostTest {} // androidHostTest: the pure parts of the Android pieces, on the JVM
+    }
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "Remote"
@@ -38,6 +54,14 @@ kotlin {
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
+        }
+        androidMain.dependencies {
+            implementation(libs.ktor.client.cio)
+            implementation(libs.kotlinx.coroutines.android) // Dispatchers.Main on the main looper
+            implementation(libs.androidx.activity.compose) // BackHandler: system Back on the Videos screen
+        }
+        getByName("androidHostTest").dependencies {
+            implementation(kotlin("test"))
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

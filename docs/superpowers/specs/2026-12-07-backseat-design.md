@@ -464,3 +464,25 @@ changes; a new Wi-Fi link fetches it afresh, Bluetooth only when the revision is
 build, the simulator): the remote behaves exactly as before and says nothing. The power alert is
 switched off; iOS asks for the permission once, when the remote first starts. No background modes and
 no state restoration: Bluetooth runs only while the app is in front, like everything else.
+
+## Amendment 2026-12-10: the parent's remote on Android
+
+The parent role on Android, listed in section 3 as a non-goal for the first version, has been added.
+"Backseat Remote" for Android (`remoteApp/`, Gradle `:remote-android`, Android 8.0 / API 26 or newer)
+runs the same shared remote as the iPhone: the same screens, view model, discovery and links, from
+`remote/` (which gained an Android target); only the platform pieces differ (preferences, the view's
+haptic tick, keeping the screen on, Bonjour through `NsdManager`, Bluetooth LE through
+`BluetoothGatt`). Like the iPhone it runs only while it is in front.
+
+**How it finds the player.** The same three ways at once as on the iPhone: the address that worked
+last time, a sweep, and Bonjour (`_backseat._tcp`, IPv4 addresses only). An Android remote may be
+joined to an iPhone's hotspot, be the hotspot the player joined, or share a Wi-Fi with it, so its
+sweep is wider: the iPhone hotspot range `172.20.10.2`–`.14`, plus every other host of each private
+IPv4 /24 the phone has an address in, read again at every search: its Wi-Fi network and its own
+hotspot or tethering interface, at most two networks (at most 13 + 2 × 254 hosts), never mobile
+data. All of them are pinged at once, within the same 1.5 s window and 2.2 s bound as before.
+
+**Bluetooth** needs Android 12 or newer ("Nearby devices", asked for once at the first start). Below
+12, without the permission, or without Bluetooth LE, the remote is Wi-Fi only and says nothing about
+it. The rules are the shared ones; the remembered player is the address Android reports for it,
+which stays the same once the phones are bonded.

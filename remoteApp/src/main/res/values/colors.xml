@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Charcoal, the logo's dark background. -->
+    <color name="ic_launcher_background">#14171C</color>
+    <!-- The window behind the first frame: the remote's "ground" colour in light (here) and dark (values-night). -->
+    <color name="ground">#F7F3E8</color>
+</resources>

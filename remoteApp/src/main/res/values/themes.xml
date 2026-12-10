@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- No action bar; the window is the remote's own ground colour, so opening it never flashes white in
+         dark mode. Compose draws everything else, edge to edge. -->
+    <style name="Theme.BackseatRemote" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+</resources>

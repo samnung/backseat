@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The link to the player is plain HTTP and WebSocket by design, and it is the app's only traffic.
+     A domain-config cannot name address ranges (the player is any private IPv4 address), so
+     cleartext is allowed in the base config. No user or extra certificates are trusted. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
