@@ -58,6 +58,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.ktor.client.cio)
             implementation(libs.kotlinx.coroutines.android) // Dispatchers.Main on the main looper
+            implementation(libs.androidx.activity.compose) // BackHandler: system Back on the Videos screen
         }
         getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))

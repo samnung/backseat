@@ -2,6 +2,7 @@ package app.backseat.remote
 
 import android.content.Context
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
@@ -81,7 +82,8 @@ class AndroidRemote(context: Context, hostOverride: String?) {
     fun Content() {
         val view = LocalView.current
         val haptics = remember(view) { ViewHaptics(view) }
-        RemoteApp(vm, haptics)
+        // System Back on the Videos screen goes back to the main screen, as its back key does.
+        RemoteApp(vm, haptics, systemBack = { enabled, onBack -> BackHandler(enabled, onBack) })
     }
 
     private companion object {

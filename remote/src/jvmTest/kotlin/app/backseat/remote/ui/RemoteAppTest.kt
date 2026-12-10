@@ -92,6 +92,31 @@ class RemoteAppTest {
         rig.vm.stop(); rig.scope.cancel()
     }
 
+    @Test fun thePlatformsBackClosesOnlyTheVideosScreen() = runComposeUiTest {
+        // Android's system Back: the platform hands its handler in; iOS and desktop pass none.
+        val rig = Rig()
+        var enabled: Boolean? = null
+        var back: (() -> Unit)? = null
+        setContent {
+            Box(Modifier.size(390.dp, 844.dp)) {
+                RemoteApp(rig.vm, rig.haptics, systemBack = { on, onBack -> enabled = on; back = onBack })
+            }
+        }
+        connect(rig)
+        waitForIdle()
+        assertEquals(false, enabled) // on the main screen Back is the system's: it leaves the app
+        onNodeWithTag("btn_videos").performClick()
+        waitForIdle()
+        assertEquals(true, enabled)
+        back!!.invoke()
+        waitForIdle()
+        onNodeWithTag("btn_videos").assertExists() // back on the main screen
+        assertEquals(false, enabled)
+        assertEquals(1, rig.haptics.ticks) // the Videos press; the system gives its own feedback for Back
+        assertEquals(emptyList(), rig.link.sent.toList())
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
     @Test fun leavingConnectedClosesTheVideosScreen() = runComposeUiTest {
         val rig = Rig()
         setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }

@@ -19,14 +19,23 @@ import androidx.compose.runtime.collectAsState
  * Both screens and the move between them. The platform host calls `vm.start()` and `vm.stop()`;
  * this only reads `vm.ui` and `vm.cameraFrame` and passes presses on, each with a haptic tick.
  * Light or [dark] as the system is set; there is no switch in the app.
+ *
+ * [systemBack] is the platform's own Back (Android's gesture and key): the host gives a composable that
+ * routes it to `onBack` while `enabled`. It is enabled only on the Videos screen, where it does what the
+ * on-screen back key does; on the main screen Back stays the system's. iOS and desktop have none.
  */
 @Composable
-fun RemoteApp(vm: RemoteViewModel, haptics: Haptics, dark: Boolean = isSystemInDarkTheme()) {
-    BackseatTheme(dark) { Screens(vm, haptics) }
+fun RemoteApp(
+    vm: RemoteViewModel,
+    haptics: Haptics,
+    dark: Boolean = isSystemInDarkTheme(),
+    systemBack: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
+) {
+    BackseatTheme(dark) { Screens(vm, haptics, systemBack) }
 }
 
 @Composable
-private fun Screens(vm: RemoteViewModel, haptics: Haptics) {
+private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composable (Boolean, () -> Unit) -> Unit) {
     val ui by vm.ui.collectAsState()
     val cameraFrame by vm.cameraFrame.collectAsState()
     var onVideos by remember { mutableStateOf(false) }
@@ -47,6 +56,8 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics) {
     val noThumbs = remember { Thumbs(fetch = { null }) }
     DisposableEffect(noThumbs) { onDispose { noThumbs.close() } }
     val thumbs = if (ui.transport == Transport.Bluetooth) noThumbs else wifiThumbs
+
+    systemBack(onVideos && connected) { onVideos = false }
 
     if (onVideos && connected) {
         VideosScreen(
