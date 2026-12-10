@@ -10,14 +10,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Finds the Android: on the iPhone's hotspot (`172.20.10.2` .. `.14`), and on any network through
- * [browser] (Bonjour on iOS).
+ * Finds the Android: by sweeping the hosts [sweep] lists (the iPhone's hotspot, `172.20.10.2` ..
+ * `.14`, and on Android also the phone's own networks, see [sweepHosts]), and on any network through
+ * [browser] (Bonjour). [sweep] is read once per search, when the sweep starts.
  */
 class Discovery(
     private val connector: Connector,
-    private val hosts: List<String> = (2..14).map { "172.20.10.$it" },
+    private val sweep: () -> List<String>,
     private val browser: ServiceBrowser = NoServiceBrowser,
 ) {
+    /** A fixed sweep list. */
+    constructor(
+        connector: Connector,
+        hosts: List<String> = HOTSPOT_HOSTS,
+        browser: ServiceBrowser = NoServiceBrowser,
+    ) : this(connector, { hosts }, browser)
+
     private sealed interface Event {
         data class Answer(val host: String, val ok: Boolean) : Event
         data class Found(val host: String) : Event
@@ -26,7 +34,7 @@ class Discovery(
 
     /**
      * The remembered host first (even outside the hotspot range), with a 150 ms head start, so a
-     * right one connects without any other traffic; if it has not answered by then, all [hosts] are
+     * right one connects without any other traffic; if it has not answered by then, all [sweep] hosts are
      * pinged at once and [browser] is collected, each host it finds pinged too, while the remembered
      * host's own ping keeps running up to 1 500 ms, so a slow Android is not starved. Every host is
      * pinged once. The first answer wins and ends the rest, the browse included. Over by the
@@ -59,7 +67,7 @@ class Discovery(
                 pending++
                 launch { events.send(Event.Answer(host, connector.ping(host, SWEEP_TIMEOUT_MS))) }
             }
-            hosts.forEach(::ping)
+            sweep().forEach(::ping)
             var browsing = true
             launch {
                 try {
