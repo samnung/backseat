@@ -26,12 +26,12 @@ class AndroidBattery(private val context: Context) : Battery {
                 trySend(intent.toStatus())
             }
         }
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        // A system broadcast: a not-exported receiver still gets it.
+        // A protected system broadcast: a not-exported receiver still gets it, and below API 33 no flag is
+        // needed. The filter is built in place so lint can see which broadcast it is.
         val last = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
         } else {
-            context.registerReceiver(receiver, filter)
+            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }
         last?.let { trySend(it.toStatus()) }
         awaitClose { context.unregisterReceiver(receiver) }
