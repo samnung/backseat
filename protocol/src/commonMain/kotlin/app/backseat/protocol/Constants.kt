@@ -1,6 +1,10 @@
 package app.backseat.protocol
 
-/** Bumped with every new command or state field: 2 since SetSleep, SetCamera and the camera socket. */
+/**
+ * Bumped with every new command, and with a state field an older build cannot do without: 2 since SetSleep,
+ * SetCamera and the camera socket. A state field with a default (the battery's) needs no bump: unknown keys
+ * are ignored, and a missing one takes its default.
+ */
 const val PROTOCOL_VERSION = 2
 const val DEFAULT_PORT = 8765
 const val SERVICE_TYPE = "_backseat._tcp"

@@ -51,8 +51,18 @@ class BleCodecTest {
         assertEquals(
             """{"type":"State","state":{"protocolVersion":2,"videoId":"a","title":"Cars","playing":true,""" +
                 """"positionMs":5000,"durationMs":60000,"volume":7,"volumeMax":15,"brightness":10,"locked":false,""" +
-                """"sleeping":false,"cameraOn":false,"libraryRevision":0}}""",
+                """"sleeping":false,"cameraOn":false,"libraryRevision":0,"batteryPercent":null,"charging":false}}""",
             BleCodec.encode(BleReply.State(state)).text(),
+        )
+    }
+
+    @Test fun stateWithTheBatteryShape() {
+        // Two keys added at the end, with defaults: a remote from before ignores them, so BLE_LINK_VERSION stays.
+        assertEquals(
+            """{"type":"State","state":{"protocolVersion":2,"videoId":null,"title":null,"playing":false,""" +
+                """"positionMs":0,"durationMs":0,"volume":0,"volumeMax":0,"brightness":10,"locked":false,""" +
+                """"sleeping":false,"cameraOn":false,"libraryRevision":0,"batteryPercent":15,"charging":true}}""",
+            BleCodec.encode(BleReply.State(PlayerState(batteryPercent = 15, charging = true))).text(),
         )
     }
 
@@ -60,7 +70,7 @@ class BleCodecTest {
         assertEquals(
             """{"type":"State","state":{"protocolVersion":2,"videoId":null,"title":null,"playing":false,""" +
                 """"positionMs":0,"durationMs":0,"volume":0,"volumeMax":0,"brightness":10,"locked":false,""" +
-                """"sleeping":false,"cameraOn":false,"libraryRevision":0}}""",
+                """"sleeping":false,"cameraOn":false,"libraryRevision":0,"batteryPercent":null,"charging":false}}""",
             BleCodec.encode(BleReply.State(PlayerState())).text(),
         )
     }
