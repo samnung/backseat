@@ -22,6 +22,14 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
+    <!-- Bluetooth remotes: the player serves and advertises the remote's service (asked for in setup,
+         as one "Nearby devices" request). minSdk is 31, so the legacy Bluetooth permissions are not needed;
+         the player never scans, so no location is involved. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
     <!-- Setup asks to be left out of battery optimisation, so remotes still reach the app with the
          screen off: that is the app's purpose, and the parent allows it once. -->
     <uses-permission

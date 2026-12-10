@@ -1,5 +1,6 @@
 package app.backseat.child.core
 
+import app.backseat.child.ble.BluetoothRemote
 import app.backseat.child.camera.CameraFeed
 import app.backseat.child.library.VideoFile
 import app.backseat.child.library.VideoSource
@@ -138,6 +139,7 @@ class FakeStore : StateStore {
     override var sideInsetDp: Int = 96
     override var brightness: Int = BRIGHTNESS_MAX
     override var setupCompletedOnce: Boolean = false
+    override var bluetoothRemotes: List<BluetoothRemote> = emptyList()
 }
 
 /** A camera that records what it was asked; [emitFrame] and [fail] act as the real feed would. */
