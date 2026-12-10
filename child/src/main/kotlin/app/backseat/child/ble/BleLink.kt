@@ -48,9 +48,8 @@ import kotlin.time.Duration.Companion.seconds
  * give up on a message part-way). Commands go to [CarController.handle] as [Source.Remote], so Wi-Fi
  * and Bluetooth remotes are equals and the last command wins.
  *
- * A subscription counts as a remote connecting ([CarController.onRemoteConnected]): during Sleep it
- * brings the camera back, so a remote that watches over Wi-Fi gets the picture. It never counts as a
- * camera watcher: nobody watching over Wi-Fi, the camera goes off again after the usual idle time.
+ * A Bluetooth remote has no camera picture: subscribing neither brings the camera back during Sleep
+ * (as a Wi-Fi remote connecting does, [CarController.onRemoteConnected]) nor counts as a camera watcher.
  *
  * Everything runs in [scope], which must run one coroutine at a time (one thread, or
  * `limitedParallelism(1)`): the maps below are only touched there. The public calls and the port's
@@ -203,7 +202,8 @@ class BleLink(
         val session = Session(device)
         sessions[device] = session
         session.job = scope.launch { session.run() }
-        controller.onRemoteConnected()
+        // Not controller.onRemoteConnected(): that gives a remote its camera picture back during Sleep,
+        // and a Bluetooth remote cannot show one.
     }
 
     /** Queues [outgoing] for [device]'s session; without one (not subscribed) there is nobody to tell. */

@@ -564,7 +564,7 @@ class BleLinkTest {
 
     // --- The controller ---
 
-    @Test fun aRemoteSubscribingDuringSleepGetsTheCameraBackButDoesNotWatch() = runTest {
+    @Test fun aRemoteSubscribingDuringSleepLeavesTheCameraOff() = runTest {
         link()
         allowed(DAD)
         controller.handle(Command.SetSleep(true))
@@ -573,11 +573,9 @@ class BleLinkTest {
         assertTrue(controller.state.value.sleeping)
         assertFalse(controller.state.value.cameraOn)
         subscribe(DAD)
-        assertTrue(controller.state.value.cameraOn)
-        assertEquals(0, controller.cameraWatchers.count)
-        // Nobody watches over Wi-Fi: the camera goes off again after the idle time.
-        advance(30_000)
+        // It cannot show the picture, so nothing is switched on for it.
         assertFalse(controller.state.value.cameraOn)
+        assertEquals(0, controller.cameraWatchers.count)
     }
 
     @Test fun aRefusedSubscriptionDoesNotTouchTheCamera() = runTest {
