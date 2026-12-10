@@ -3,10 +3,21 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
 }
 
 kotlin {
     jvm()
+    // The Android remote (`:remote-android` is the app). AGP 9's Android-KMP library plugin: one variant,
+    // configured here rather than in a top-level `android {}` block.
+    android {
+        namespace = "app.backseat.remote"
+        compileSdk = 36
+        minSdk = 26
+        // Compose resources (the bundled Rubik font) are packed into Android assets only with this on.
+        androidResources.enable = true
+        withHostTest {} // androidHostTest: the pure parts of the Android pieces, on the JVM
+    }
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "Remote"
@@ -38,6 +49,13 @@ kotlin {
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
+        }
+        androidMain.dependencies {
+            implementation(libs.ktor.client.cio)
+            implementation(libs.kotlinx.coroutines.android) // Dispatchers.Main on the main looper
+        }
+        getByName("androidHostTest").dependencies {
+            implementation(kotlin("test"))
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
