@@ -15,7 +15,7 @@ targets:
     sources: [iosApp]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.carapp.remote
+        PRODUCT_BUNDLE_IDENTIFIER: app.backseat.remote
         INFOPLIST_FILE: iosApp/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_VERSION: "5.0"

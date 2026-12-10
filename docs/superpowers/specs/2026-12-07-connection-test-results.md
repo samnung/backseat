@@ -1,6 +1,6 @@
 # Connection test results
 
-Spec: `2026-12-07-carapp-design.md`, section 8.1. Plan: Task 2, Step 9.
+Spec: `2026-12-07-backseat-design.md`, section 8.1. Plan: Task 2, Step 9.
 
 Global IPv6 prefixes are shortened to `2001:x` in this file; link-local and
 hotspot IPv4 addresses are left as reported.
@@ -10,7 +10,7 @@ hotspot IPv4 addresses are left as reported.
 | Question | Result | Route that worked |
 |---|---|---|
 | Q1 Hotspot iPhone can open a connection to the Android (IPv4) | **PASS** | `172.20.10.2:8765`, answered in 0.08 s |
-| Q2 Hotspot iPhone can find the Android by itself | **PASS** | both: sweep of `172.20.10.2…14`, and Bonjour `_carapp._tcp` |
+| Q2 Hotspot iPhone can find the Android by itself | **PASS** | both: sweep of `172.20.10.2…14`, and Bonjour `_backseat._tcp` |
 | Q3 Joined iPhone reaches the Android over IPv4 | not run yet | needs the second iPhone |
 | Q4 Joined iPhone reaches and finds it over IPv6 | not run yet | needs the second iPhone |
 | Q5 Android joins by itself at trip start and stays up | not run yet | needs a drive; see the note below |
@@ -32,7 +32,7 @@ iOS: 27.2.1
 Typed address: (none)
 
 C1 IPv4 direct: PASS - 172.20.10.2 answered in 0.08 s (it saw us as 172.20.10.1)
-C2 Found by Bonjour: PASS - "carapp" TXT: ll=fe80::f039:16ff:fe4a:523e v6=2001:x:f039:16ff:fe4a:523e,2001:x:ed2b:bfa0:7ec4:27b8
+C2 Found by Bonjour: PASS - "backseat" TXT: ll=fe80::f039:16ff:fe4a:523e v6=2001:x:f039:16ff:fe4a:523e,2001:x:ed2b:bfa0:7ec4:27b8
 C3 Connect to Bonjour result: PASS - IPv6 [fe80::f039:16ff:fe4a:523e%bridge100]:8765 (it saw us as fe80::f82a:e2ff:fea3:e864%wlan0)
 C4 Same, IPv6 only: PASS - IPv6 [fe80::f039:16ff:fe4a:523e%bridge100]:8765 (it saw us as fe80::f82a:e2ff:fea3:e864%wlan0)
 C5 IPv6 literal: PASS - [2001:x:f039:16ff:fe4a:523e] answered (it saw us as 2001:x:4a6:4530:2967:85ee)
@@ -56,9 +56,9 @@ C6 "FAIL" only means no address was typed; it is not a failed route.
 15:31:04 (boot+19765s) bonjour registering v6= ll=fe80::f039:16ff:fe4a:523e
 15:31:04 (boot+19766s) addresses: v4=[172.20.10.2] ll=[fe80::…:523e] v6=[2001:x:f039:16ff:fe4a:523e, 2001:x:ed2b:bfa0:7ec4:27b8] gateway=172.20.10.1
 15:31:04 (boot+19766s) bonjour unregistering
-15:31:05 (boot+19766s) bonjour unregistered 'carapp'
+15:31:05 (boot+19766s) bonjour unregistered 'backseat'
 15:31:05 (boot+19766s) bonjour registering v6=2001:x:…,2001:x:… ll=fe80::…:523e
-15:31:06 (boot+19767s) bonjour registered as 'carapp' …
+15:31:06 (boot+19767s) bonjour registered as 'backseat' …
 15:32:02 (boot+19823s) request GET /ping from 2001:x:4a6:4530:2967:85ee (v6)      <- first Run all
 15:32:02 (boot+19823s) request GET /ping from fe80::f82a:e2ff:fea3:e864%wlan0 (v6)
 15:32:05 (boot+19826s) request GET /ping from 172.20.10.1 (v4)                    <- second Run all
@@ -76,7 +76,7 @@ C6 "FAIL" only means no address was typed; it is not a failed route.
   through URLSession. Whether a *joined* iPhone can do the same is Q4.
 - The address burst on joining (first no IPv6, a second later two IPv6
   addresses) was handled: the Bonjour service re-registered once and kept the
-  name `carapp`.
+  name `backseat`.
 - The first `Run all` produced no IPv4 request on the Android and the second
   did. That fits the iOS Local Network prompt being answered between the two.
 - The Android switched from the home Wi-Fi to the hotspot within a second of

@@ -15,7 +15,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connection test: finds the Android player on the hotspot.</string>
 	<key>NSBonjourServices</key>
-	<array><string>_carapp._tcp</string></array>
+	<array><string>_backseat._tcp</string></array>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

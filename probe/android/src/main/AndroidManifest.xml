@@ -12,7 +12,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Carapp Probe"
+        android:label="Backseat Probe"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity

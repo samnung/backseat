@@ -1,0 +1,71 @@
+package app.backseat.remote.ui
+
+import app.backseat.protocol.LibraryResponse
+import app.backseat.protocol.LibrarySection
+import app.backseat.protocol.PlayerState
+import app.backseat.protocol.VideoItem
+import app.backseat.remote.ConnectionStatus
+import app.backseat.remote.RemoteUiState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Surface
+
+fun playing(
+    title: String? = "Farm animals 03",
+    videoId: String? = "v1",
+    playing: Boolean = false,
+    locked: Boolean = false,
+    sleeping: Boolean = false,
+    cameraOn: Boolean = false,
+    volume: Int = 7,
+    volumeMax: Int = 15,
+    brightness: Int = 6,
+    positionMs: Long = 65_000,
+    durationMs: Long = 760_000,
+) = PlayerState(
+    videoId = videoId, title = title, playing = playing, locked = locked, sleeping = sleeping,
+    cameraOn = cameraOn, volume = volume, volumeMax = volumeMax, brightness = brightness,
+    positionMs = positionMs, durationMs = durationMs,
+)
+
+fun connected(player: PlayerState = playing(), library: LibraryResponse? = null) =
+    RemoteUiState(ConnectionStatus.Connected, player, library)
+
+fun video(id: String, title: String = "Video $id", section: String = "Animals", positionMs: Long = 0, playable: Boolean = true) =
+    VideoItem(id, title, section, durationMs = 300_000, positionMs = positionMs, playable = playable)
+
+fun library(vararg sections: Pair<String, List<VideoItem>>) =
+    LibraryResponse(1, null, sections.map { LibrarySection(it.first, it.second) })
+
+/** A small valid PNG, decodable by Skia. */
+fun pngBytes(): ByteArray {
+    val surface = Surface.makeRasterN32Premul(8, 8)
+    surface.canvas.clear(0xFFFF0000.toInt())
+    return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
+}
+
+/** A JPEG of one colour, as the Android sends them (640x480 by default). */
+fun jpegBytes(width: Int = 640, height: Int = 480, argb: Int = 0xFFFF0000.toInt()): ByteArray {
+    val surface = Surface.makeRasterN32Premul(width, height)
+    surface.canvas.clear(argb)
+    return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.JPEG)!!.bytes
+}
+
+enum class Px { Black, Red, Blue, Other }
+
+/** The colour class of the pixel at fractions ([fx], [fy]) of the image. */
+fun ImageBitmap.at(fx: Float, fy: Float): Px {
+    val c = toPixelMap()[(width * fx).toInt().coerceIn(0, width - 1), (height * fy).toInt().coerceIn(0, height - 1)]
+    return when {
+        c.red < 0.1f && c.green < 0.1f && c.blue < 0.1f -> Px.Black
+        c.red > 0.8f && c.green < 0.25f && c.blue < 0.25f -> Px.Red
+        c.blue > 0.8f && c.red < 0.25f && c.green < 0.25f -> Px.Blue
+        else -> Px.Other
+    }
+}
+
+val ALL_MAIN_TAGS = listOf(
+    "top_area", "progress", "btn_back10", "btn_playpause", "btn_fwd10", "btn_vol_down", "btn_vol_up",
+    "btn_bright_down", "btn_bright_up", "btn_prev", "btn_next", "btn_lock", "btn_sleep", "btn_videos",
+)

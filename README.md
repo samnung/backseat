@@ -57,7 +57,7 @@ The remote looks for the player in three ways at the same time:
 
 1. the address that worked last time;
 2. the iPhone hotspot's address range (`172.20.10.2` to `.14`);
-3. Bonjour (`_carapp._tcp`), which makes it work on any Wi-Fi both phones share.
+3. Bonjour (`_backseat._tcp`), which makes it work on any Wi-Fi both phones share.
 
 The camera is sent as a stream of JPEG stills (about 640×480) on its own socket, so a slow picture never delays a button press.
 
@@ -153,7 +153,7 @@ adb forward tcp:8765 tcp:8765
 ./gradlew :remote:run
 ```
 
-The desktop remote connects to `127.0.0.1`. In the iOS Simulator, set the `CARAPP_HOST` environment variable in the scheme to do the same.
+The desktop remote connects to `127.0.0.1`. In the iOS Simulator, set the `BACKSEAT_HOST` environment variable in the scheme to do the same.
 
 ### Protocol
 
@@ -167,7 +167,7 @@ The player listens on port `8765`:
 | `WS /control` | Commands in, full player state out |
 | `WS /camera` | Camera frames, one JPEG of at most 64 KB per message |
 
-Commands and state are small JSON messages, defined in [`protocol/`](protocol/src/commonMain/kotlin/app/carapp/protocol). Every state message carries a protocol version. When the two apps are out of step, the remote says "Update the app on both phones" instead of misbehaving.
+Commands and state are small JSON messages, defined in [`protocol/`](protocol/src/commonMain/kotlin/app/backseat/protocol). Every state message carries a protocol version. When the two apps are out of step, the remote says "Update the app on both phones" instead of misbehaving.
 
 ## Security and privacy
 
@@ -187,7 +187,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
 - There is no parent role on Android and no child role on iOS.
 
-The design, with the reasoning behind these choices, is in [`docs/superpowers/specs/2026-12-07-carapp-design.md`](docs/superpowers/specs/2026-12-07-carapp-design.md).
+The design, with the reasoning behind these choices, is in [`docs/superpowers/specs/2026-12-07-backseat-design.md`](docs/superpowers/specs/2026-12-07-backseat-design.md).
 
 ## License
 

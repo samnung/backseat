@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "carapp"
+rootProject.name = "backseat"
 
 include(":probe-android")
 project(":probe-android").projectDir = file("probe/android")
