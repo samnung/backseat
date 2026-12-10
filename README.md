@@ -12,7 +12,7 @@ Backseat turns a spare Android phone into a locked-down video player for a small
   <img src="docs/images/remote-light.png" width="280" alt="The Backseat remote in light mode: the video's picture with a Camera button, its title and progress, then large keys for seeking, play and pause, volume, brightness, previous and next, Lock, Sleep and Videos">
   <img src="docs/images/remote-dark.png" width="280" alt="The same screen in dark mode">
 </p>
-<p align="center"><sub>The remote, with the player's camera on. The picture here is the Android emulator's test scene.</sub></p>
+<p align="center"><sub>The remote in light and dark; it follows the phone's setting. The picture is a placeholder drawing.</sub></p>
 
 ## Why
 
