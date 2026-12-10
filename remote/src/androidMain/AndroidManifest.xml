@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the Android code here needs by itself; merged into the app's manifest, which adds Bluetooth. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- KtorConnector and NsdBrowser. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- NetworkAddresses: which networks are Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

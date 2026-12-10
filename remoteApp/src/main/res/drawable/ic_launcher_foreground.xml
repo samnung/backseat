@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's mark, dark variant (docs/images/logo.svg): an amber seat with a cream play triangle
+     sitting in it, on the charcoal background. Drawn on a 1024 grid and scaled to 75 % so it stays inside
+     the adaptive icon's safe zone, as the player's icon is. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.75"
+        android:scaleY="0.75">
+        <path
+            android:pathData="M309 308 L363 716 H715"
+            android:strokeColor="#FFFFC53D"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="104" />
+        <path
+            android:fillColor="#FFF7F3E8"
+            android:pathData="M491 354 L491 572 L681 463 Z"
+            android:strokeColor="#FFF7F3E8"
+            android:strokeLineJoin="round"
+            android:strokeWidth="36" />
+    </group>
+</vector>

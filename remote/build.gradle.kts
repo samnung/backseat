@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
+    alias(libs.plugins.android.lint) // lint for the androidMain code: `:remote:lintAndroidMain`
 }
 
 kotlin {
@@ -12,7 +13,11 @@ kotlin {
     // configured here rather than in a top-level `android {}` block.
     android {
         namespace = "app.backseat.remote"
-        compileSdk = 36
+        // Compose Multiplatform 1.13's Android artifacts (androidx Compose 1.13, androidx.core 1.19) need
+        // compileSdk 37.1 or later in every module that uses them; :child stays on 36.
+        compileSdk {
+            version = release(37) { minorApiLevel = 1 }
+        }
         minSdk = 26
         // Compose resources (the bundled Rubik font) are packed into Android assets only with this on.
         androidResources.enable = true
