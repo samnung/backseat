@@ -15,7 +15,7 @@ targets:
     sources: [Probe]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.carapp.probe
+        PRODUCT_BUNDLE_IDENTIFIER: app.backseat.probe
         INFOPLIST_FILE: Probe/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_VERSION: "5.0"

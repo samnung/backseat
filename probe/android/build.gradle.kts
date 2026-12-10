@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "app.carapp.probe"
+    namespace = "app.backseat.probe"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.carapp.probe"
+        applicationId = "app.backseat.probe"
         minSdk = 31
         targetSdk = 36
         versionCode = 1

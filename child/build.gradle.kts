@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "app.carapp.child"
+    namespace = "app.backseat.child"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.carapp.child"
+        applicationId = "app.backseat.child"
         minSdk = 31
         targetSdk = 36
         versionCode = 1

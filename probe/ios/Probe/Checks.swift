@@ -10,8 +10,8 @@ struct CheckResult: Identifiable {
 
 enum Checks {
     static let port = 8765
-    static let serviceType = "_carapp._tcp"
-    static let okPrefix = "carapp-probe ok"
+    static let serviceType = "_backseat._tcp"
+    static let okPrefix = "backseat-probe ok"
     static let permissionOff = "Local Network permission is off — turn it on in Settings > Privacy & Security > Local Network"
 
     // MARK: - Run everything
@@ -208,7 +208,7 @@ enum Checks {
                         @unknown default: break
                         }
                     }
-                    let req = "GET /ping HTTP/1.0\r\nHost: carapp\r\nConnection: close\r\n\r\n"
+                    let req = "GET /ping HTTP/1.0\r\nHost: backseat\r\nConnection: close\r\n\r\n"
                     conn.send(content: Data(req.utf8), completion: .contentProcessed { err in
                         if let err { done(false, "\(box.remote): send error \(err)") } else { receiveMore() }
                     })
@@ -284,7 +284,7 @@ enum Checks {
         case failed(String)
     }
 
-    /// PASS only for HTTP 200 with a body that starts with "carapp-probe ok".
+    /// PASS only for HTTP 200 with a body that starts with "backseat-probe ok".
     static func httpPing(urlString: String, timeout: TimeInterval) async -> HTTPOutcome {
         guard let url = URL(string: urlString) else { return .failed("bad URL \(urlString)") }
         let config = URLSessionConfiguration.ephemeral

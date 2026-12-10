@@ -1,0 +1,67 @@
+package app.backseat.remote
+
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.window.ComposeUIViewController
+import app.backseat.remote.net.Discovery
+import app.backseat.remote.net.KtorConnector
+import app.backseat.remote.net.NoServiceBrowser
+import app.backseat.remote.ui.RemoteApp
+import io.ktor.client.engine.darwin.Darwin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import platform.Foundation.NSLog
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSProcessInfo
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationState
+import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIViewController
+
+/**
+ * One view model for the life of this view controller, confined to the main thread. It runs only
+ * while the app is active: every time the app comes to the front it connects afresh.
+ */
+fun MainViewController(): UIViewController {
+    val connector = KtorConnector(Darwin.create())
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val override = NSProcessInfo.processInfo.environment["BACKSEAT_HOST"] as? String
+    val browser = if (override.isNullOrBlank()) BonjourBrowser() else NoServiceBrowser // the override is the only host
+    val discovery = Discovery(connector, discoveryHosts(override), browser)
+    val vm = RemoteViewModel(connector, discovery, UserDefaultsHostStore(), scope)
+    val keepAwake = IdleTimerKeepAwake()
+    val haptics = MediumHaptics()
+
+    fun activate() {
+        NSLog("backseat: active, start")
+        keepAwake.set(true)
+        vm.start()
+    }
+
+    fun deactivate() {
+        NSLog("backseat: resign, stop")
+        vm.stop()
+        keepAwake.set(false)
+    }
+
+    return ComposeUIViewController {
+        DisposableEffect(Unit) {
+            val center = NSNotificationCenter.defaultCenter
+            val main = NSOperationQueue.mainQueue
+            val becameActive = center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, main) { activate() }
+            val willResign = center.addObserverForName(UIApplicationWillResignActiveNotification, null, main) { deactivate() }
+            if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) activate()
+            onDispose {
+                center.removeObserver(becameActive)
+                center.removeObserver(willResign)
+                deactivate()
+                scope.cancel()
+                connector.close()
+            }
+        }
+        RemoteApp(vm, haptics)
+    }
+}

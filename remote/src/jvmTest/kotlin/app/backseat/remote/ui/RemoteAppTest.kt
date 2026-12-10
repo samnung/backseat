@@ -1,0 +1,174 @@
+package app.backseat.remote.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import app.backseat.protocol.Command
+import app.backseat.remote.FakeConnector
+import app.backseat.remote.FakeHostStore
+import app.backseat.remote.Haptics
+import app.backseat.remote.RemoteViewModel
+import app.backseat.remote.net.Discovery
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+@OptIn(ExperimentalTestApi::class)
+class RemoteAppTest {
+    private class CountingHaptics : Haptics {
+        @Volatile var ticks = 0
+        override fun tick() { ticks++ }
+    }
+
+    private class Rig(hosts: List<String> = listOf("h")) {
+        val connector = FakeConnector().apply {
+            answering = setOf(hosts.first())
+            libraryResult = library("Animals" to listOf(video("a"), video("x", playable = false)))
+        }
+        // The view model wants one thread: the compose test sets Main to its own dispatcher.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val vm = RemoteViewModel(connector, Discovery(connector, hosts), FakeHostStore(), scope, silenceTimeoutMs = 3_600_000)
+        val haptics = CountingHaptics()
+        val link get() = connector.links.last()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.connect(rig: Rig) {
+        rig.vm.start()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.links.isNotEmpty() }
+        rig.link.push(playing())
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null && rig.vm.ui.value.library != null }
+    }
+
+    @Test fun pressSendsCommandAndTicksOnceAndChangesNothingUntilAndroidReplies() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock off")
+        onNodeWithTag("btn_lock").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.link.sent.isNotEmpty() }
+        assertEquals(listOf<Command>(Command.SetLock(true)), rig.link.sent.toList())
+        assertEquals(1, rig.haptics.ticks)
+        onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock off")
+        rig.link.push(playing(locked = true))
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player?.locked == true }
+        onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock on")
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun videosFlowPlaysAVideoAndReturnsToMain() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("video_row_a").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.link.sent.isNotEmpty() }
+        assertEquals(listOf<Command>(Command.PlayVideo("a")), rig.link.sent.toList())
+        onNodeWithTag("btn_videos").assertExists() // back on the main screen
+        assertEquals(2, rig.haptics.ticks) // one per press: Videos, then the row
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun leavingConnectedClosesTheVideosScreen() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("video_row_a").assertExists()
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount("btn_videos") == 1 }
+        onNodeWithTag("status_line").assertExists()
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theSameHostComingBackKeepsTheThumbnailCache() = runComposeUiTest {
+        val rig = Rig()
+        rig.connector.thumbResult = pngBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 1 }
+        onNodeWithTag("btn_back").performClick()
+        onNodeWithTag("btn_videos").performClick()
+        waitForIdle()
+        assertEquals(1, rig.connector.thumbCalls.count { it.second == "a" }) // kept while the same connection lives
+        onNodeWithTag("btn_back").performClick()
+        // The app is left and opened again (or the link drops): the host goes away and the same one comes back.
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitUntil(timeoutMillis = 15_000) { rig.connector.links.size == 2 }
+        rig.link.push(playing())
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("thumb_image_a", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        waitForIdle()
+        assertEquals(listOf("h"), rig.connector.thumbCalls.filter { it.second == "a" }.map { it.first })
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun aNewHostStartsWithAnEmptyThumbnailCache() = runComposeUiTest {
+        val rig = Rig(hosts = listOf("h", "h2"))
+        rig.connector.thumbResult = pngBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 1 }
+        onNodeWithTag("btn_back").performClick()
+        // The Android is found at another address.
+        rig.connector.answering = setOf("h2")
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitUntil(timeoutMillis = 15_000) { rig.connector.links.size == 2 }
+        rig.link.push(playing())
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player != null }
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.thumbCalls.count { it.second == "a" } == 2 }
+        assertEquals(listOf("h", "h2"), rig.connector.thumbCalls.filter { it.second == "a" }.map { it.first })
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theMainScreenShowsTheCurrentVideosThumbnailThroughTheSharedCache() = runComposeUiTest {
+        val rig = Rig()
+        rig.connector.thumbResult = jpegBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("top_thumb", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        // Going to the list and back reuses the decoded thumbnail: no second fetch.
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("btn_back").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("top_thumb", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        waitForIdle()
+        assertEquals(1, rig.connector.thumbCalls.toList().count { it.second == "v1" })
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theCameraPictureReachesTheMainScreenAndGoesWhenTheCameraIsOff() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        rig.link.push(playing(cameraOn = true))
+        waitUntil(timeoutMillis = 5_000) { rig.connector.cameras.isNotEmpty() }
+        rig.connector.cameras.last().push(jpegBytes())
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        rig.link.push(playing(cameraOn = false))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        onNodeWithText("Farm animals 03").assertExists()
+        assertNull(rig.vm.cameraFrame.value)
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.onAllNodesWithTagCount(tag: String) =
+        onAllNodesWithTag(tag).fetchSemanticsNodes().size
+}

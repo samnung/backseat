@@ -54,6 +54,6 @@ kotlin {
 
 compose.desktop {
     application {
-        mainClass = "app.carapp.remote.MainKt"
+        mainClass = "app.backseat.remote.MainKt"
     }
 }

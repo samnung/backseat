@@ -27,7 +27,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connects to the child's phone on your hotspot or Wi-Fi.</string>
 	<key>NSBonjourServices</key>
-	<array><string>_carapp._tcp</string></array>
+	<array><string>_backseat._tcp</string></array>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
