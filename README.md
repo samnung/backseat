@@ -1,6 +1,10 @@
-# Backseat
+<p align="center">
+  <img src="docs/images/logo.svg" width="128" alt="Backseat logo: a car seat with a play triangle sitting in it">
+</p>
 
-**A video player for the child in the back seat, with a remote for the parent in the front.**
+<h1 align="center">Backseat</h1>
+
+<p align="center"><strong>A video player for the child in the back seat, with a remote for the parent in the front.</strong></p>
 
 Backseat turns a spare Android phone into a locked-down video player for a small child, and an iPhone into its remote control. The two phones talk directly over local Wi-Fi, such as the iPhone's personal hotspot. It needs no internet, no account and no server.
 
