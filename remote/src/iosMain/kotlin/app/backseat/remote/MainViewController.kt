@@ -2,6 +2,7 @@ package app.backseat.remote
 
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.window.ComposeUIViewController
+import app.backseat.remote.ble.BluetoothFinder
 import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.KtorConnector
 import app.backseat.remote.net.NoServiceBrowser
@@ -23,7 +24,8 @@ import platform.UIKit.UIViewController
 
 /**
  * One view model for the life of this view controller, confined to the main thread. It runs only
- * while the app is active: every time the app comes to the front it connects afresh.
+ * while the app is active: every time the app comes to the front it connects afresh, over Wi-Fi and
+ * Bluetooth (CoreBluetooth calls back on the main queue, the same thread).
  */
 fun MainViewController(): UIViewController {
     val connector = KtorConnector(Darwin.create())
@@ -31,7 +33,15 @@ fun MainViewController(): UIViewController {
     val override = NSProcessInfo.processInfo.environment["BACKSEAT_HOST"] as? String
     val browser = if (override.isNullOrBlank()) BonjourBrowser() else NoServiceBrowser // the override is the only host
     val discovery = Discovery(connector, discoveryHosts(override), browser)
-    val vm = RemoteViewModel(connector, discovery, UserDefaultsHostStore(), scope)
+    val store = UserDefaultsHostStore()
+    // The central manager itself is created when the view model first starts (that is when iOS asks
+    // for Bluetooth, once). With the host override (the simulator against an emulator) there is none.
+    val bluetooth = if (override.isNullOrBlank()) {
+        BluetoothFinder(CoreBluetoothCentral(), store, log = { NSLog("%@", "backseat: $it") })
+    } else {
+        null
+    }
+    val vm = RemoteViewModel(connector, discovery, store, scope, bluetooth = bluetooth)
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 

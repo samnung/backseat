@@ -28,6 +28,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connects to the child's phone on your hotspot or Wi-Fi.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Backseat Remote uses Bluetooth to control the player when the phones are not on the same Wi-Fi.</string>
 	<key>NSBonjourServices</key>
 	<array><string>_backseat._tcp</string></array>
 	<key>NSAppTransportSecurity</key>
