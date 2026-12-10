@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img">
+  <title>Backseat</title>
+  <rect width="1024" height="1024" rx="228" fill="#14171C"/>
+  <path d="M318 296 L372 704 H724" fill="none" stroke="#FFC53D" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M470 372 L470 590 L660 481 Z" fill="#F7F3E8" stroke="#F7F3E8" stroke-width="36" stroke-linejoin="round"/>
+</svg>
