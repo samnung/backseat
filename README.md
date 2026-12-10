@@ -6,7 +6,7 @@
 
 <p align="center"><strong>A video player for the child in the back seat, with a remote for the parent in the front.</strong></p>
 
-Backseat turns a spare Android phone into a locked-down video player for a small child, and an iPhone into its remote control. The two phones talk directly over local Wi-Fi, such as the iPhone's personal hotspot, or over Bluetooth when they share no Wi-Fi. It needs no internet, no account and no server.
+Backseat turns a spare Android phone into a locked-down video player for a small child, and an iPhone or an Android phone into its remote control. The two phones talk directly over local Wi-Fi, such as a phone's personal hotspot, or over Bluetooth when they share no Wi-Fi. It needs no internet, no account and no server.
 
 <p align="center">
   <img src="docs/images/remote-light.png" width="280" alt="The Backseat remote in light mode: the video's picture with a Camera button, its title and progress, then large keys for seeking, play and pause, volume, brightness, previous and next, Lock, Sleep and Videos">
@@ -18,7 +18,7 @@ Backseat turns a spare Android phone into a locked-down video player for a small
 
 On a long drive, a two-year-old with a phone needs help every few minutes: the next video, the volume, a screen they have swiped away from. The parent who is driving cannot turn around to give it.
 
-Backseat moves that help to the dashboard. The driver's iPhone sits in its mount and shows a handful of very large buttons, usable at a glance. The child's phone plays videos stored on it and can be locked so that small fingers change nothing. When the child falls asleep, one button darkens their screen and shows them on the remote through the phone's camera.
+Backseat moves that help to the dashboard. The driver's phone sits in its mount and shows a handful of very large buttons, usable at a glance. The child's phone plays videos stored on it and can be locked so that small fingers change nothing. When the child falls asleep, one button darkens their screen and shows them on the remote through the phone's camera.
 
 ## Features
 
@@ -31,8 +31,9 @@ Backseat moves that help to the dashboard. The driver's iPhone sits in its mount
 - **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Picture only: no sound, and nothing is recorded.
 - **Works without a remote.** Playback never depends on a connection.
 
-### Remote (iPhone, the parent's phone)
+### Remote (iPhone or Android, the parent's phone)
 
+- **The same app on both.** The iPhone and the Android remote share every screen and behave the same; each follows the phone's light or dark setting.
 - **Built for a dashboard mount.** Large buttons, no thin sliders, a haptic tick on every press. The main screen never scrolls, in portrait or landscape.
 - **No setup per trip.** Open the app and it finds the player by itself, usually in about a second.
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
@@ -50,7 +51,7 @@ flowchart LR
         server["Local server<br/>port 8765"]
         player --- server
     end
-    subgraph iphone["Parent's phone (iPhone)"]
+    subgraph iphone["Parent's phone (iPhone or Android)"]
         remote["Remote<br/>Compose Multiplatform"]
     end
     remote -- "commands (WebSocket)" --> server
@@ -66,7 +67,7 @@ The same service also offers the link over Bluetooth LE: commands one way, state
 The remote looks for the player in three ways at the same time:
 
 1. the address that worked last time;
-2. the iPhone hotspot's address range (`172.20.10.2` to `.14`);
+2. the iPhone hotspot's address range (`172.20.10.2` to `.14`); the Android remote also tries every other address of the networks it is on itself, its Wi-Fi and its own hotspot (at most two /24 networks), so it finds the player whether it joined the player's network or the player joined its hotspot;
 3. Bonjour (`_backseat._tcp`), which makes it work on any Wi-Fi both phones share.
 
 The camera is sent as a stream of JPEG stills (about 640×480) on its own socket, so a slow picture never delays a button press.
@@ -76,9 +77,9 @@ The camera is sent as a stream of JPEG stills (about 640×480) on its own socket
 | | |
 |---|---|
 | **Child's phone** | Android 12 or newer. Developed on a Samsung Galaxy Note 20 with Android 13. Best on a phone given over to this use, because the app becomes its home screen. |
-| **Parent's phone** | iPhone with iOS 18 or newer. |
-| **Network** | Both phones on the same Wi-Fi. In the car, the iPhone's personal hotspot with the Android joined to it. Or Bluetooth, once the phones are paired: everything but the camera picture and thumbnails. |
-| **To build** | macOS, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), JDK 21, the Android SDK, and an Apple developer team for installing on a real iPhone. |
+| **Parent's phone** | iPhone with iOS 18 or newer, or an Android phone with Android 8.0 or newer (Bluetooth needs Android 12 or newer). |
+| **Network** | Both phones on the same Wi-Fi. In the car, the parent's phone's personal hotspot with the player joined to it. Or Bluetooth, once the phones are paired: everything but the camera picture and thumbnails. |
+| **To build** | JDK 21 and the Android SDK (with Android SDK Platform 37.1, which the remote compiles against). For the iPhone also macOS, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and an Apple developer team for installing on a real iPhone. |
 
 Backseat is not in the App Store or on Google Play. You build it and install it on your own phones.
 
@@ -112,6 +113,8 @@ Copy video files into the phone's `Movies` folder, over USB or with any file man
 
 ### 3. Install the remote
 
+**On an iPhone:**
+
 ```bash
 cp iosApp/Local.xcconfig.example iosApp/Local.xcconfig   # then set DEVELOPMENT_TEAM
 cd iosApp && xcodegen
@@ -120,11 +123,19 @@ open iosApp.xcodeproj
 
 Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player, and for Bluetooth, which it needs to work without Wi-Fi. Both can be changed later in the iPhone's Settings; without Bluetooth the remote works over Wi-Fi as before and never mentions it.
 
+**On an Android phone:** connect it with USB debugging on, then:
+
+```bash
+./gradlew :remote-android:installDebug
+```
+
+Open **Backseat Remote**. On Android 12 or newer the first launch asks once for "Nearby devices", which the remote needs to work over Bluetooth; it can be changed later in the app's settings. Without it, and on Android 8 to 11, the remote works over Wi-Fi and never mentions Bluetooth. Finding the player on Wi-Fi needs no permission.
+
 ### 4. Connect
 
-Join the Android phone to the iPhone's hotspot, or put both phones on the same Wi-Fi, and open **Backseat Remote**. Android remembers the hotspot, so on later trips the phone joins by itself.
+Join the player to the parent's phone's hotspot (an iPhone's, or an Android remote's own), or put both phones on the same Wi-Fi, and open **Backseat Remote**. Android remembers the hotspot, so on later trips the player joins by itself.
 
-### 5. Pair for Bluetooth (once per iPhone)
+### 5. Pair for Bluetooth (once per remote phone)
 
 1. Turn Bluetooth on on both phones. On the player, the setup row **Bluetooth** must be done.
 2. Open **Backseat Remote**. When it sees the player over Bluetooth but is not yet one of its remotes, and has no Wi-Fi connection, it says **Pair this phone**.
@@ -132,7 +143,7 @@ Join the Android phone to the iPhone's hotspot, or put both phones on the same W
 4. The remote says **Pairing…** and both phones show the system's pairing request. Accept it on both.
 5. That is all: from then on the remote connects over Bluetooth by itself whenever Wi-Fi is not there.
 
-Pairing works while the remote is connected over Wi-Fi too. **Forget Bluetooth remotes** in parent settings removes every iPhone from the player's list; a forgotten iPhone shows **Pair this phone** again.
+Pairing works while the remote is connected over Wi-Fi too. **Forget Bluetooth remotes** in parent settings removes every remote phone from the player's list; a forgotten phone shows **Pair this phone** again.
 
 ## Parent settings
 
@@ -152,16 +163,19 @@ Hold a corner of the player's screen for 3 seconds and enter the PIN. From there
 |---|---|
 | `protocol/` | Messages and constants shared by both sides (Kotlin Multiplatform) |
 | `child/` | The Android player: Jetpack Compose, Media3, CameraX, Ktor server |
-| `remote/` | The remote: Compose Multiplatform for iOS, plus a desktop build for development |
+| `remote/` | The remote: Compose Multiplatform for iOS and Android, plus a desktop build for development |
 | `iosApp/` | The XcodeGen project that wraps `remote` for the iPhone |
+| `remoteApp/` | The Android app (`:remote-android`) that wraps `remote`: one activity, the manifest and the icon |
 | `probe/` | A throwaway connection test from the start of the project, due to be removed |
 | `docs/superpowers/` | The design document, the implementation plan and the connection test results |
 
 ### Tests
 
 ```bash
-./gradlew :protocol:allTests :child:testDebugUnitTest :remote:jvmTest
+./gradlew :protocol:allTests :child:testDebugUnitTest :remote:jvmTest :remote:testAndroidHostTest
 ```
+
+`:remote:testAndroidHostTest` runs the shared tests again on the Android build, plus the Android pieces' own. `./gradlew :remote-android:lintDebug` checks the Android app and the remote's Android code.
 
 The player's state logic, the server, discovery and the remote's screens are all tested without phones. Hotspot behaviour can only be checked on real devices.
 
@@ -176,6 +190,15 @@ adb forward tcp:8765 tcp:8765
 ```
 
 The desktop remote connects to `127.0.0.1`. In the iOS Simulator, set the `BACKSEAT_HOST` environment variable in the scheme to do the same.
+
+The Android remote runs on a second emulator, which reaches the Mac (and so the forwarded player) at `10.0.2.2`. A debug build takes the host from the `backseat.host` extra; it is then the only host tried, and neither Bonjour nor Bluetooth runs (a release build ignores the extra):
+
+```bash
+./gradlew :remote-android:installDebug   # with only the second emulator selected, e.g. ANDROID_SERIAL=emulator-5556
+adb -s emulator-5556 shell am start -S -n app.backseat.remote/.android.MainActivity --es backseat.host 10.0.2.2
+```
+
+Pin each `adb` command to the right emulator with `-s` when more than one device is attached.
 
 ### Protocol
 
@@ -208,9 +231,10 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 
 - The connection between an iPhone hotspot and a joined Android phone is confirmed on real devices. The full apps are still being tested on a real drive.
 - A second iPhone joined to the same hotspot is untested.
-- The Bluetooth link has not run on real phones yet: neither the player's side nor the remote's (simulators and emulators have no Bluetooth). Everything above the radio is tested without phones.
+- The Bluetooth link has not run on real phones yet: neither the player's side nor the remote's, on the iPhone or on Android (simulators and emulators have no Bluetooth). Everything above the radio is tested without phones.
+- The Android remote has run on emulators only, over Wi-Fi.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
-- There is no parent role on Android and no child role on iOS.
+- There is no child role on iOS.
 
 The design, with the reasoning behind these choices, is in [`docs/superpowers/specs/2026-12-07-backseat-design.md`](docs/superpowers/specs/2026-12-07-backseat-design.md).
 
