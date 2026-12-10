@@ -58,6 +58,7 @@ internal class Glyph private constructor(data: List<String>, val stroke: Float?)
         val List = stroked(2.2f, rrect(3.5f, 5f, 6f, 5f, 1.2f), rrect(3.5f, 14f, 6f, 5f, 1.2f), "M13 7.5h7.5M13 16.5h7.5")
         val Camera = stroked(2f, "M4 8h3l2-2.5h6L17 8h3v11H4z", circle(12f, 13f, 3.4f))
         val NoSignal = stroked(2f, "M4 9.5a12 12 0 0 1 16 0M7 13a7.5 7.5 0 0 1 10 0", circle(12f, 17f, 1.2f), "M4 4l16 16")
+        val Bluetooth = stroked(2f, "M6.5 7.5l11 9L12 21V3l5.5 4.5-11 9")
         val Back = stroked(2.6f, "M14.5 5.5L8 12l6.5 6.5")
         val Check = stroked(2.6f, "M5 12.5l4.5 4.5L19 7.5")
 

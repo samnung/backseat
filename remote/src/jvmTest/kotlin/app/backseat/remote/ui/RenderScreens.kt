@@ -12,7 +12,9 @@ import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.backseat.remote.ConnectionStatus
+import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.Transport
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
@@ -86,6 +88,22 @@ class RenderScreens {
         }
         render("main-nothing-loaded-light-375x647", 375, 647) {
             BackseatTheme(false) { MainScreen(connected(playing(videoId = null, title = null, positionMs = 0, durationMs = 0)), null, {}, {}) }
+        }
+        val overBluetooth = locked.copy(transport = Transport.Bluetooth)
+        val pair = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone)
+        val pairing = RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing)
+        for (dark in listOf(false, true)) {
+            val theme = if (dark) "dark" else "light"
+            render("main-bluetooth-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
+            render("main-pair-this-phone-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(pair, null, {}, {}) } }
+            render("main-pairing-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(pairing, null, {}, {}) } }
+        }
+        render("main-bluetooth-light-375x647", 375, 647) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
+        render("main-bluetooth-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
+        render("main-pair-this-phone-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
+        render("main-pair-this-phone-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
+        render("videos-bluetooth-light", 393, 759) {
+            BackseatTheme(false) { VideosScreen(videosState().copy(transport = Transport.Bluetooth), { null }, {}, {}) }
         }
         thumbs.close()
     }

@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +23,11 @@ import app.backseat.remote.FakeConnector
 import app.backseat.remote.FakeHostStore
 import app.backseat.remote.Haptics
 import app.backseat.remote.RemoteViewModel
+import app.backseat.remote.Transport
+import app.backseat.remote.ble.BluetoothFinder
+import app.backseat.remote.ble.FakeBleCentral
+import app.backseat.remote.ble.FakePlayer
+import app.backseat.protocol.BleRequest
 import app.backseat.remote.net.Discovery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,14 +44,14 @@ class RemoteAppTest {
         override fun tick() { ticks++ }
     }
 
-    private class Rig(hosts: List<String> = listOf("h")) {
+    private class Rig(hosts: List<String> = listOf("h"), store: FakeHostStore = FakeHostStore(), bluetooth: BluetoothFinder? = null) {
         val connector = FakeConnector().apply {
             answering = setOf(hosts.first())
             libraryResult = library("Animals" to listOf(video("a"), video("x", playable = false)))
         }
         // The view model wants one thread: the compose test sets Main to its own dispatcher.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val vm = RemoteViewModel(connector, Discovery(connector, hosts), FakeHostStore(), scope, silenceTimeoutMs = 3_600_000)
+        val vm = RemoteViewModel(connector, Discovery(connector, hosts), store, scope, silenceTimeoutMs = 3_600_000, bluetooth = bluetooth)
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
     }
@@ -183,6 +189,32 @@ class RemoteAppTest {
         assertEquals(LightColors.ground, ground())
         dark = true
         assertEquals(DarkColors.ground, ground())
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun overBluetoothTheVideosHaveNoThumbnailsAndStillPlay() = runComposeUiTest {
+        val central = FakeBleCentral()
+        val store = FakeHostStore(pairedPlayer = "p")
+        central.add(FakePlayer("p"))
+        val rig = Rig(store = store, bluetooth = BluetoothFinder(central, store))
+        rig.connector.thumbResult = pngBytes()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        waitUntil(timeoutMillis = 5_000) { central.connections.isNotEmpty() && central.connection.subscribed }
+        central.connection.state(playing()) // a Bluetooth link beside Wi-Fi
+        onNodeWithTag("btn_videos").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("thumb_image_a", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        // Wi-Fi goes: Bluetooth at once, and the list stays open, every row without a thumbnail.
+        rig.connector.answering = emptySet()
+        rig.link.close()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.transport == Transport.Bluetooth }
+        waitForIdle()
+        onNodeWithTag("video_row_a").assertExists()
+        assertEquals(0, onAllNodesWithTag("thumb_image_a", useUnmergedTree = true).fetchSemanticsNodes().size)
+        onNodeWithTag("thumb_placeholder_a", useUnmergedTree = true).assertExists()
+        onNodeWithTag("video_row_a").performClick()
+        waitUntil(timeoutMillis = 5_000) { central.connection.requests.contains(BleRequest.Cmd(Command.PlayVideo("a"))) }
+        onNodeWithTag("status_line").assertTextEquals("Bluetooth")
         rig.vm.stop(); rig.scope.cancel()
     }
 
