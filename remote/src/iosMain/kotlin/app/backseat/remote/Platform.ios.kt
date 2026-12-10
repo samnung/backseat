@@ -4,6 +4,7 @@ import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIApplication
 import platform.UIKit.UIImpactFeedbackGenerator
 import platform.UIKit.UIImpactFeedbackStyle
+import platform.Foundation.NSLog
 
 private const val LAST_HOST_KEY = "lastHost"
 private const val PAIRED_PLAYER_KEY = "pairedPlayer"
@@ -47,3 +48,11 @@ internal class IdleTimerKeepAwake : KeepAwake {
 /** The hotspot range, unless a development host override is given (simulator against an emulator). */
 internal fun discoveryHosts(override: String?): List<String> =
     if (override.isNullOrBlank()) (2..14).map { "172.20.10.$it" } else listOf(override.trim())
+
+/**
+ * Logs [text] to the device console. The text is passed as NSLog's format with every `%` escaped:
+ * NSLog's variadic arguments take no Kotlin String (passing one for `%@` crashes the app).
+ */
+internal fun iosLog(text: String) {
+    NSLog(text.replace("%", "%%"))
+}

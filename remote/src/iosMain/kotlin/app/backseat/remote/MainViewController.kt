@@ -37,7 +37,7 @@ fun MainViewController(): UIViewController {
     // The central manager itself is created when the view model first starts (that is when iOS asks
     // for Bluetooth, once). With the host override (the simulator against an emulator) there is none.
     val bluetooth = if (override.isNullOrBlank()) {
-        BluetoothFinder(CoreBluetoothCentral(), store, log = { NSLog("%@", "backseat: $it") })
+        BluetoothFinder(CoreBluetoothCentral(), store, log = { iosLog("backseat: $it") })
     } else {
         null
     }
