@@ -45,15 +45,24 @@ class MainScreenTest {
     private val portrait = Modifier.size(390.dp, 844.dp)
 
     @Test fun statusCopy() = runComposeUiTest {
+        // The header's word, and the message in the picture area (wording approved with the restyle).
+        val hint = "Is the hotspot on?\nBackseat keeps looking for the player."
         var ui by mutableStateOf(RemoteUiState(ConnectionStatus.Searching))
         setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
         onNodeWithTag("status_line").assertTextEquals("Searching…")
+        onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Not connected")
+        onNodeWithTag("status_detail", useUnmergedTree = true).assertTextEquals(hint)
         ui = RemoteUiState(ConnectionStatus.NotConnected)
-        onNodeWithTag("status_line").assertTextEquals("Not connected — is the hotspot on?")
+        onNodeWithTag("status_line").assertTextEquals("Not connected")
+        onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Not connected")
+        onNodeWithTag("status_detail", useUnmergedTree = true).assertTextEquals(hint)
         ui = RemoteUiState(ConnectionStatus.VersionMismatch)
-        onNodeWithTag("status_line").assertTextEquals("Update the app on both phones")
+        onNodeWithTag("status_line").assertTextEquals("Not connected")
+        onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Update the app on both phones")
+        onNodeWithTag("status_detail", useUnmergedTree = true).assertDoesNotExist()
         ui = connected()
-        onNodeWithTag("status_line").assertDoesNotExist()
+        onNodeWithTag("status_line").assertTextEquals("Connected")
+        onNodeWithTag("status_message").assertDoesNotExist()
     }
 
     @Test fun everyButtonSendsItsCommand() = runComposeUiTest {
@@ -196,7 +205,14 @@ class MainScreenTest {
         setContent { Box(portrait) { MainScreen(connected(playing(cameraOn = true)), jpegBytes(2, 2), {}, {}) } }
         waitUntil(timeoutMillis = 5_000) { pictureShown() }
         onNodeWithContentDescription("Camera", useUnmergedTree = true).assertExists()
-        onNodeWithText("Farm animals 03").assertDoesNotExist()
+        // The title now stays under the picture, never over it.
+        assertTitleBelowThePicture()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.assertTitleBelowThePicture() {
+        val top = onNodeWithTag("top_area").getBoundsInRoot()
+        val title = onNodeWithTag("video_title", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(title.top >= top.bottom, "title $title over the picture $top")
     }
 
     @Test fun cameraOnWithoutAFrameYetShowsTheTitleWhenThereIsNoThumbnail() = runComposeUiTest {
@@ -232,17 +248,18 @@ class MainScreenTest {
     private val iphoneSizes = listOf(
         Triple(393, 759, true), Triple(734, 372, false), Triple(375, 647, true), Triple(667, 375, false),
     )
+    /** Status, the header's word, the picture area's headline. */
     private val statuses = listOf(
-        ConnectionStatus.Searching to "Searching…",
-        ConnectionStatus.NotConnected to "Not connected — is the hotspot on?",
-        ConnectionStatus.VersionMismatch to "Update the app on both phones",
+        Triple(ConnectionStatus.Searching, "Searching…", "Not connected"),
+        Triple(ConnectionStatus.NotConnected, "Not connected", "Not connected"),
+        Triple(ConnectionStatus.VersionMismatch, "Not connected", "Update the app on both phones"),
     )
 
     /** Checks the layout; with [picture] the camera is on and a frame shown. Returns the top area's bounds. */
     private fun androidx.compose.ui.test.ComposeUiTest.assertMainLayout(
         w: Int,
         h: Int,
-        status: Pair<ConnectionStatus, String>?,
+        status: Triple<ConnectionStatus, String, String>?,
         min88: Boolean,
         picture: Boolean = false,
     ): DpRect {
@@ -265,34 +282,44 @@ class MainScreenTest {
                 if (picture && h > w) {
                     // Portrait: every row gives the picture what it can, exactly the floor.
                     assertTrue(b.height < 72.5.dp, "$tag is ${b.height} with a picture at $where")
-                } else if (picture) {
-                    // Landscape: the rows have their own column; the camera changes nothing there.
-                    val fitted = ((h - 40) / 4f).coerceIn(72f, 88f)
-                    assertEquals(fitted, b.height.value, 1f, "$tag with a picture at $where") // whole pixels
                 }
+                // Landscape: the rows have their own column; the camera changes nothing there (see
+                // withAPictureRowsGoToTheirFloorInPortraitOnlyAndNothingScrollsOnIphoneSizes).
             }
         }
         val top = onNodeWithTag("top_area").getBoundsInRoot()
         assertTrue(top.height >= 56.dp, "top area ${top.height} at $where")
-        var statusH = 0f
-        if (status != null) {
-            val box = onNodeWithTag("status_box").getBoundsInRoot()
-            val text = onNodeWithTag("status_line").getBoundsInRoot()
-            inside(box, "status_box")
-            assertTrue(text.top >= box.top && text.bottom <= box.bottom && text.left >= box.left && text.right <= box.right, "text $text outside box $box at $where")
-            val progress = onNodeWithTag("progress").getBoundsInRoot()
-            assertTrue(box.top >= progress.bottom, "status overlaps progress at $where")
-            val below = onNodeWithTag(if (w > h) "btn_videos" else "btn_back10").getBoundsInRoot()
-            assertTrue(box.bottom <= below.top, "status box ${box} overlaps the first button ${below} at $where")
-            // The text node can look "inside" while being clipped, so ask the layout itself.
+        val progress = onNodeWithTag("progress").getBoundsInRoot()
+        assertTrue(progress.top >= top.bottom, "the title and progress overlap the picture at $where")
+
+        /** The text node can look "inside" while being clipped, so ask the layout itself. */
+        fun assertShownInFull(tag: String, expected: String, box: DpRect) {
+            val text = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(text.top >= box.top && text.bottom <= box.bottom && text.left >= box.left && text.right <= box.right, "$tag $text outside $box at $where")
             val layout = mutableListOf<TextLayoutResult>()
-            onNodeWithTag("status_line").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout).also { check(it) }
+            onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout).also { check(it) }
             val result = layout.single()
-            assertEquals(status.second, result.layoutInput.text.text)
-            assertTrue(!result.hasVisualOverflow, "status text overflows at $where")
-            assertTrue(!result.isLineEllipsized(result.lineCount - 1), "status text ellipsized at $where")
-            assertTrue(result.size.height <= (box.height.value * density.density).toInt() + 1, "status text taller than its box at $where")
-            statusH = box.height.value
+            assertEquals(expected, result.layoutInput.text.text)
+            assertTrue(!result.hasVisualOverflow, "$tag overflows at $where")
+            assertTrue(!result.isLineEllipsized(result.lineCount - 1), "$tag ellipsized at $where")
+            assertTrue(result.size.height <= (box.height.value * density.density).toInt() + 1, "$tag taller than its box at $where")
+        }
+
+        // The header's status word, connected or not, above the picture.
+        val box = onNodeWithTag("status_box").getBoundsInRoot()
+        inside(box, "status_box")
+        assertTrue(box.bottom <= top.top, "status ${box} overlaps the picture ${top} at $where")
+        assertShownInFull("status_line", status?.second ?: "Connected", box)
+        if (status != null) {
+            // Not connected: the message is in the picture area, in full, and every key stays below it.
+            val message = onNodeWithTag("status_message").getBoundsInRoot()
+            assertTrue(message.top >= top.top && message.bottom <= top.bottom && message.left >= top.left && message.right <= top.right, "message $message outside the picture area $top at $where")
+            assertShownInFull("status_headline", status.third, message)
+            if (status.first != ConnectionStatus.VersionMismatch) {
+                assertShownInFull("status_detail", "Is the hotspot on?\nBackseat keeps looking for the player.", message)
+            }
+            val below = onNodeWithTag(if (w > h) "btn_videos" else "btn_back10").getBoundsInRoot()
+            assertTrue(top.bottom <= below.top, "the picture area ${top} overlaps the first button ${below} at $where")
         }
         if (picture) {
             val view = onNodeWithTag("camera_view", useUnmergedTree = true).getBoundsInRoot()
@@ -314,18 +341,27 @@ class MainScreenTest {
     @Test fun withAPictureRowsGoToTheirFloorInPortraitOnlyAndNothingScrollsOnIphoneSizes() = runComposeUiTest {
         // A picture only comes with Connected (MainScreen ignores a frame otherwise), so there is no status line.
         val pictures = mutableMapOf<Int, Pair<Float, Float>>()
+        val keys = ALL_MAIN_TAGS.filter { it.startsWith("btn_") }
         for ((w, h, _) in iphoneSizes) {
+            // Landscape: every key as high as in the same window without the camera.
+            var without = emptyList<androidx.compose.ui.unit.Dp>()
+            if (w > h) {
+                setContent { Box(Modifier.size(w.dp, h.dp)) { MainScreen(connected(playing(cameraOn = false)), null, {}, {}) } }
+                without = keys.map { onNodeWithTag(it).getBoundsInRoot().height }
+            }
             val top = assertMainLayout(w, h, status = null, min88 = false, picture = true)
+            if (w > h) assertEquals(without, keys.map { onNodeWithTag(it).getBoundsInRoot().height }, "keys with a picture at ${w}x$h")
             // The 4:3 picture fitted into the top area.
             val pw = minOf(top.width.value, top.height.value * 4 / 3)
             pictures[w] = pw to pw * 3 / 4
         }
         val (_, portraitHeight) = pictures.getValue(393)
         assertTrue(portraitHeight >= 150f, "the picture is only $portraitHeight dp high at 393x759")
-        assertEquals(279f, portraitHeight, 0.5f) // 393x759: 372 x 279 dp
-        assertEquals(201f, pictures.getValue(734).second, 0.5f) // 734x372: 268 x 201 dp
-        assertEquals(167f, pictures.getValue(375).second, 0.5f) // 375x647: 223 x 167 dp
-        assertEquals(203.25f, pictures.getValue(667).second, 1f) // 667x375: 271 x 203 dp
+        // What the restyle's header, title line and cards leave (before it: 279, 201, 167 and 203 dp).
+        assertEquals(252f, portraitHeight, 0.5f) // 393x759: 336 x 252 dp
+        assertEquals(167f, pictures.getValue(734).second, 0.5f) // 734x372: 223 x 167 dp
+        assertEquals(140f, pictures.getValue(375).second, 0.5f) // 375x647: 187 x 140 dp
+        assertEquals(170f, pictures.getValue(667).second, 1f) // 667x375: 227 x 170 dp
     }
 
     @Test fun rowsFollowCameraOnNotTheFramesSoTheyNeverJumpUnderAFinger() = runComposeUiTest {
@@ -358,8 +394,8 @@ class MainScreenTest {
         setContent { Box(portrait) { MainScreen(connected(playing(videoId = "v1", title = "Farm animals 03")), null, {}, {}, t) } }
         val withoutThumb = onNodeWithTag("top_area").getBoundsInRoot()
         waitUntil(timeoutMillis = 5_000) { thumbShown() }
-        onNodeWithTag("top_title_band", useUnmergedTree = true).assertExists()
         onNodeWithText("Farm animals 03", useUnmergedTree = true).assertExists()
+        assertTitleBelowThePicture() // under the picture now, not on a band over it
         assertEquals(Px.Red, onNodeWithTag("top_area").captureToImage().at(0.5f, 0.4f))
         assertEquals(listOf("v1"), calls)
         // The top area does not change size when the thumbnail comes in.
@@ -422,7 +458,8 @@ class MainScreenTest {
         frame = jpegBytes(argb = 0xFF0000FF.toInt())
         waitUntil(timeoutMillis = 5_000) { pictureShown() }
         assertTrue(!thumbShown())
-        onNodeWithText("Farm animals 03", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Farm animals 03", useUnmergedTree = true).assertExists()
+        assertTitleBelowThePicture() // the title stays, under the picture
         assertEquals(Px.Blue, onNodeWithTag("top_area").captureToImage().at(0.5f, 0.5f))
         t.close()
     }
@@ -444,12 +481,12 @@ class MainScreenTest {
             waitUntil(timeoutMillis = 5_000) { thumbShown() }
             val root = onNodeWithTag("root").getBoundsInRoot()
             val top = onNodeWithTag("top_area").getBoundsInRoot()
-            for (tag in ALL_MAIN_TAGS + "top_thumb" + "top_title_band") {
+            for (tag in ALL_MAIN_TAGS + "top_thumb" + "video_title") {
                 val b = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
                 assertTrue(b.top >= root.top && b.bottom <= root.bottom + 0.5.dp && b.left >= root.left && b.right <= root.right + 0.5.dp, "$tag $b outside at ${w}x$h")
             }
-            val band = onNodeWithTag("top_title_band", useUnmergedTree = true).getBoundsInRoot()
-            assertTrue(band.top >= top.top && band.bottom <= top.bottom + 0.5.dp, "title band $band outside the top area $top at ${w}x$h")
+            val title = onNodeWithTag("video_title", useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(title.top >= top.bottom, "title $title over the top area $top at ${w}x$h")
         }
         t.close()
     }

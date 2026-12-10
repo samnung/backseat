@@ -1,0 +1,127 @@
+package app.backseat.remote.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.v2.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.backseat.remote.ConnectionStatus
+import app.backseat.remote.RemoteUiState
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Path
+import org.jetbrains.skia.Surface
+import org.junit.Assume.assumeTrue
+import java.io.File
+import kotlin.test.Test
+
+/**
+ * Renders the screens to PNG files for a person to look at, at 3x. Skipped unless the environment
+ * variable `BACKSEAT_RENDERS` names the output directory, so the normal test run writes nothing:
+ *
+ *     BACKSEAT_RENDERS=/some/dir ./gradlew :remote:jvmTest --tests '*RenderScreens*'
+ */
+@OptIn(ExperimentalTestApi::class)
+class RenderScreens {
+    private val out = System.getenv("BACKSEAT_RENDERS")?.takeIf { it.isNotBlank() }?.let(::File)
+
+    private fun render(name: String, w: Int, h: Int, waitFor: List<String> = emptyList(), content: @Composable () -> Unit) {
+        val scale = 3f
+        runSkikoComposeUiTest(Size(w * scale, h * scale), Density(scale)) {
+            setContent { Box(Modifier.size(w.dp, h.dp)) { content() } }
+            for (tag in waitFor) {
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            }
+            waitForIdle()
+            val png = Image.makeFromBitmap(captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes
+            File(out, "$name.png").writeBytes(png)
+        }
+    }
+
+    @Test fun renderAll() {
+        assumeTrue("set BACKSEAT_RENDERS to render", out != null)
+        out!!.mkdirs()
+        val scene = sceneJpeg(sky = 0xFF8FCBEA.toInt(), hill = 0xFF5FA455.toInt())
+        val thumbs = Thumbs({ scene })
+        val locked = connected(playing(title = "Farm animals 03", playing = true, locked = true, volume = 4, brightness = 7, positionMs = 252_000, durationMs = 890_000))
+
+        for (dark in listOf(false, true)) {
+            val theme = if (dark) "dark" else "light"
+            render("main-portrait-$theme", 393, 759, listOf("top_thumb")) {
+                BackseatTheme(dark) { MainScreen(locked, null, {}, {}, thumbs) }
+            }
+            render("videos-$theme", 393, 759, listOf("thumb_image_v1")) {
+                BackseatTheme(dark) { VideosScreen(videosState(), { scene }, {}, {}, thumbs = thumbs) }
+            }
+        }
+        render("main-landscape-dark", 734, 372, listOf("top_thumb")) {
+            BackseatTheme(true) { MainScreen(locked, null, {}, {}, thumbs) }
+        }
+        render("main-landscape-light-667x375", 667, 375, listOf("top_thumb")) {
+            BackseatTheme(false) { MainScreen(locked, null, {}, {}, thumbs) }
+        }
+        val camera = sceneJpeg(sky = 0xFF6E7B8C.toInt(), hill = 0xFF3B4250.toInt(), width = 640, height = 480)
+        val withCamera = connected(playing(cameraOn = true, playing = true, sleeping = true, locked = true, volume = 9))
+        render("main-camera-375x647-light", 375, 647, listOf("camera_view")) {
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs) }
+        }
+        render("main-not-connected-light", 393, 759) {
+            BackseatTheme(false) { MainScreen(RemoteUiState(ConnectionStatus.Searching), null, {}, {}) }
+        }
+        render("main-version-mismatch-dark", 393, 759) {
+            BackseatTheme(true) { MainScreen(RemoteUiState(ConnectionStatus.VersionMismatch), null, {}, {}) }
+        }
+        render("main-not-connected-landscape-light-667x375", 667, 375) {
+            BackseatTheme(false) { MainScreen(RemoteUiState(ConnectionStatus.NotConnected), null, {}, {}) }
+        }
+        render("main-not-connected-light-320x700", 320, 700) {
+            BackseatTheme(false) { MainScreen(RemoteUiState(ConnectionStatus.NotConnected), null, {}, {}) }
+        }
+        render("main-nothing-loaded-light-375x647", 375, 647) {
+            BackseatTheme(false) { MainScreen(connected(playing(videoId = null, title = null, positionMs = 0, durationMs = 0)), null, {}, {}) }
+        }
+        thumbs.close()
+    }
+
+    private fun videosState() = connected(
+        playing(videoId = "v3", title = "Farm animals 03", positionMs = 252_000, durationMs = 890_000),
+        library(
+            "Animals" to listOf(
+                video("v1", "Farm animals 01").copy(durationMs = 680_000),
+                video("v2", "Farm animals 02", positionMs = 350_000).copy(durationMs = 785_000),
+                video("v3", "Farm animals 03").copy(durationMs = 890_000),
+            ),
+            "Songs" to listOf(
+                video("s1", "Wheels on the bus", section = "Songs").copy(durationMs = 192_000),
+                video("s2", "Old MacDonald", section = "Songs", playable = false),
+            ),
+        ),
+    )
+
+    /** A small landscape picture (sky, sun, two hills, a house), like the mock-ups' thumbnail. */
+    private fun sceneJpeg(sky: Int, hill: Int, width: Int = 640, height: Int = 360): ByteArray {
+        val surface = Surface.makeRasterN32Premul(width, height)
+        val c = surface.canvas
+        val fx = width / 358f
+        val fy = height / 230f
+        fun paint(argb: Int) = Paint().apply { color = argb; isAntiAlias = true }
+        c.clear(sky)
+        c.drawCircle(292 * fx, 54 * fy, 26 * fy, paint(0xFFFFE08A.toInt()))
+        fun path(d: String) = Path.makeFromSVGString(d)
+        c.save()
+        c.scale(fx, fy)
+        c.drawPath(path("M0 150 Q90 96 190 140 T358 122 V230 H0Z"), paint(0xFF7DBB6A.toInt()))
+        c.drawPath(path("M0 182 Q120 140 240 176 T358 168 V230 H0Z"), paint(hill))
+        c.drawPath(path("M70 150 V112 L98 92 L126 112 V150Z"), paint(0xFFD2553F.toInt()))
+        c.restore()
+        c.drawRect(org.jetbrains.skia.Rect.makeXYWH(90 * fx, 126 * fy, 16 * fx, 24 * fy), paint(0xFFF7F3E8.toInt()))
+        return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.JPEG)!!.bytes
+    }
+}

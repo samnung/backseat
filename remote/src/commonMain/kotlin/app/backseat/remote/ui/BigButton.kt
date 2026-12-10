@@ -1,56 +1,86 @@
 package app.backseat.remote.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val BUTTON_HEIGHT = 88.dp
 internal val BUTTON_MIN_HEIGHT = 72.dp
-internal val ButtonFill = Color(0xFF2A2A2A)
-internal val ButtonBorder = Color.White
 
+/** The solid lower edge of a key, inside its bounds: the face sinks onto it while pressed. */
+internal val KEY_EDGE = 4.dp
+
+/** What a key is: a plain one, one on a card (a darker edge), or play/pause (amber). */
+internal enum class KeyKind { Plain, OnCard, Play }
+
+@Immutable
+internal data class KeyColors(val face: Color, val edge: Color, val content: Color)
+
+/**
+ * Disabled wins over on, and on over the kind. A disabled key on a card takes the ground for its face:
+ * in dark the disabled face is the card's own colour and the key would vanish.
+ */
+internal fun BackseatColors.keyColors(kind: KeyKind, enabled: Boolean, on: Boolean): KeyColors = when {
+    !enabled && kind == KeyKind.Play -> KeyColors(offPlay, offPlayEdge, offPlayFg)
+    !enabled && kind == KeyKind.OnCard -> KeyColors(ground, offEdge, offFg)
+    !enabled -> KeyColors(offKey, offEdge, offFg)
+    on -> KeyColors(onBg, onEdge, onFg)
+    kind == KeyKind.Play -> KeyColors(Amber, playEdge, OnAmber)
+    kind == KeyKind.OnCard -> KeyColors(key, edge2, ink)
+    else -> KeyColors(key, edge, ink)
+}
+
+/** Centred text in Rubik, shrinking to fit (down to [minSize]) rather than wrapping or clipping. */
 @Composable
-internal fun Label(text: String, color: Color = Color.White, size: Float = 20f, bold: Boolean = true, modifier: Modifier = Modifier) {
+internal fun Label(
+    text: String,
+    color: Color = colors.ink,
+    size: Float = 20f,
+    weight: FontWeight = FontWeight.Bold,
+    modifier: Modifier = Modifier,
+    minSize: Float = size,
+) {
     BasicText(
         text = text,
         modifier = modifier,
-        style = TextStyle(
-            color = color,
-            fontSize = size.sp,
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-            textAlign = TextAlign.Center,
-        ),
+        style = textStyle(size, weight, color, TextAlign.Center),
+        maxLines = if (minSize < size) 1 else Int.MAX_VALUE,
+        overflow = if (minSize < size) TextOverflow.Ellipsis else TextOverflow.Clip,
+        autoSize = if (minSize < size) TextAutoSize.StepBased(minSize.sp, size.sp, 1.sp) else null,
     )
 }
 
 /**
- * A big press target. [filled] is `null` for a plain button, `true` for a state that is on (white
- * fill) and `false` for one that is off (outline only). Disabled buttons are dimmed and ignore
- * presses. [content] receives the colour to draw in.
+ * A big press target: a filled key with a solid lower edge, like a physical key, that sinks onto its
+ * edge while pressed. [on] is a state that is switched on (the inverse fill); disabled keys use the
+ * dimmed colours and ignore presses. [content] receives the colour to draw in.
  */
 @Composable
 internal fun BigButton(
@@ -58,63 +88,34 @@ internal fun BigButton(
     modifier: Modifier = Modifier,
     description: String? = null,
     enabled: Boolean = true,
-    filled: Boolean? = null,
+    on: Boolean = false,
+    kind: KeyKind = KeyKind.Plain,
+    radius: Dp = 24.dp,
+    edgeHeight: Dp = KEY_EDGE,
     onClick: () -> Unit,
     content: @Composable (Color) -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    val on = filled == true
-    val contentColor = if (on) Color.Black else Color.White
+    val c = colors.keyColors(kind, enabled, on)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = modifier
-            .alpha(if (enabled) 1f else 0.35f)
-            .background(if (on) Color.White else ButtonFill, shape)
-            .border(BorderStroke(3.dp, ButtonBorder), shape)
+            .drawBehind {
+                val edge = edgeHeight.toPx()
+                val r = CornerRadius(radius.toPx())
+                val face = Size(size.width, size.height - edge)
+                drawRoundRect(c.edge, Offset(0f, edge), face, r)
+                drawRoundRect(c.face, Offset(0f, if (pressed && enabled) edge else 0f), face, r)
+            }
             .testTag(tag)
             .semantics(mergeDescendants = true) { if (description != null) contentDescription = description }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { content(contentColor) }
-}
-
-internal enum class Glyph { Play, Pause, Previous, Next }
-
-/** Drawn icons, so nothing is bundled or downloaded. */
-@Composable
-internal fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(44.dp)) {
-        when (glyph) {
-            Glyph.Play -> triangle(color, left = size.width * 0.22f, right = size.width * 0.86f, pointsRight = true)
-            Glyph.Pause -> {
-                val w = size.width * 0.22f
-                drawRoundBar(color, size.width * 0.20f, w)
-                drawRoundBar(color, size.width * 0.58f, w)
-            }
-            Glyph.Next -> {
-                triangle(color, left = size.width * 0.10f, right = size.width * 0.70f, pointsRight = true)
-                drawRect(color, Offset(size.width * 0.74f, size.height * 0.16f), Size(size.width * 0.14f, size.height * 0.68f))
-            }
-            Glyph.Previous -> {
-                triangle(color, left = size.width * 0.30f, right = size.width * 0.90f, pointsRight = false)
-                drawRect(color, Offset(size.width * 0.12f, size.height * 0.16f), Size(size.width * 0.14f, size.height * 0.68f))
-            }
-        }
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        propagateMinConstraints = true, // a key with only a minimum height still centres its content
+    ) {
+        Box(
+            Modifier.fillMaxSize().padding(bottom = edgeHeight)
+                .graphicsLayer { translationY = if (pressed && enabled) edgeHeight.toPx() else 0f },
+            contentAlignment = Alignment.Center,
+        ) { content(c.content) }
     }
-}
-
-private fun DrawScope.drawRoundBar(color: Color, x: Float, w: Float) =
-    drawRect(color, Offset(x, size.height * 0.14f), Size(w, size.height * 0.72f))
-
-private fun DrawScope.triangle(color: Color, left: Float, right: Float, pointsRight: Boolean) {
-    val top = size.height * 0.14f
-    val bottom = size.height * 0.86f
-    val path = Path().apply {
-        if (pointsRight) {
-            moveTo(left, top); lineTo(right, size.height / 2); lineTo(left, bottom)
-        } else {
-            moveTo(right, top); lineTo(left, size.height / 2); lineTo(right, bottom)
-        }
-        close()
-    }
-    drawPath(path, color)
 }

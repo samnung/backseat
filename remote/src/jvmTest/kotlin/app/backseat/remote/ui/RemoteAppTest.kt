@@ -2,7 +2,13 @@ package app.backseat.remote.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -166,6 +172,17 @@ class RemoteAppTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("camera_view", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
         onNodeWithText("Farm animals 03").assertExists()
         assertNull(rig.vm.cameraFrame.value)
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theAppFollowsTheSystemsLightOrDarkSetting() = runComposeUiTest {
+        val rig = Rig()
+        var dark by mutableStateOf(false)
+        setContent { Box(Modifier.size(390.dp, 844.dp).testTag("root")) { RemoteApp(rig.vm, rig.haptics, dark) } }
+        fun ground() = onNodeWithTag("root").captureToImage().toPixelMap()[1, 400]
+        assertEquals(LightColors.ground, ground())
+        dark = true
+        assertEquals(DarkColors.ground, ground())
         rig.vm.stop(); rig.scope.cancel()
     }
 

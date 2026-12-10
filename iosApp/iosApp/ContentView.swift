@@ -14,6 +14,6 @@ struct ContentView: View {
         ComposeView()
             .ignoresSafeArea(.all)
             .ignoresSafeArea(.keyboard)
-            .background(Color.black)
+            .background(Color("LaunchBackground"))
     }
 }

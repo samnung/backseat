@@ -1,50 +1,66 @@
 package app.backseat.remote.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.key
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
 import app.backseat.protocol.BRIGHTNESS_MAX
 import app.backseat.protocol.Command
 import app.backseat.protocol.PlayerState
@@ -52,17 +68,38 @@ import app.backseat.protocol.SEEK_STEP_MS
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.RemoteUiState
 
+// The header's status word.
+internal const val STATUS_CONNECTED = "Connected"
 internal const val STATUS_SEARCHING = "Searching…"
-internal const val STATUS_NOT_CONNECTED = "Not connected — is the hotspot on?"
-internal const val STATUS_VERSION = "Update the app on both phones"
+internal const val STATUS_NOT_CONNECTED = "Not connected"
 
-private val GAP = 8.dp
-private val PAD = 8.dp
-private val PROGRESS_HEIGHT = 56.dp
-private const val STATUS_SP = 22f // never below 18 sp: read at a glance
-private val STATUS_PADDING = 8.dp
+// The picture area's message while not connected: a headline, and for no connection a hint under it.
+internal const val STATUS_VERSION = "Update the app on both phones"
+internal const val STATUS_HINT = "Is the hotspot on?\nBackseat keeps looking for the player."
+
+internal const val NOTHING_PLAYING = "Nothing playing"
+
+private val H_PAD = 16.dp
+private val V_PAD = 8.dp
+private val GAP = 10.dp // between the parts, top to bottom
+private val KEY_GAP = 12.dp // between keys side by side
+private val COLUMN_GAP = 16.dp // landscape: between the two columns
+private const val LEFT_SHARE = 0.42f // landscape: the picture's column
 private val MIN_TOP_AREA = 56.dp
-private const val ROWS = 5 // seek, volume, brightness, navigation, Videos
+private const val PORTRAIT_ROWS = 4 // play/seek, the cards' keys, navigation, Videos
+private const val RIGHT_ROWS = 3 // landscape: play/seek, the cards' keys, navigation
+private val HEADER_MIN = 28.dp
+private val TITLE_GAP = 8.dp
+private val BAR = 10.dp
+private val CARD_PAD = 12.dp
+private val CARD_GAP = 8.dp // label to meter
+private val METER = 10.dp
+private val METER_GAP = 10.dp // meter to keys
+private val MESSAGE_PAD = 16.dp
+private val MESSAGE_GAP = 6.dp
+private val MESSAGE_ICON = 40.dp
+private const val VOLUME_SEGMENTS_UNKNOWN = 15
+private const val MAX_SEGMENTS = 20 // above this the meter is one bar
 
 /** `m:ss`, or `h:mm:ss` from one hour. */
 internal fun formatTime(ms: Long): String {
@@ -73,16 +110,58 @@ internal fun formatTime(ms: Long): String {
     return if (h > 0) "$h:${m.toString().padStart(2, '0')}:$ss" else "$m:$ss"
 }
 
-private fun statusText(status: ConnectionStatus): String? = when (status) {
+private fun statusWord(status: ConnectionStatus): String = when (status) {
+    ConnectionStatus.Connected -> STATUS_CONNECTED
     ConnectionStatus.Searching -> STATUS_SEARCHING
-    ConnectionStatus.NotConnected -> STATUS_NOT_CONNECTED
-    ConnectionStatus.VersionMismatch -> STATUS_VERSION
+    ConnectionStatus.NotConnected, ConnectionStatus.VersionMismatch -> STATUS_NOT_CONNECTED
+}
+
+private class Message(val headline: String, val detail: String?)
+
+private fun messageFor(status: ConnectionStatus): Message? = when (status) {
     ConnectionStatus.Connected -> null
+    ConnectionStatus.Searching, ConnectionStatus.NotConnected -> Message(STATUS_NOT_CONNECTED, STATUS_HINT)
+    ConnectionStatus.VersionMismatch -> Message(STATUS_VERSION, null)
+}
+
+// Type, as in the mock-ups.
+@Composable private fun brandStyle() = textStyle(19f, FontWeight.Bold)
+@Composable private fun statusStyle() = textStyle(15f, FontWeight.Medium, colors.muted)
+@Composable private fun titleStyle() = textStyle(21f, FontWeight.Bold)
+@Composable private fun timeStyle() = textStyle(16f, FontWeight.Medium, colors.muted)
+@Composable private fun cardLabelStyle() = textStyle(16f, FontWeight.SemiBold)
+@Composable private fun headlineStyle() = textStyle(24f, FontWeight.Bold, align = TextAlign.Center)
+@Composable private fun detailStyle() = textStyle(17f, FontWeight.Medium, colors.muted, TextAlign.Center)
+
+/**
+ * Height of [text] laid out in [width] (unbounded without), in this platform's font and text size, so
+ * the layout arithmetic counts what the text really needs and nothing can be clipped.
+ */
+@Composable
+private fun rememberTextHeight(text: String, style: TextStyle, width: Dp? = null, maxLines: Int = Int.MAX_VALUE): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, style, width, maxLines, density, measurer) {
+        val constraints = if (width == null) Constraints() else Constraints(maxWidth = with(density) { width.roundToPx() }.coerceAtLeast(1))
+        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints)
+        with(density) { laidOut.size.height.toDp() }
+    }
+}
+
+/** The message's text block (headline and hint), without padding or icon. */
+@Composable
+private fun rememberMessageHeight(message: Message?, width: Dp): Dp {
+    if (message == null) return 0.dp
+    // A little narrower than the real width: a rounding there can only remove a line, never add one.
+    val textWidth = width - MESSAGE_PAD * 2 - 1.dp
+    val headline = rememberTextHeight(message.headline, headlineStyle(), textWidth)
+    val detail = message.detail?.let { rememberTextHeight(it, detailStyle(), textWidth) + MESSAGE_GAP } ?: 0.dp
+    return headline + detail
 }
 
 /**
  * The driving screen. Shows only what [ui] says; a press calls [onCommand] and nothing else changes.
- * [thumbs] supplies the current video's thumbnail for the top area (none without it).
+ * [thumbs] supplies the current video's thumbnail for the picture area (none without it).
  */
 @Composable
 fun MainScreen(
@@ -94,242 +173,364 @@ fun MainScreen(
 ) {
     val connected = ui.status == ConnectionStatus.Connected
     val player = ui.player.takeIf { connected }
-    val status = statusText(ui.status)
+    val message = messageFor(ui.status)
     // Only with the camera on: a frame the view model has not cleared yet never outlives what the Android reports.
     val cameraOn = player?.cameraOn == true
     val frame = cameraFrame.takeIf { cameraOn }
+    val c = colors
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.ground).windowInsetsPadding(WindowInsets.safeDrawing)) {
         val landscape = maxWidth > maxHeight
-        // The status box is as tall as its text needs where it really goes (one or two lines, whatever the
-        // font), so the layout arithmetic below counts the true height and nothing can be clipped.
-        val statusWidth = if (landscape) (maxWidth - PAD * 3) / 2 else maxWidth - PAD * 2
-        val statusHeight = if (status != null) rememberStatusHeight(status, statusWidth) else 0.dp
-        val statusExtra = if (status != null) statusHeight + GAP else 0.dp
+        // The parts whose height comes from their text are measured, so the arithmetic below is exact.
+        val headerHeight = max(HEADER_MIN, max(rememberTextHeight("Ag", brandStyle(), maxLines = 1), rememberTextHeight("Ag", statusStyle(), maxLines = 1)))
+        val titleHeight = max(rememberTextHeight("Ag", titleStyle(), maxLines = 1), rememberTextHeight("Ag", timeStyle(), maxLines = 1)) + TITLE_GAP + BAR
+        val labelHeight = max(20.dp, rememberTextHeight("Ag", cardLabelStyle(), maxLines = 1))
+        val cardExtra = CARD_PAD * 2 + labelHeight + CARD_GAP + METER + METER_GAP // a card is this and its keys
+        val pictureWidth = if (landscape) (maxWidth - H_PAD * 2 - COLUMN_GAP) * LEFT_SHARE else maxWidth - H_PAD * 2
+        val messageHeight = rememberMessageHeight(message, pictureWidth)
+        val minTop = if (message != null) max(MIN_TOP_AREA, messageHeight + MESSAGE_PAD * 2) else MIN_TOP_AREA
 
-        val top: @Composable (Modifier) -> Unit = { modifier ->
-            TopAreaBox(
-                title = player?.title,
+        val header = @Composable { Header(statusWord(ui.status), connected, headerHeight) }
+        val picture: @Composable (Modifier, Dp) -> Unit = { modifier, height ->
+            PictureArea(
+                message = message,
+                // The icon only where it fits above the text; the arithmetic counts the text alone.
+                messageIcon = height >= messageHeight + MESSAGE_PAD * 2 + MESSAGE_ICON + MESSAGE_GAP,
                 videoId = player?.videoId,
                 thumbs = thumbs,
                 cameraFrame = frame,
+                cameraOn = cameraOn,
                 enabled = player != null,
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
                 modifier = modifier,
             )
         }
+        val title = @Composable { TitleBlock(player, titleHeight) }
         val videos: @Composable (Dp) -> Unit = { rowHeight ->
-            BigButton("btn_videos", Modifier.fillMaxWidth().height(rowHeight), enabled = connected, onClick = onVideos) {
-                Label("Videos", it, size = 28f)
+            BigButton("btn_videos", Modifier.fillMaxWidth().height(rowHeight), "Videos", enabled = connected, radius = 20.dp, onClick = onVideos) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlyphIcon(Glyph.List, it, 24.dp)
+                    Label("Videos", it, 19f, FontWeight.SemiBold)
+                }
             }
         }
 
         if (landscape) {
-            // Four control rows share the height; they shrink (88 -> 72 dp) rather than scroll. The camera
-            // changes nothing here: the rows have a column of their own.
-            val fit = (maxHeight - PAD * 2 - GAP * 3) / 4
+            // Picture, title and Videos on the left; the control rows have a column of their own on the
+            // right. The rows shrink (88 -> 72 dp) rather than scroll; the camera changes nothing here.
+            val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3
+            val rightFit = (maxHeight - V_PAD * 2 - GAP * (RIGHT_ROWS - 1) - cardExtra) / RIGHT_ROWS
+            val fit = min(rightFit, maxHeight - leftFixed - minTop)
             val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
             val needsScroll = fit < BUTTON_MIN_HEIGHT
+            val contentHeight = max(leftFixed + minTop + rowHeight, V_PAD * 2 + GAP * (RIGHT_ROWS - 1) + cardExtra + rowHeight * RIGHT_ROWS)
+            val topHeight = ((if (needsScroll) contentHeight else maxHeight) - leftFixed - rowHeight).coerceAtLeast(minTop)
             Row(
                 Modifier.fillMaxWidth()
                     .then(
-                        if (needsScroll) {
-                            Modifier.verticalScroll(rememberScrollState()).height(rowHeight * 4 + GAP * 3 + PAD * 2)
-                        } else Modifier.fillMaxHeight(),
+                        if (needsScroll) Modifier.verticalScroll(rememberScrollState()).height(contentHeight)
+                        else Modifier.fillMaxHeight(),
                     )
-                    .padding(PAD),
-                horizontalArrangement = Arrangement.spacedBy(PAD),
+                    .padding(horizontal = H_PAD, vertical = V_PAD),
+                horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP),
             ) {
-                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GAP)) {
-                    top(Modifier.weight(1f).heightIn(min = MIN_TOP_AREA).fillMaxWidth())
-                    ProgressBar(player?.positionMs, player?.durationMs)
-                    if (status != null) StatusLine(status, statusHeight)
+                Column(Modifier.weight(LEFT_SHARE).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                    header()
+                    picture(Modifier.weight(1f).heightIn(min = minTop).fillMaxWidth(), topHeight)
+                    title()
                     videos(rowHeight)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(GAP)) {
-                    Controls(player, onCommand, rowHeight)
+                Column(Modifier.weight(1f - LEFT_SHARE).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Controls(player, onCommand, rowHeight, labelHeight)
                 }
             }
         } else {
-            // Five rows (four of controls, Videos) share what the progress bar and status leave, keeping
-            // MIN_TOP_AREA for the top area; they shrink (88 -> 72 dp) rather than scroll.
-            val fixed = PAD * 2 + PROGRESS_HEIGHT + GAP * 6 + statusExtra + MIN_TOP_AREA
-            val fit = (maxHeight - fixed) / ROWS
+            // Four rows of keys share what the other parts leave, keeping at least minTop for the picture
+            // (and the message in it); they shrink (88 -> 72 dp) rather than scroll.
+            val fixed = V_PAD * 2 + headerHeight + titleHeight + cardExtra + GAP * 6
+            val fit = (maxHeight - fixed - minTop) / PORTRAIT_ROWS
             // With the camera on (as the Android reports it, not whether a frame is in), the rows give the
             // picture all they can: their floor. Following the frames would make them jump at every stall.
             val rowHeight = if (cameraOn) BUTTON_MIN_HEIGHT else fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
             val needsScroll = fit < BUTTON_MIN_HEIGHT
-            val topHeight: Dp = maxHeight - (fixed - MIN_TOP_AREA) - rowHeight * ROWS
+            val topHeight = (maxHeight - fixed - rowHeight * PORTRAIT_ROWS).coerceAtLeast(minTop)
             Column(
                 Modifier.fillMaxSize().then(if (needsScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                    .padding(PAD),
+                    .padding(horizontal = H_PAD, vertical = V_PAD),
                 verticalArrangement = Arrangement.spacedBy(GAP),
             ) {
-                top(Modifier.fillMaxWidth().height(topHeight.coerceAtLeast(MIN_TOP_AREA)))
-                ProgressBar(player?.positionMs, player?.durationMs)
-                if (status != null) StatusLine(status, statusHeight)
-                Controls(player, onCommand, rowHeight)
+                header()
+                picture(Modifier.fillMaxWidth().height(topHeight), topHeight)
+                title()
+                Controls(player, onCommand, rowHeight, labelHeight)
                 videos(rowHeight)
             }
         }
     }
 }
 
-/** Four rows of controls (seek, volume, brightness, navigation); emitted into the caller's column. */
+/** Logo mark and name; the connection's dot and word on the right, never cut short. */
 @Composable
-private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit, rowHeight: Dp) {
+private fun Header(status: String, connected: Boolean, height: Dp) {
+    val c = colors
+    Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LogoMark(22.dp)
+            BasicText("Backseat", style = brandStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(Modifier.testTag("status_box"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(10.dp).background(if (connected) c.ok else c.warn, CircleShape))
+            // One line at its own width: it is measured before the name, which gives way if room runs out.
+            BasicText(status, Modifier.width(IntrinsicSize.Max).testTag("status_line"), style = statusStyle(), softWrap = false, maxLines = 1)
+        }
+    }
+}
+
+/** Three rows of controls (play/seek, the volume and light cards, navigation); emitted into the caller's column. */
+@Composable
+private fun Controls(player: PlayerState?, onCommand: (Command) -> Unit, rowHeight: Dp, labelHeight: Dp) {
     val enabled = player != null
     val loaded = player?.videoId != null
-    val gap = Arrangement.spacedBy(GAP)
+    val gap = Arrangement.spacedBy(KEY_GAP)
 
     Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
         BigButton("btn_back10", Modifier.weight(1f).fillMaxHeight(), "Back 10 seconds", enabled && loaded,
-            onClick = { onCommand(Command.SeekBy(-SEEK_STEP_MS)) }) { Label("−10", it, 28f) }
+            onClick = { onCommand(Command.SeekBy(-SEEK_STEP_MS)) }) { Label("−10", it, 28f, minSize = 18f) }
         // With nothing loaded too: the Android then resumes the last video (spec 6.5).
-        BigButton("btn_playpause", Modifier.weight(1.4f).fillMaxHeight(), if (player?.playing == true) "Pause" else "Play",
-            enabled, onClick = { onCommand(Command.TogglePlay) }) {
-            GlyphIcon(if (player?.playing == true) Glyph.Pause else Glyph.Play, it)
+        val playing = player?.playing == true
+        BigButton("btn_playpause", Modifier.weight(1.5f).fillMaxHeight(), if (playing) "Pause" else "Play",
+            enabled, kind = KeyKind.Play, onClick = { onCommand(Command.TogglePlay) }) {
+            GlyphIcon(if (playing) Glyph.Pause else Glyph.Play, it, 44.dp)
         }
         BigButton("btn_fwd10", Modifier.weight(1f).fillMaxHeight(), "Forward 10 seconds", enabled && loaded,
-            onClick = { onCommand(Command.SeekBy(SEEK_STEP_MS)) }) { Label("+10", it, 28f) }
+            onClick = { onCommand(Command.SeekBy(SEEK_STEP_MS)) }) { Label("+10", it, 28f, minSize = 18f) }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
+        val volumeMax = player?.volumeMax?.takeIf { it > 0 }
+        LevelCard(
+            "vol", "Volume", Glyph.Volume, enabled, player?.volume, volumeMax, volumeMax ?: VOLUME_SEGMENTS_UNKNOWN,
+            rowHeight, labelHeight,
+            down = { onCommand(Command.VolumeStep(-1)) }, up = { onCommand(Command.VolumeStep(1)) },
+        )
+        LevelCard(
+            "bright", "Light", Glyph.Sun, enabled, player?.brightness, BRIGHTNESS_MAX, BRIGHTNESS_MAX,
+            rowHeight, labelHeight,
+            down = { onCommand(Command.BrightnessStep(-1)) }, up = { onCommand(Command.BrightnessStep(1)) },
+        )
     }
     Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
-        StepRow("vol", "Vol", enabled, player?.let { "${it.volume} / ${it.volumeMax}" },
-            down = { onCommand(Command.VolumeStep(-1)) }, up = { onCommand(Command.VolumeStep(1)) })
-    }
-    Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
-        StepRow("bright", "Light", enabled, player?.let { "${it.brightness} / $BRIGHTNESS_MAX" },
-            down = { onCommand(Command.BrightnessStep(-1)) }, up = { onCommand(Command.BrightnessStep(1)) })
-    }
-    Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = gap) {
-        BigButton("btn_prev", Modifier.weight(1f).fillMaxHeight(), "Previous video", enabled && loaded,
-            onClick = { onCommand(Command.Previous) }) { GlyphIcon(Glyph.Previous, it) }
-        BigButton("btn_next", Modifier.weight(1f).fillMaxHeight(), "Next video", enabled && loaded,
-            onClick = { onCommand(Command.Next) }) { GlyphIcon(Glyph.Next, it) }
+        BigButton("btn_prev", Modifier.weight(1f).fillMaxHeight(), "Previous video", enabled && loaded, radius = 22.dp,
+            onClick = { onCommand(Command.Previous) }) { GlyphIcon(Glyph.Previous, it, 32.dp) }
+        BigButton("btn_next", Modifier.weight(1f).fillMaxHeight(), "Next video", enabled && loaded, radius = 22.dp,
+            onClick = { onCommand(Command.Next) }) { GlyphIcon(Glyph.Next, it, 32.dp) }
         val locked = player?.locked == true
         // Off while sleeping: Sleep holds the lock and restores the one from before, so a press could
         // only change what is restored, with nothing to show for it.
-        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled && !player.sleeping, filled = locked,
-            onClick = { player?.let { onCommand(Command.SetLock(!it.locked)) } }) { Label("Lock", it) }
+        BigButton("btn_lock", Modifier.weight(1f).fillMaxHeight(), if (locked) "Lock on" else "Lock off", enabled && !player.sleeping,
+            on = locked, radius = 22.dp, onClick = { player?.let { onCommand(Command.SetLock(!it.locked)) } }) {
+            IconWord(Glyph.Lock, if (locked) "Locked" else "Lock", it)
+        }
         val sleeping = player?.sleeping == true
-        BigButton("btn_sleep", Modifier.weight(1f).fillMaxHeight(), if (sleeping) "Sleep on" else "Sleep off", enabled, filled = sleeping,
-            onClick = { player?.let { onCommand(Command.SetSleep(!it.sleeping)) } }) { Label("Sleep", it) }
+        BigButton("btn_sleep", Modifier.weight(1f).fillMaxHeight(), if (sleeping) "Sleep on" else "Sleep off", enabled,
+            on = sleeping, radius = 22.dp, onClick = { player?.let { onCommand(Command.SetSleep(!it.sleeping)) } }) {
+            IconWord(Glyph.Moon, if (sleeping) "Sleeping" else "Sleep", it)
+        }
     }
 }
 
-/** `[ − ]  7 / 15  [ + ]` with the level between the pair; a dash when there is no level. */
 @Composable
-private fun RowScope.StepRow(
+private fun IconWord(glyph: Glyph, word: String, color: Color) {
+    Column(Modifier.padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        GlyphIcon(glyph, color, 24.dp)
+        Label(word, color, 15f, FontWeight.SemiBold, minSize = 10f)
+    }
+}
+
+/**
+ * A card with its label, level (`7 / 15`, a dash when there is none), a segment meter and the − / + keys,
+ * which are as tall as the other rows of keys.
+ */
+@Composable
+private fun RowScope.LevelCard(
     key: String,
     name: String,
+    icon: Glyph,
     enabled: Boolean,
-    level: String?,
+    level: Int?,
+    max: Int?,
+    segments: Int,
+    rowHeight: Dp,
+    labelHeight: Dp,
     down: () -> Unit,
     up: () -> Unit,
 ) {
-    BigButton("btn_${key}_down", Modifier.weight(1f).fillMaxHeight(), "$name down", enabled, onClick = down) { Label("−", it, 40f) }
-    Box(Modifier.weight(1.3f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-        Column(Modifier.testTag("level_$key").semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-            Label(name, Color.White, 20f, bold = false)
-            Label(level ?: "–", Color.White, 32f)
+    val c = colors
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(c.card).padding(CARD_PAD),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(labelHeight).testTag("level_$key").semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlyphIcon(icon, c.ink, 20.dp)
+            Spacer(Modifier.width(6.dp))
+            BasicText(
+                name, Modifier.weight(1f), style = cardLabelStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(11.sp, 16.sp, 1.sp),
+            )
+            val value = if (level != null && max != null) "$level / $max" else "–"
+            BasicText(value, Modifier.padding(start = 4.dp), style = cardLabelStyle(), maxLines = 1)
+        }
+        Spacer(Modifier.height(CARD_GAP))
+        Meter(if (enabled) level ?: 0 else 0, segments)
+        Spacer(Modifier.height(METER_GAP))
+        Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BigButton("btn_${key}_down", Modifier.weight(1f).fillMaxHeight(), "$name down", enabled, kind = KeyKind.OnCard,
+                radius = 18.dp, onClick = down) { GlyphIcon(Glyph.Minus, it, 26.dp) }
+            BigButton("btn_${key}_up", Modifier.weight(1f).fillMaxHeight(), "$name up", enabled, kind = KeyKind.OnCard,
+                radius = 18.dp, onClick = up) { GlyphIcon(Glyph.Plus, it, 26.dp) }
         }
     }
-    BigButton("btn_${key}_up", Modifier.weight(1f).fillMaxHeight(), "$name up", enabled, onClick = up) { Label("+", it, 40f) }
 }
 
+/** [filled] of [segments] lit; with very many steps one continuous bar instead. */
 @Composable
-private fun TopAreaBox(
-    title: String?,
+private fun Meter(filled: Int, segments: Int) {
+    val c = colors
+    Canvas(Modifier.fillMaxWidth().height(METER)) {
+        val r = CornerRadius(3.dp.toPx())
+        if (segments in 1..MAX_SEGMENTS) {
+            val gap = 3.dp.toPx()
+            val w = (size.width - gap * (segments - 1)) / segments
+            for (i in 0 until segments) {
+                drawRoundRect(if (i < filled) c.segOn else c.segOff, Offset(i * (w + gap), 0f), Size(w, size.height), r)
+            }
+        } else {
+            drawRoundRect(c.segOff, cornerRadius = r)
+            val f = if (segments > 0) (filled.toFloat() / segments).coerceIn(0f, 1f) else 0f
+            if (f > 0f) drawRoundRect(c.segOn, size = Size(size.width * f, size.height), cornerRadius = r)
+        }
+    }
+}
+
+/**
+ * The camera picture, the video's thumbnail, or (not connected) the message. A tap anywhere turns the
+ * camera on or off; the Camera chip in the corner does the same, visibly.
+ */
+@Composable
+private fun PictureArea(
+    message: Message?,
+    messageIcon: Boolean,
     videoId: String?,
     thumbs: Thumbs?,
     cameraFrame: ByteArray?,
+    cameraOn: Boolean,
     enabled: Boolean,
     onTap: () -> Unit,
     modifier: Modifier,
 ) {
+    val c = colors
     // Keyed by the video: a new video starts without a picture, never with the previous one's.
     val thumb = if (thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
     Box(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1C1C1C))
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (message != null) c.card else c.media)
             .testTag("top_area")
             .clickable(enabled = enabled, role = Role.Button, onClick = onTap), // over any picture too
         contentAlignment = Alignment.Center,
     ) {
-        val video = @Composable { VideoCard(title, thumb) }
-        // Until the first frame has decoded, the video's thumbnail and title stay.
-        if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
-    }
-}
-
-/** The thumbnail fitted and centred, the title on a dark band along its bottom; without one, the title centred. */
-@Composable
-private fun VideoCard(title: String?, thumb: ImageBitmap?) {
-    if (thumb == null) {
-        Label(title ?: "Nothing playing", Color.White, 28f, modifier = Modifier.padding(16.dp))
-        return
-    }
-    Box(Modifier.fillMaxSize()) {
-        Image(thumb, contentDescription = null, Modifier.fillMaxSize().testTag("top_thumb"), contentScale = ContentScale.Fit)
-        if (title != null) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000))
-                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("top_title_band"),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    title,
-                    style = TextStyle(color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        if (message != null) {
+            StatusMessage(message, messageIcon)
+        } else {
+            val video = @Composable { VideoPicture(thumb) }
+            // Until the first frame has decoded, the video's thumbnail stays.
+            if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
+            if (enabled) CameraChip(cameraOn, onTap, Modifier.align(Alignment.TopEnd).padding(12.dp))
         }
     }
 }
 
+/** The thumbnail filling the area (centred, the overflow cut off, as the mock-ups); without one, the logo mark, faint. */
 @Composable
-private fun ProgressBar(positionMs: Long?, durationMs: Long?) {
+private fun VideoPicture(thumb: ImageBitmap?) {
+    if (thumb == null) {
+        LogoMark(48.dp, Modifier.alpha(0.35f))
+    } else {
+        Image(thumb, contentDescription = null, Modifier.fillMaxSize().testTag("top_thumb"), contentScale = ContentScale.Crop)
+    }
+}
+
+/** Shows whether the camera is on (the inverse fill), as the Android reports it; a press toggles it. */
+@Composable
+private fun CameraChip(on: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val c = colors
+    val fg = if (on) c.onFg else c.chipFg
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (on) (if (pressed) c.onEdge else c.onBg) else (if (pressed) c.edge else c.chipBg))
+            .testTag("btn_camera")
+            .semantics(mergeDescendants = true) { contentDescription = if (on) "Camera on" else "Camera off" }
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        GlyphIcon(Glyph.Camera, fg, 22.dp)
+        BasicText("Camera", style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
+    }
+}
+
+@Composable
+private fun StatusMessage(message: Message, icon: Boolean) {
+    val c = colors
+    Column(
+        Modifier.fillMaxWidth().padding(MESSAGE_PAD).testTag("status_message").semantics(mergeDescendants = true) {},
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MESSAGE_GAP),
+    ) {
+        if (icon) GlyphIcon(Glyph.NoSignal, c.warn, MESSAGE_ICON)
+        BasicText(message.headline, Modifier.fillMaxWidth().testTag("status_headline"), style = headlineStyle())
+        if (message.detail != null) BasicText(message.detail, Modifier.fillMaxWidth().testTag("status_detail"), style = detailStyle())
+    }
+}
+
+/** The title with elapsed / total time, and the progress bar, under the picture. */
+@Composable
+private fun TitleBlock(player: PlayerState?, height: Dp) {
+    val c = colors
+    val positionMs = player?.positionMs
+    val durationMs = player?.durationMs
     val fraction: Float
-    val text: String
+    val time: String
     if (positionMs != null && durationMs != null && durationMs > 0) {
         fraction = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-        text = "${formatTime(positionMs)} / ${formatTime(durationMs)}"
+        time = "${formatTime(positionMs)} / ${formatTime(durationMs)}"
     } else {
         fraction = 0f
-        text = "–"
+        time = "–:–– / –:––"
     }
-    Row(
-        Modifier.fillMaxWidth().height(PROGRESS_HEIGHT).testTag("progress").semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val title = player?.title
+    Column(
+        Modifier.fillMaxWidth().height(height).padding(horizontal = 2.dp).testTag("progress").semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(TITLE_GAP),
     ) {
-        Box(Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF444444))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Color.White))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BasicText(
+                title ?: NOTHING_PLAYING,
+                Modifier.weight(1f).alignByBaseline().testTag("video_title"),
+                style = textStyle(21f, FontWeight.Bold, if (title != null) c.ink else c.muted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            BasicText(time, Modifier.alignByBaseline(), style = timeStyle(), maxLines = 1)
         }
-        Label(text, Color.White, 22f)
-    }
-}
-
-private val statusStyle
-    get() = TextStyle(fontSize = STATUS_SP.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-
-/** Height of [text] laid out in [width] at the status size, plus padding, in this platform's font. */
-@Composable
-private fun rememberStatusHeight(text: String, width: Dp): Dp {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    return remember(text, width, density, measurer) {
-        val px = with(density) { width.roundToPx() }
-        val laidOut = measurer.measure(text, statusStyle, constraints = Constraints(maxWidth = px))
-        with(density) { laidOut.size.height.toDp() } + STATUS_PADDING
-    }
-}
-
-@Composable
-private fun StatusLine(text: String, height: Dp) {
-    Box(Modifier.fillMaxWidth().height(height).testTag("status_box"), contentAlignment = Alignment.Center) {
-        Label(text, Color(0xFFFFD54F), STATUS_SP, modifier = Modifier.fillMaxWidth().testTag("status_line"))
+        Box(Modifier.fillMaxWidth().height(BAR).clip(RoundedCornerShape(BAR / 2)).background(c.track)) {
+            if (fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(RoundedCornerShape(BAR / 2)).background(c.ink))
+        }
     }
 }

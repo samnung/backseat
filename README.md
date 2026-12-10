@@ -9,9 +9,10 @@
 Backseat turns a spare Android phone into a locked-down video player for a small child, and an iPhone into its remote control. The two phones talk directly over local Wi-Fi, such as the iPhone's personal hotspot. It needs no internet, no account and no server.
 
 <p align="center">
-  <img src="docs/images/remote-camera.png" width="300" alt="The Backseat remote on an iPhone: the camera picture at the top, then large buttons for seeking, play and pause, volume, brightness, previous and next, Lock, Sleep and Videos">
+  <img src="docs/images/remote-light.png" width="280" alt="The Backseat remote in light mode: the video's picture with a Camera button, its title and progress, then large keys for seeking, play and pause, volume, brightness, previous and next, Lock, Sleep and Videos">
+  <img src="docs/images/remote-dark.png" width="280" alt="The same screen in dark mode">
 </p>
-<p align="center"><sub>The remote, with the player's camera on. The picture here is the Android emulator's test scene.</sub></p>
+<p align="center"><sub>The remote in light and dark; it follows the phone's setting. The picture is a placeholder drawing.</sub></p>
 
 ## Why
 
@@ -196,3 +197,5 @@ The design, with the reasoning behind these choices, is in [`docs/superpowers/sp
 ## License
 
 Backseat is released under the [MIT License](LICENSE).
+
+The remote bundles the [Rubik](https://github.com/googlefonts/rubik) font (weights 500, 600 and 700, made from the variable font in [google/fonts](https://github.com/google/fonts/tree/main/ofl/rubik)), which is licensed under the SIL Open Font License 1.1; see [`remote/src/commonMain/composeResources/font/OFL.txt`](remote/src/commonMain/composeResources/font/OFL.txt).
