@@ -334,6 +334,10 @@ not assume Wi-Fi. B's own design is written only if the test calls for it.
 - No encryption or login on the link; the hotspot's password is the boundary.
 - Messages carry a version number, so a remote and an Android app that are out
   of step can say so instead of misbehaving.
+- The state also carries the player phone's battery (`batteryPercent`, null
+  when unknown, and `charging`, meaning plugged in), which the remote shows in
+  its header. Both fields have defaults, so they came without a version bump:
+  an older remote ignores them and a state from an older player has none.
 
 ## 9. Tools — approaches considered
 

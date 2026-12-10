@@ -37,6 +37,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Built for a dashboard mount.** Large buttons, no thin sliders, a haptic tick on every press. The main screen never scrolls, in portrait or landscape.
 - **No setup per trip.** Open the app and it finds the player by itself, usually in about a second.
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
+- **The player's battery.** How much charge the child's phone has left and whether it is plugged in, next to the connection's status; in the warning colour at 20 % or less while it is not charging.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Bluetooth when there is no Wi-Fi.** A remote paired once with the player connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture and thumbnails need Wi-Fi.
@@ -214,7 +215,7 @@ The player listens on port `8765`:
 | `WS /control` | Commands in, full player state out |
 | `WS /camera` | Camera frames, one JPEG of at most 64 KB per message |
 
-Commands and state are small JSON messages, defined in [`protocol/`](protocol/src/commonMain/kotlin/app/backseat/protocol). Every state message carries a protocol version. When the two apps are out of step, the remote says "Update the app on both phones" instead of misbehaving.
+Commands and state are small JSON messages, defined in [`protocol/`](protocol/src/commonMain/kotlin/app/backseat/protocol). The state holds the video, playback, volume, brightness, lock, Sleep and camera, and the player phone's battery (`batteryPercent`, null when unknown, and `charging`). Every state message carries a protocol version. When the two apps are out of step, the remote says "Update the app on both phones" instead of misbehaving.
 
 ## Security and privacy
 
