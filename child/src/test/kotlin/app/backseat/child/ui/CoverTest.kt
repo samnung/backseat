@@ -15,6 +15,7 @@ class CoverTest {
         overlayPermission = true,
         isHomeApp = true,
         batteryUnrestricted = true,
+        bluetoothPermission = true,
     )
     private val incomplete = done.copy(cameraPermission = false)
 
@@ -28,6 +29,7 @@ class CoverTest {
         done.copy(overlayPermission = false),
         done.copy(isHomeApp = false),
         done.copy(batteryUnrestricted = false),
+        done.copy(bluetoothPermission = false),
     )
 
     private fun cover(

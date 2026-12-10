@@ -41,6 +41,8 @@
     <string name="setup_home_why">Starts this app when the phone starts</string>
     <string name="setup_battery">Battery</string>
     <string name="setup_battery_why">Keeps the remote connected while the screen is off</string>
+    <string name="setup_bluetooth">Bluetooth</string>
+    <string name="setup_bluetooth_why">Lets the remote work without Wi-Fi</string>
     <string name="settings_title">Parent settings</string>
     <string name="settings_close">Close</string>
     <string name="settings_change_pin">Change PIN</string>
@@ -49,6 +51,13 @@
     <string name="settings_side_margin">Side margin</string>
     <string name="settings_side_margin_value">%1$d dp</string>
     <string name="settings_setup_missing">Not set up any more: %1$s. Run setup again to fix it.</string>
+    <string name="settings_bluetooth_add">Add a Bluetooth remote</string>
+    <string name="settings_bluetooth_adding">Adding a remote, time left: %1$d:%2$02d</string>
+    <string name="settings_bluetooth_how">Open Backseat Remote on the other phone and accept pairing on both</string>
+    <string name="settings_bluetooth_stop">Stop</string>
+    <string name="settings_bluetooth_count">Bluetooth remotes: %1$d</string>
+    <string name="settings_bluetooth_forget">Forget Bluetooth remotes</string>
+    <string name="settings_bluetooth_turn_on">Turn on Bluetooth</string>
     <string name="settings_run_setup">Run setup again</string>
     <string name="settings_change_home">Change home app</string>
     <string name="settings_android">Open Android settings</string>

@@ -14,6 +14,7 @@ class SetupStatusTest {
         overlayPermission = true,
         isHomeApp = true,
         batteryUnrestricted = true,
+        bluetoothPermission = true,
     )
 
     @Test fun completeWhenAllAreDone() {
@@ -29,6 +30,7 @@ class SetupStatusTest {
             all.copy(overlayPermission = false),
             all.copy(isHomeApp = false),
             all.copy(batteryUnrestricted = false),
+            all.copy(bluetoothPermission = false),
         )
         missingOne.forEachIndexed { i, status ->
             assertFalse(status.toString(), status.complete)
@@ -38,7 +40,7 @@ class SetupStatusTest {
     }
 
     @Test fun noneDoneIsIncomplete() {
-        val none = SetupStatus(false, false, false, false, false, false)
+        val none = SetupStatus(false, false, false, false, false, false, false)
         assertFalse(none.complete)
         assertTrue(SetupItem.entries.none(none::isDone))
     }
@@ -61,6 +63,7 @@ class SetupStatusTest {
                 overlayPermission = item != SetupItem.Overlay,
                 isHomeApp = item != SetupItem.Home,
                 batteryUnrestricted = item != SetupItem.Battery,
+                bluetoothPermission = item != SetupItem.Bluetooth,
             )
             assertTrue(item.name, missing.needsSetup(completedOnce = false))
         }
@@ -69,9 +72,21 @@ class SetupStatusTest {
     @Test fun onceCompletedOnlyThePinAndTheVideoPermissionNeedSetup() {
         assertTrue(all.copy(pinSet = false).needsSetup(completedOnce = true))
         assertTrue(all.copy(videoPermission = false).needsSetup(completedOnce = true))
-        val lostTheRest = all.copy(cameraPermission = false, overlayPermission = false, isHomeApp = false, batteryUnrestricted = false)
+        val lostTheRest = all.copy(
+            cameraPermission = false,
+            overlayPermission = false,
+            isHomeApp = false,
+            batteryUnrestricted = false,
+            bluetoothPermission = false,
+        )
         assertFalse(lostTheRest.needsSetup(completedOnce = true))
         assertFalse(all.needsSetup(completedOnce = true))
+    }
+
+    @Test fun losingBluetoothLaterLeavesTheVideos() {
+        // Like the camera: a remote that cannot use Bluetooth must not take the library from the child.
+        assertFalse(all.copy(bluetoothPermission = false).needsSetup(completedOnce = true))
+        assertEquals(listOf(SetupItem.Bluetooth), all.copy(bluetoothPermission = false).missing)
     }
 
     @Test fun completedOnceIsRememberedFromTheFirstCompleteStatus() {
@@ -82,7 +97,10 @@ class SetupStatusTest {
 
     @Test fun rowsAreInSetupOrder() {
         assertEquals(
-            listOf(SetupItem.Pin, SetupItem.Videos, SetupItem.Camera, SetupItem.Overlay, SetupItem.Home, SetupItem.Battery),
+            listOf(
+                SetupItem.Pin, SetupItem.Videos, SetupItem.Camera, SetupItem.Overlay, SetupItem.Home, SetupItem.Battery,
+                SetupItem.Bluetooth,
+            ),
             SetupItem.entries,
         )
     }

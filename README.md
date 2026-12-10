@@ -96,6 +96,7 @@ Open **Backseat**. The setup screen lists what it needs, each with a button that
 | Display over other apps | Brings the app back if the child leaves it |
 | Home app | Starts the app when the phone starts |
 | Battery | Keeps the remote connected while the screen is off |
+| Bluetooth | Lets the remote work without Wi-Fi (the remote's side is still to come) |
 
 Restart the phone once after setup. The phone should have no lock-screen PIN or pattern, or it will stop at the lock screen after a restart.
 
@@ -124,6 +125,7 @@ Hold a corner of the player's screen for 3 seconds and enter the PIN. From there
 - change the PIN;
 - choose the front or back camera;
 - set the side margin, which keeps the controls clear of a holder's straps or clips;
+- add a Bluetooth remote, or forget the ones added;
 - run setup again, change the home app, or open Android's settings.
 
 ## Development

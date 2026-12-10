@@ -17,12 +17,15 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.media3.exoplayer.ExoPlayer
+import app.backseat.child.ble.AndroidBlePort
+import app.backseat.child.ble.BleLink
 import app.backseat.child.camera.CameraStreamer
 import app.backseat.child.core.CarController
 import app.backseat.child.core.StateStore
@@ -81,11 +84,18 @@ class PlayerService : Service() {
         /**
          * The activity is in front: the one moment the camera may be added to the foreground types
          * (never from the background). Does nothing without the camera permission, or once added.
+         * Also starts Bluetooth remotes if a permission for them was granted meanwhile.
          */
         fun appInFront() = this@PlayerService.addCameraToForeground()
 
         /** The display's rotation while the activity is in front, so the camera knows how the phone is mounted. */
         fun displayRotation(rotation: Int) = this@PlayerService.camera.displayRotationSeen(rotation)
+
+        /** Bluetooth remotes, for parent settings; null on a phone without Bluetooth LE. */
+        val bluetooth: BleLink? get() = this@PlayerService.bleLink
+
+        /** Bluetooth is on; always false without Bluetooth LE. */
+        val bluetoothOn: StateFlow<Boolean> get() = this@PlayerService.blePort?.enabled ?: NO_BLUETOOTH
     }
 
     private val binder = LocalBinder()
@@ -113,6 +123,8 @@ class PlayerService : Service() {
     private var nsd: Nsd? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var blePort: AndroidBlePort? = null
+    private var bleLink: BleLink? = null
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = rescan()
@@ -146,6 +158,7 @@ class PlayerService : Service() {
         acquireLocks()
         startServer()
         nsd = Nsd(this).also { it.start() }
+        startBluetooth()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -162,6 +175,7 @@ class PlayerService : Service() {
         // The network goes first, while the controller is still there; then cancel the scope:
         // the controller's last act is to save the position, which reads the player.
         nsd?.stop()
+        bleLink?.stop()
         runBlocking { serverJob?.cancelAndJoin() }
         server?.stop()
         scope.cancel()
@@ -198,6 +212,26 @@ class PlayerService : Service() {
                 }
                 delay(SERVER_RETRY_MS)
             }
+        }
+    }
+
+    /**
+     * Serves Bluetooth remotes next to the Wi-Fi server, on a phone with Bluetooth LE. The port waits by
+     * itself for Bluetooth to be on and for the permissions ([LocalBinder.appInFront] tries again).
+     * Nothing here can affect playback or the Wi-Fi remote: every Bluetooth call is guarded.
+     */
+    private fun startBluetooth() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return
+        val port = AndroidBlePort(this, log = { Log.i(TAG, it) })
+        // One coroutine at a time, as BleLink needs; off the main thread, which plays the video.
+        val bleScope = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1))
+        val link = BleLink(port, controller, store, bleScope, clock = SystemClock::elapsedRealtime, log = { Log.i(TAG, it) })
+        blePort = port
+        bleLink = link
+        try {
+            link.start()
+        } catch (e: Exception) {
+            Log.e(TAG, "Bluetooth remotes cannot start", e)
         }
     }
 
@@ -243,6 +277,7 @@ class PlayerService : Service() {
 
     /** See [LocalBinder.appInFront]. */
     private fun addCameraToForeground() {
+        blePort?.refresh() // a Bluetooth permission may have been granted meanwhile
         if (cameraInForeground) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         cameraInForeground = true
@@ -291,6 +326,7 @@ class PlayerService : Service() {
         const val RESCAN_DELAY_MS = 500L
         const val SERVER_RETRY_MS = 5_000L
         const val WAKE_MS = 3_000L
+        val NO_BLUETOOTH: StateFlow<Boolean> = MutableStateFlow(false)
         val VIDEOS = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
     }
 }
