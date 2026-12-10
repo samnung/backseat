@@ -2,5 +2,5 @@
   <title>Backseat</title>
   <rect width="1024" height="1024" rx="228" fill="#14171C"/>
   <path d="M309 308 L363 716 H715" fill="none" stroke="#FFC53D" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M511 334 L511 552 L701 443 Z" fill="#F7F3E8" stroke="#F7F3E8" stroke-width="36" stroke-linejoin="round"/>
+  <path d="M491 354 L491 572 L681 463 Z" fill="#F7F3E8" stroke="#F7F3E8" stroke-width="36" stroke-linejoin="round"/>
 </svg>
