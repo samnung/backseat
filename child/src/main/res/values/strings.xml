@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Car Videos</string>
+    <string name="app_name">Backseat</string>
     <string name="notification_channel">Playback</string>
     <string name="empty_library">No videos yet. Copy videos into the Movies folder.</string>
     <string name="section_root">Videos</string>

@@ -31,7 +31,7 @@ fun main() {
     val vm = RemoteViewModel(connector, Discovery(connector, listOf(host), NoServiceBrowser), MemoryHostStore(), scope)
     application {
         val state = rememberWindowState(size = DpSize(390.dp, 844.dp))
-        Window(onCloseRequest = { vm.stop(); exitApplication() }, state = state, title = "Carapp remote") {
+        Window(onCloseRequest = { vm.stop(); exitApplication() }, state = state, title = "Backseat Remote") {
             DisposableEffect(Unit) {
                 vm.start()
                 onDispose { vm.stop() }
