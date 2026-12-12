@@ -64,8 +64,9 @@ The owner chose pairing by a code, once for both links. Within that, four ways w
 1. **The system's key agreement (ECDH), the code confirmed digit by digit with commitments, then one
    app-level encrypted session on both links; system Bluetooth pairing removed.** This is how
    Bluetooth's own passkey pairing works, built here from system pieces only. The code is never sent.
-   Someone who interferes learns at most one digit per failed attempt, and a failed attempt makes the
-   code worthless (the player makes a new one), so their chance stays near one in a hundred thousand.
+   Someone who interferes can learn a digit only by making an attempt at the player fail, and a
+   failed attempt makes the code worthless (the player makes a new one), so their chance stays at one
+   in a million per code.
 2. **A password-authenticated key exchange (SRP, as AirPlay and HomeKit use), then the same session.**
    Slightly stronger on paper and the code can survive a typing mistake. But SRP is not in the system
    libraries: it needs big-number arithmetic from a third-party library in the app, which makes the
@@ -93,9 +94,9 @@ types the new one the player shows.
   your phone and enter this code.", the time left, and Cancel.
 - Pairing mode lasts 2 minutes (as the Bluetooth one does today). It ends early when one remote has
   paired, after 3 failed attempts, or on Cancel.
-- A code is good for one attempt. After a failed attempt (wrong code, or an exchange that broke off
-  after its first digit round) the screen shows a new code at once, with a short note that the last
-  one did not match.
+- A code is good for one attempt. After a failed attempt (a wrong code, or an exchange that broke off
+  after the player had revealed anything, see 7.2) the screen shows a new code at once, with a short
+  note that the last one did not match.
 - On success the screen says the remote was added and returns to parent settings.
 - **Remotes: N** opens a list: each remote with a name and the date it was added, and a way to remove
   it; **Forget all remotes** stays. These replace "Bluetooth remotes: N" and "Forget Bluetooth remotes".
@@ -112,8 +113,9 @@ While it has no pairing, or its player says it does not know it:
   player, open parent settings and tap “Add a remote”.** (today's text, without "Bluetooth").
 - A player is in reach and its pairing mode is open → the remote shows a code entry: six digits, a
   number pad, **Enter the code shown on the player**. The sixth digit starts the exchange (**Pairing…**).
-- Wrong code → **That code did not match.** / **Enter the new code shown on the player.** and the
-  entry is empty again.
+- Wrong code → **That code did not match.** / **Enter the code the player shows now.** and the
+  entry is empty again. (After a real mistake the player shows a new code; the text must not promise
+  one, because a remote cannot be sure the failure reached the real player.)
 - Pairing mode closed meanwhile (time, three failed attempts) → back to **Pair this phone**.
 - Success → the remote connects as usual.
 
@@ -135,8 +137,11 @@ remotes share one implementation and its tests.
   fresh key pairs, secure random bytes. All from the system on each platform: `javax.crypto` and
   `java.security` on the JVM and Android; CommonCrypto, the Security framework (`SecKey`) and
   `SecRandomCopyBytes` on iOS. Behind one small `expect`/`actual` interface. No other source.
-- Public keys travel as uncompressed points (65 bytes). A point the system refuses, or that is not on
-  the curve, ends the exchange.
+  On iOS the ECDH result must be the raw shared secret (`kSecKeyAlgorithmECDHKeyExchangeStandard`),
+  as the JVM's `KeyAgreement("ECDH")` gives; the X9.63 variants hash it first and would not match.
+- Public keys travel as uncompressed points (65 bytes). A point the system refuses ends the exchange;
+  on the JVM, where the system does not check on import, the code checks that the point is on the
+  curve. Key pairs are fresh for every pairing.
 - Messages are sealed with AES-256-CTR, then HMAC-SHA-256 over counter and ciphertext
   (encrypt-then-MAC), tag cut to 16 bytes, separate keys for encryption and for the MAC, separate keys
   for each direction. Not AES-GCM: CommonCrypto does not offer it to Kotlin, and this construction is
@@ -158,12 +163,15 @@ failed, or gone 5 seconds without a message.
    - the remote draws 32 random bytes `Nr`, sends the commitment
      `HMAC(key = Nr, "r" | PKr | PKp | round | digit)`;
    - the player draws `Np`, sends `HMAC(key = Np, "p" | PKp | PKr | round | digit)`;
-   - the remote sends `Nr`; the player checks the remote's commitment with its own digit, and on a
-     mismatch stops without sending `Np`;
-   - the player sends `Np`; the remote checks likewise, and on a mismatch stops.
+   - the player sends `Np`; the remote checks the player's commitment with its own digit, and on a
+     mismatch stops without sending `Nr` (it says so, so the player need not wait for the timeout);
+   - the remote sends `Nr`; the player checks likewise, and on a mismatch stops.
+   The player reveals first, always. From the moment it has sent an `Np`, anything but a complete,
+   correct exchange is a failed attempt and costs the code.
 3. Both derive, with HKDF from the ECDH secret (salt: a hash of everything sent so far; info
-   `backseat pairing v1`), the **pairing key** (32 bytes) and keys to seal the closing messages, per
-   direction.
+   `backseat pairing v1` and the six digits), the **pairing key** (32 bytes) and keys to seal the
+   closing messages, per direction. With the digits in the derivation, the closing messages only
+   verify between two sides that used the same code, whatever their state machines did.
 4. Player → remote, sealed: the player's id, and the id it gives this remote (random, 16 hex
    characters).
 5. Remote → player, sealed: the remote's name (6.1).
@@ -172,11 +180,16 @@ The player stores the remote only after message 5 verified; the remote stores th
 message 4 verified and treats a failure of 5 as "pair again". A sealed message that does not verify is
 a failed attempt.
 
+Details that matter: `Nr` and `Np` are exactly 32 bytes; the commitment is the full 32-byte HMAC, not
+shortened; round and digit are one byte each; commitments and tags are compared in constant time.
+
 Why it holds: neither side shows a digit before the other has committed to it, so whoever does not
-know the code must guess each digit before learning it (one in ten per round). The remote reveals
-first, so a device pretending to be the player learns the digit of the round in which it fails; that
-is why a code is good for one attempt only (6.1), and why the remote tells the parent to enter a new
-code after any failure.
+know the code must guess each digit before learning it (one in ten per round, one in a million for
+all six). The order of the reveals decides who can learn a digit by failing: it is the side talking
+to the real player, and the player notices that failure and throws the code away (6.1). A device
+that pretends to be the player towards a real remote learns nothing, because the remote reveals only
+after the other side has shown it knew the digit. The reverse order would be broken: such a device
+would learn one digit per try while the real player, seeing nothing, kept its code.
 
 The player's id is 16 random hex characters, made once and kept; a remote uses it to recognise its
 player among several.
@@ -255,7 +268,8 @@ A handshake that is not finished within 5 seconds ends the connection.
   open without a session.
 - Tests: the cryptographic pieces against published vectors on JVM and iOS (HMAC, HKDF, AES-CTR; ECDH
   between the JVM and iOS implementations with fixed keys); pairing and session end-to-end with the
-  fake Bluetooth port and the in-process server; wrong code at each digit, a new code after a failure,
+  fake Bluetooth port and the in-process server; wrong code at each digit, a remote that never
+  reveals, a "player" that commits without knowing the digit, a new code after a failure,
   three failures, expiry, a second exchange refused, removed remote, faked "not known", tampered
   message, replayed handshake, a public key that is not on the curve.
 
