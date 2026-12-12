@@ -12,6 +12,8 @@
 	<key>CFBundleShortVersionString</key><string>1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSRequiresIPhoneOS</key><true/>
+	<!-- No encryption of its own: the Wi-Fi link is plain, and Bluetooth pairing is the system's. -->
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>UIStatusBarStyle</key><string>UIStatusBarStyleDefault</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key><false/>
