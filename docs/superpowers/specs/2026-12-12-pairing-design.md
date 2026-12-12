@@ -43,35 +43,46 @@ The owner wants **one pairing, by a code, done once, valid for both links** **[d
   Backseat player is there and whether its pairing mode is open.
 - Protection against someone who holds the unlocked player and knows the parent PIN: they can add a
   remote. That is what the PIN is for.
+- Pairing that cannot be disturbed. A device on the same network or in Bluetooth range that keeps
+  starting pairing attempts can make the parent's attempt fail for as long as it keeps at it. It cannot
+  pair itself, and paired remotes are not affected.
 
 ## 4. Anti-goals
 
 - A second kind of pairing next to this one (the system's Bluetooth pairing must go, not stay as an
   alternative).
-- Cryptography written from scratch: no own implementation of a cipher or hash. Only the phones'
-  system libraries, plus one well-known big-number library for the pairing arithmetic.
+- Cryptographic algorithms that do not come from the phones' own system libraries: no own or
+  third-party implementation of a cipher, hash or key agreement. Besides being safer, this keeps the
+  App Store's encryption question at "only the operating system's" (no French encryption declaration,
+  no export paperwork).
 - Anything that makes a paired remote slower to reconnect in the car in a way a parent notices.
 
 ## 5. Approaches
 
-The owner chose pairing by a code, once for both links. Within that, three ways were considered:
+The owner chose pairing by a code, once for both links. Within that, four ways were considered:
 
-1. **A code checked by a password-authenticated key exchange (SRP), then one app-level encrypted
-   session on both links; system Bluetooth pairing removed.** The six-digit code is never sent and
-   cannot be worked out from the exchange: an attacker gets one guess per attempt, and the player
-   allows three. Both links run the same session protocol with the same key, so pairing over either
-   one covers both. More to build than 2.
-2. **A code checked by a plain challenge (a keyed hash of the code), then the same session.** Simpler:
-   no big-number arithmetic. But someone who actively sits between the two phones during the two
-   minutes of pairing can find the code by trying all million values offline, and then pair their own
-   device.
-3. **Keep the system's Bluetooth pairing, add code pairing for Wi-Fi only.** Least change to Bluetooth,
+1. **The system's key agreement (ECDH), the code confirmed digit by digit with commitments, then one
+   app-level encrypted session on both links; system Bluetooth pairing removed.** This is how
+   Bluetooth's own passkey pairing works, built here from system pieces only. The code is never sent.
+   Someone who interferes learns at most one digit per failed attempt, and a failed attempt makes the
+   code worthless (the player makes a new one), so their chance stays near one in a hundred thousand.
+2. **A password-authenticated key exchange (SRP, as AirPlay and HomeKit use), then the same session.**
+   Slightly stronger on paper and the code can survive a typing mistake. But SRP is not in the system
+   libraries: it needs big-number arithmetic from a third-party library in the app, which makes the
+   app "use a standard encryption algorithm not provided by the operating system" — the App Store
+   then wants a French encryption declaration (or France left out), and it is unproven how fast that
+   arithmetic is on an iPhone.
+3. **A code checked by a plain challenge (a keyed hash of the code), then the same session.** Simplest.
+   But someone who actively sits between the two phones during pairing can find the code by trying
+   all million values offline, and then pair their own device.
+4. **Keep the system's Bluetooth pairing, add code pairing for Wi-Fi only.** Least change to Bluetooth,
    but it is two pairings, keeps the system dialog and the changing-address problem. It contradicts
    what the owner asked for.
 
-**Chosen: 1 [call].** This is how AirPlay and HomeKit pair with a code on a screen. 3 is out by the
-owner's decision; 2 saves perhaps a fifth of the work and leaves a real hole in an app that carries a
-camera picture of a child.
+**Chosen: 1 [call].** 4 is out by the owner's decision; 3 leaves a real hole in an app that carries a
+camera picture of a child; 2 was the first draft's choice and was dropped after review for the
+paperwork and the extra library. The price of 1 is that a wrong code cannot be retried: the parent
+types the new one the player shows.
 
 ## 6. How pairing works for the parent
 
@@ -81,8 +92,10 @@ camera picture of a child.
   remote". It opens a screen with the six-digit code in large digits, the line "Open Backseat Remote on
   your phone and enter this code.", the time left, and Cancel.
 - Pairing mode lasts 2 minutes (as the Bluetooth one does today). It ends early when one remote has
-  paired, after 3 wrong codes, or on Cancel. Then the code is thrown away; opening the row again makes a
-  new one.
+  paired, after 3 failed attempts, or on Cancel.
+- A code is good for one attempt. After a failed attempt (wrong code, or an exchange that broke off
+  after its first digit round) the screen shows a new code at once, with a short note that the last
+  one did not match.
 - On success the screen says the remote was added and returns to parent settings.
 - **Remotes: N** opens a list: each remote with a name and the date it was added, and a way to remove
   it; **Forget all remotes** stays. These replace "Bluetooth remotes: N" and "Forget Bluetooth remotes".
@@ -99,14 +112,17 @@ While it has no pairing, or its player says it does not know it:
   player, open parent settings and tap “Add a remote”.** (today's text, without "Bluetooth").
 - A player is in reach and its pairing mode is open → the remote shows a code entry: six digits, a
   number pad, **Enter the code shown on the player**. The sixth digit starts the exchange (**Pairing…**).
-- Wrong code → **That code did not match.** and the entry is empty again.
-- Pairing mode closed meanwhile (time, three wrong codes) → back to **Pair this phone**.
+- Wrong code → **That code did not match.** / **Enter the new code shown on the player.** and the
+  entry is empty again.
+- Pairing mode closed meanwhile (time, three failed attempts) → back to **Pair this phone**.
 - Success → the remote connects as usual.
 
 No player in reach: unchanged (**Searching…**, **Not connected**).
 
-A paired remote whose player answers "not known" (it was removed there) forgets its pairing and shows
-**Pair this phone** again.
+A paired remote whose player answers "not known" (it was removed there) shows **Pair this phone**
+again, but keeps its stored pairing and keeps trying it, until a new pairing succeeds and replaces it.
+The "not known" answer is not authenticated (the player no longer has that remote's key), so anyone
+could fake it; it must never make a remote throw its key away.
 
 ## 7. The secure link
 
@@ -115,44 +131,52 @@ remotes share one implementation and its tests.
 
 ### 7.1 Building blocks **[call]**
 
-- SHA-256, HMAC-SHA-256, HKDF (RFC 5869, built on HMAC), AES-256 in counter mode, secure random bytes.
-  From the system on each platform: `javax.crypto`/`java.security` on the JVM and Android, CommonCrypto
-  and `SecRandomCopyBytes` on iOS. Behind one small `expect`/`actual` interface.
-- Messages are sealed with AES-256-CTR, then HMAC-SHA-256 over the ciphertext (encrypt-then-MAC), tag
-  cut to 16 bytes, separate keys for encryption and for the MAC. Not AES-GCM: CommonCrypto does not
-  offer it to Kotlin, and this construction is available from the system on all platforms and can be
-  unit-tested on all of them.
-- Using only the system's cryptography keeps the App Store's export-compliance answer at "no"
-  (`ITSAppUsesNonExemptEncryption = false`).
-- Pairing uses SRP-6a (RFC 5054) with the 3072-bit group and SHA-256. It needs big-number modular
-  exponentiation, which iOS has no system API for from Kotlin: use `com.ionspin.kotlin:bignum` in
-  common code on every platform (one code path). Check the RFC 5054 test vectors (they use SHA-1 and
-  the 1024-bit group, so hash and group are parameters).
+- SHA-256, HMAC-SHA-256, HKDF (RFC 5869, built on HMAC), AES-256 in counter mode, ECDH on P-256 with
+  fresh key pairs, secure random bytes. All from the system on each platform: `javax.crypto` and
+  `java.security` on the JVM and Android; CommonCrypto, the Security framework (`SecKey`) and
+  `SecRandomCopyBytes` on iOS. Behind one small `expect`/`actual` interface. No other source.
+- Public keys travel as uncompressed points (65 bytes). A point the system refuses, or that is not on
+  the curve, ends the exchange.
+- Messages are sealed with AES-256-CTR, then HMAC-SHA-256 over counter and ciphertext
+  (encrypt-then-MAC), tag cut to 16 bytes, separate keys for encryption and for the MAC, separate keys
+  for each direction. Not AES-GCM: CommonCrypto does not offer it to Kotlin, and this construction is
+  available from the system on all platforms and can be unit-tested on all of them.
+- The 16-byte counter block of AES-CTR is: the message's number in the upper 8 bytes, the block number
+  within the message in the lower 8 bytes, both starting at zero. Never the message number alone: the
+  key streams of neighbouring messages would overlap.
 
 ### 7.2 Pairing exchange
 
-Runs only while pairing mode is open, one exchange at a time. SRP identity is the fixed text
-`backseat`, the password is the six digits as text, the salt is 16 random bytes made by the player with
-the code.
+Modelled on the passkey entry of Bluetooth LE Secure Connections (Bluetooth Core Specification, Vol 3,
+Part H, 2.3.5.6.3), with one round per decimal digit instead of per bit **[call]**. It runs only while
+pairing mode is open, and one exchange at a time: a second one is refused until the first has finished,
+failed, or gone 5 seconds without a message.
 
-1. Remote → player: its public value `A`.
-2. Player → remote: `salt`, its public value `B`.
-3. Remote → player: proof `M1`.
-4. Player → remote: proof `M2`.
+1. Remote → player: its public key `PKr`. Player → remote: its public key `PKp`. Both compute the
+   ECDH secret.
+2. For each of the six digits `d1..d6`, in order:
+   - the remote draws 32 random bytes `Nr`, sends the commitment
+     `HMAC(key = Nr, "r" | PKr | PKp | round | digit)`;
+   - the player draws `Np`, sends `HMAC(key = Np, "p" | PKp | PKr | round | digit)`;
+   - the remote sends `Nr`; the player checks the remote's commitment with its own digit, and on a
+     mismatch stops without sending `Np`;
+   - the player sends `Np`; the remote checks likewise, and on a mismatch stops.
+3. Both derive, with HKDF from the ECDH secret (salt: a hash of everything sent so far; info
+   `backseat pairing v1`), the **pairing key** (32 bytes) and keys to seal the closing messages, per
+   direction.
+4. Player → remote, sealed: the player's id, and the id it gives this remote (random, 16 hex
+   characters).
+5. Remote → player, sealed: the remote's name (6.1).
 
-Both then hold the SRP key. From it (HKDF, info `backseat pairing v1`) they derive the **pairing key**
-(32 bytes) and a key to seal the two closing messages:
+The player stores the remote only after message 5 verified; the remote stores the pairing after
+message 4 verified and treats a failure of 5 as "pair again". A sealed message that does not verify is
+a failed attempt.
 
-5. Player → remote, sealed: the player's id, the id it gives this remote (random, 16 hex characters).
-6. Remote → player, sealed: the remote's name (6.1).
-
-The player stores the remote only after message 6 arrived; the remote stores the pairing after message
-5 and treats a failure of 6 as "pair again".
-
-Rules: the usual SRP checks (`A`, `B` not zero modulo N, `u` not zero; abort otherwise). A wrong `M1`
-counts as a wrong code; the player then answers with an error, and a new exchange may start with the
-same code until three have failed. An exchange that stops half-way does not count, but only one runs at
-a time and a new start replaces the old one.
+Why it holds: neither side shows a digit before the other has committed to it, so whoever does not
+know the code must guess each digit before learning it (one in ten per round). The remote reveals
+first, so a device pretending to be the player learns the digit of the round in which it fails; that
+is why a code is good for one attempt only (6.1), and why the remote tells the parent to enter a new
+code after any failure.
 
 The player's id is 16 random hex characters, made once and kept; a remote uses it to recognise its
 player among several.
@@ -161,15 +185,15 @@ player among several.
 
 1. Remote → player: `Hello` with its remote id and 32 random bytes.
 2. Player → remote: `Welcome` with 32 random bytes — or `Error not_paired` when it does not know the
-   id, and the connection ends.
+   id, and the connection ends (see 6.2 for what the remote does with that).
 3. Both derive four keys with HKDF from the pairing key, salt = both random values, info naming the
    channel (`control`, `camera`, `ble`) and the direction: encryption and MAC key each way.
 4. Remote → player: an empty sealed message (`Ready`). Only when it verifies does the player treat the
    connection as a remote: send state, take commands, count a camera watcher. A wrong one ends the
    connection.
-5. From then on every message either way is sealed. Each direction counts its messages from zero; the
-   counter is the cipher's nonce and is covered by the MAC. A message that does not verify, or is out
-   of order, ends the connection.
+5. From then on every message either way is sealed. Each direction numbers its messages from zero;
+   the number goes into the counter block (7.1) and under the MAC, and is not sent: both ends count. A
+   message that does not verify ends the connection.
 
 A handshake that is not finished within 5 seconds ends the connection.
 
@@ -183,7 +207,7 @@ A handshake that is not finished within 5 seconds ends the connection.
 - `GET /library` and `GET /thumb/{id}` go away. The video list and the small pictures are asked for
   and answered inside the `/control` session. A picture must not hold up state messages for long:
   one request at a time is enough.
-- A new WebSocket `/pair` carries the pairing exchange.
+- A new WebSocket `/pair` carries the pairing exchange; it is refused while pairing mode is closed.
 - The paths change (for example under `/v3/`) so that an old remote gets a plain "not found" **[call]**.
 - `PROTOCOL_VERSION` becomes 3.
 
@@ -194,7 +218,8 @@ A handshake that is not finished within 5 seconds ends the connection.
   cached the old ones cannot mix them up.
 - The info characteristic also carries the player's id.
 - The same pairing exchange and session run over the existing fragment framing. Before a session
-  exists the player accepts only pairing and handshake messages.
+  exists the player accepts only pairing and handshake messages. Pairing is about 26 small messages;
+  several may share one write or notification if that is needed for speed.
 - The player's allow-list of Bluetooth addresses and the check for a system bond go away; the remote
   list of 6.1 replaces them. A remote is known by its id and key.
 - As today: no camera and no small pictures over Bluetooth; the video list is sent.
@@ -228,19 +253,24 @@ A handshake that is not finished within 5 seconds ends the connection.
   entry should be usable with one thumb.
 - Limits against misuse by an unpaired device: handshake attempts per connection, connections kept
   open without a session.
-- Tests: the cryptographic pieces against published vectors on JVM and iOS; pairing and session
-  end-to-end with the fake Bluetooth port and the in-process server; wrong code, three wrong codes,
-  expiry, removed remote, tampered message, replayed handshake.
+- Tests: the cryptographic pieces against published vectors on JVM and iOS (HMAC, HKDF, AES-CTR; ECDH
+  between the JVM and iOS implementations with fixed keys); pairing and session end-to-end with the
+  fake Bluetooth port and the in-process server; wrong code at each digit, a new code after a failure,
+  three failures, expiry, a second exchange refused, removed remote, faked "not known", tampered
+  message, replayed handshake, a public key that is not on the curve.
 
 ## 10. Things to prove early
 
-- SRP with the 3072-bit group in pure Kotlin on a real iPhone and on the player's phone: one pairing
-  should take well under two seconds. If it does not, fall back to the 2048-bit group.
-- Pairing over Bluetooth: the exchange is about 1 KB each way, through the existing framing.
+- The system's ECDH from Kotlin on iOS (`SecKeyCreateRandomKey`, `SecKeyCopyKeyExchangeResult`), in
+  the app and in the simulator's unit tests, and that its result equals the JVM's for the same keys.
+- Pairing over Bluetooth: six rounds through the existing framing should take no more than a few
+  seconds on real phones.
 - Whether an iPhone still connects quickly over Bluetooth to characteristics that need no encryption
   when an old system bond exists.
 
 ## 11. Open items for the owner
 
 - Encryption is included (section 2). Say so if it should be authentication only.
+- A code is good for one attempt: after a typing mistake the parent enters the new code the player
+  shows (6.1). The alternative that allows retries (approach 2) brings App Store paperwork.
 - Remote names are the kind of phone, not a personal name (6.1).
