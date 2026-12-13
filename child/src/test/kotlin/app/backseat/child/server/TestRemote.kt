@@ -33,7 +33,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -259,6 +261,24 @@ suspend fun DefaultClientWebSocketSession.drainUntilClosed(within: Duration = WA
 /** True when no frame came within [QUIET] and the socket is still open. */
 suspend fun DefaultClientWebSocketSession.staysQuiet(): Boolean =
     withTimeoutOrNull(QUIET) { incoming.receiveCatching() } == null
+
+/**
+ * A port for a real server that nothing listens on, on the wildcard address or on 127.0.0.1. The
+ * server binds the wildcard address, which the system allows beside another app's server on
+ * 127.0.0.1 with the same port; the test's connections to 127.0.0.1 would then reach that app.
+ */
+fun freePort(): Int {
+    while (true) {
+        val port = ServerSocket(0).use { it.localPort }
+        val loopbackFree = try {
+            ServerSocket(port, 1, InetAddress.getLoopbackAddress()).close()
+            true
+        } catch (_: IOException) {
+            false
+        }
+        if (loopbackFree) return port
+    }
+}
 
 /** A remote paired by hand: its entry in [registry], and the [Pairing] it keeps. */
 fun RemoteRegistry.pairByHand(name: String = "Test"): Pairing {

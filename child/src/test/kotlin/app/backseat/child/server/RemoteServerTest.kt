@@ -135,7 +135,7 @@ class RemoteServerTest {
 
     /** [server] on a free real port, and a remote that reaches it through a real client. */
     private fun serveForReal(server: RemoteServer): Pair<Int, TestRemote> {
-        val port = ServerSocket(0).use { it.localPort }
+        val port = freePort()
         server.start(port)
         running += server
         val client = HttpClient(ClientCIO) { install(WebSockets) }.also { clients += it }
@@ -621,7 +621,7 @@ class RemoteServerTest {
     // --- A real port --------------------------------------------------------------------------
 
     @Test fun startServesOnARealPortAndStopReleasesIt() {
-        val port = ServerSocket(0).use { it.localPort }
+        val port = freePort()
         server.start(port)
         try {
             assertEquals(registry.playerId, Codec.decodePing(URL("http://127.0.0.1:$port${Paths.PING}").readText())?.player)
@@ -646,7 +646,7 @@ class RemoteServerTest {
         }
         server.stop() // harmless after a failed start
         controller.handle(Command.VolumeStep(1))
-        val port = ServerSocket(0).use { it.localPort }
+        val port = freePort()
         server.start(port) // and the same instance can start again
         try {
             assertNotNull(Codec.decodePing(URL("http://127.0.0.1:$port${Paths.PING}").readText()))

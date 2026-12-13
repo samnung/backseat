@@ -2,11 +2,14 @@ package app.backseat.remote.net
 
 import app.backseat.protocol.CAMERA_MAX_FRAME_BYTES
 import app.backseat.protocol.Codec
-import app.backseat.protocol.Command
 import app.backseat.protocol.DEFAULT_PORT
-import app.backseat.protocol.LibraryResponse
-import app.backseat.protocol.Reply
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.PROTOCOL_VERSION
+import app.backseat.protocol.Paths
+import app.backseat.protocol.PingInfo
+import app.backseat.protocol.secure.Channel
+import app.backseat.protocol.secure.Pairing
+import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.SEAL_TAG_BYTES
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
@@ -15,29 +18,35 @@ import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.encodeURLPathPart
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
-import io.ktor.websocket.readText
+import io.ktor.websocket.readBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.produce
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 
-/** Plain `http://` and `ws://` on [DEFAULT_PORT]; the platform supplies the [engine]. */
+/**
+ * Plain `http://` and `ws://` on [DEFAULT_PORT]; the platform supplies the [engine]. Every socket is a
+ * [MessagePipe] of binary frames: the pairing exchange on `/v3/pair`, and the session handshake, then
+ * sealed messages, on `/v3/control` and `/v3/camera`.
+ */
 class KtorConnector(
     engine: HttpClientEngine,
     private val port: Int = DEFAULT_PORT, // only tests use another port
@@ -45,69 +54,101 @@ class KtorConnector(
 
     private val ownScope = CoroutineScope(SupervisorJob())
 
+    /**
+     * `/v3/ping`, `/v3/pair` and `/v3/control`. Anyone on the network can answer before the handshake,
+     * so a message has a limit, set before any is read; it is far above the largest library a player
+     * sends (the video list is a few hundred bytes a video, the biggest message on this socket).
+     */
     private val client = HttpClient(engine) {
-        install(WebSockets)
+        install(WebSockets) { maxFrameSize = MAX_CONTROL_FRAME_BYTES }
         install(HttpTimeout)
         expectSuccess = false
     }
 
-    /** `/camera` only: the same engine, with a message limit set before any message is read. */
+    /** `/v3/camera` only: the same engine, with the camera's limit: one sealed JPEG. */
     private val cameraClient = HttpClient(engine) {
-        install(WebSockets) { maxFrameSize = CAMERA_MAX_FRAME_BYTES.toLong() }
+        install(WebSockets) { maxFrameSize = (CAMERA_MAX_FRAME_BYTES + SEAL_TAG_BYTES).toLong() }
         install(HttpTimeout)
         expectSuccess = false
     }
 
-    override suspend fun ping(host: String, timeoutMs: Long): Boolean = try {
+    override suspend fun ping(host: String, timeoutMs: Long): PingInfo? = try {
         withTimeoutOrNull(timeoutMs) {
-            val response = client.get(http(host, "/ping")) {
+            val response = client.get(http(host, Paths.PING)) {
                 timeout {
                     connectTimeoutMillis = timeoutMs
                     requestTimeoutMillis = timeoutMs
                 }
             }
-            response.status == HttpStatusCode.OK && response.bodyAsText().trimEnd() == PING_BODY
-        } ?: false
+            if (response.status != HttpStatusCode.OK) return@withTimeoutOrNull null
+            // A player of this version names itself with a real id; another version is passed on as it is,
+            // so the parent can be told to update.
+            Codec.decodePing(response.bodyAsText())?.takeIf { it.protocol != PROTOCOL_VERSION || PairingWire.isId(it.player) }
+        }
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()
-        false
+        null
     }
 
-    override suspend fun open(host: String): Link = KtorLink(session(client, host, "/control"))
-
-    /**
-     * `/camera`: each binary message is one JPEG, emitted as it came; anything else is ignored. Throws
-     * when the socket cannot be opened. Completes when the socket closes, also when a message is larger
-     * than [CAMERA_MAX_FRAME_BYTES] (the Android never sends one), so memory stays bounded. Cancelling the
-     * collector closes the socket.
-     */
-    override fun camera(host: String): Flow<ByteArray> = flow {
-        val session = session(cameraClient, host, "/camera")
+    override suspend fun pair(host: String, code: String, name: String): PairOutcome {
+        require(PairingWire.isCode(code)) { "a code is six digits" }
+        val pipe = try {
+            pipe(client, host, Paths.PAIR)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            return PairOutcome.Failed
+        }
         try {
-            // A close, with or without an error, ends the loop; only cancellation throws.
-            while (true) {
-                val frame = session.incoming.receiveCatching().getOrNull() ?: break
-                if (frame is Frame.Binary) emit(frame.data)
+            val outcome = pipe.pair(code, name)
+            // The player keeps this remote only once it has the closing message, and then closes the
+            // socket itself: hanging up first could lose that message on the way.
+            if (outcome is PairOutcome.Paired) {
+                withTimeoutOrNull(PAIRED_CLOSE_WAIT_MS) { while (pipe.incoming.receiveCatching().isSuccess) continue }
             }
+            return outcome
         } finally {
-            withContext(NonCancellable) {
-                try {
-                    withTimeoutOrNull<Unit>(CLOSE_TIMEOUT_MS) {
-                        session.close(CloseReason(CloseReason.Codes.NORMAL, ""))
-                        session.coroutineContext.job.join()
-                    }
-                } catch (e: Exception) {
-                    // already closed: nothing to say goodbye to
-                }
-                session.cancel()
-            }
+            pipe.close()
         }
     }
 
+    override suspend fun open(host: String, pairing: Pairing): Link {
+        val pipe = pipe(client, host, Paths.CONTROL)
+        val session = try {
+            pipe.handshake(pairing, Channel.Control)
+        } catch (e: Throwable) {
+            pipe.close()
+            throw e
+        }
+        return SecureLink(pipe, session)
+    }
+
     /**
-     * Ktor finishes the handshake on the client's own scope, so cancelling the caller does not stop
+     * `/v3/camera`: after the handshake, each message opened is one JPEG, emitted as it came. Completes
+     * when the socket closes, also when a message is larger than one sealed [CAMERA_MAX_FRAME_BYTES]
+     * (the player never sends one), so memory stays bounded, and when a message does not open. Nothing
+     * is sent after Ready. Cancelling the collector closes the socket.
+     */
+    override fun camera(host: String, pairing: Pairing): Flow<ByteArray> = flow {
+        val pipe = pipe(cameraClient, host, Paths.CAMERA)
+        try {
+            val session = pipe.handshake(pairing, Channel.Camera)
+            while (true) {
+                val sealed = pipe.incoming.receiveCatching().getOrNull() ?: break
+                // One that does not open: something other than the player is talking, or one was lost.
+                emit(session.open(sealed) ?: break)
+            }
+        } finally {
+            pipe.close()
+        }
+    }
+
+    private suspend fun pipe(client: HttpClient, host: String, path: String): MessagePipe =
+        WebSocketPipe(session(client, host, path), ownScope)
+
+    /**
+     * Ktor finishes the upgrade on the client's own scope, so cancelling the caller does not stop
      * it. A session that completes after the caller gave up is closed here instead of being left
-     * open, answering the Android's pings.
+     * open, answering the player's pings.
      */
     private suspend fun session(client: HttpClient, host: String, path: String): DefaultClientWebSocketSession {
         val pending = ownScope.async {
@@ -135,40 +176,16 @@ class KtorConnector(
         cameraClient.close()
     }
 
-    override suspend fun library(host: String): LibraryResponse? = fetch(host, "/library") { response ->
-        Codec.decodeLibrary(response.bodyAsText())
-    }
-
-    override suspend fun thumb(host: String, videoId: String): ByteArray? =
-        fetch(host, "/thumb/${videoId.encodeURLPathPart()}") { it.bodyAsBytes() }
-
-    private suspend fun <T : Any> fetch(
-        host: String,
-        path: String,
-        read: suspend (io.ktor.client.statement.HttpResponse) -> T?,
-    ): T? = try {
-        withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-            val response = client.get(http(host, path)) {
-                timeout {
-                    connectTimeoutMillis = FETCH_TIMEOUT_MS
-                    requestTimeoutMillis = FETCH_TIMEOUT_MS
-                }
-            }
-            if (response.status == HttpStatusCode.OK) read(response) else null
-        }
-    } catch (e: Exception) {
-        currentCoroutineContext().ensureActive()
-        null
-    }
-
     private fun http(host: String, path: String) = "http://${authority(host, port)}$path"
     private fun ws(host: String, path: String) = "ws://${authority(host, port)}$path"
 
     private companion object {
-        const val PING_BODY = "backseat ok"
         const val OPEN_TIMEOUT_MS = 3_000L
-        const val FETCH_TIMEOUT_MS = 5_000L
-        const val CLOSE_TIMEOUT_MS = 500L
+
+        /** How long a paired remote waits for the player to close the pairing socket. */
+        const val PAIRED_CLOSE_WAIT_MS = 2_000L
+
+        const val MAX_CONTROL_FRAME_BYTES = 16L * 1024 * 1024
     }
 }
 
@@ -179,42 +196,62 @@ internal fun authority(host: String, port: Int = DEFAULT_PORT): String {
     return "[${bare.replace("%25", "%").replace("%", "%25")}]:$port"
 }
 
-private class KtorLink(private val session: DefaultClientWebSocketSession) : Link {
+/**
+ * A WebSocket's binary frames as a [MessagePipe]: one frame, one message. Nothing of this protocol is
+ * text, so a text frame ends the pipe. [close] says goodbye with a close frame in the background on
+ * [closer], for at most [CLOSE_TIMEOUT_MS], and then drops the connection.
+ */
+private class WebSocketPipe(
+    private val session: DefaultClientWebSocketSession,
+    private val closer: CoroutineScope,
+) : MessagePipe {
 
-    override val messages: Flow<Reply> = flow {
-        try {
-            // A close, with or without an error, ends the loop; only cancellation throws.
-            while (true) {
-                val frame = session.incoming.receiveCatching().getOrNull() ?: break
-                if (frame is Frame.Text) Codec.decodeServerMessage(frame.readText())?.let { emit(it.toReply()) }
-            }
-        } finally {
-            withContext(NonCancellable) {
-                withTimeoutOrNull<Unit>(CLOSE_TIMEOUT_MS) {
-                    session.close(CloseReason(CloseReason.Codes.NORMAL, ""))
-                    session.coroutineContext.job.join() // the close frame has to go out before the socket is dropped
-                }
-                session.cancel()
-            }
+    // Taken by the first close and never given back; tryLock is the atomic test-and-set.
+    private val closing = Mutex()
+    @Volatile private var ended = false
+
+    // A child of the session: it ends when the session does, for whatever reason, and so does incoming.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val incoming: ReceiveChannel<ByteArray> = session.produce {
+        while (true) {
+            val frame = session.incoming.receiveCatching().getOrNull() ?: break
+            if (frame !is Frame.Binary) break
+            send(frame.readBytes())
         }
+        // The connection ended, or the peer sent what this protocol never does: either way it is over.
+        this@WebSocketPipe.close()
     }
 
-    override suspend fun send(command: Command) {
-        try {
-            session.send(Frame.Text(Codec.encode(command)))
+    override suspend fun send(message: ByteArray): Boolean {
+        if (ended) return false
+        return try {
+            session.outgoing.send(Frame.Binary(true, message))
+            true
         } catch (e: Exception) {
+            // A closed or cancelled socket; the caller's own cancellation goes on from here.
             currentCoroutineContext().ensureActive()
+            close()
+            false
         }
     }
 
-    // Version 2 fetches these over HTTP, through the connector.
-    override suspend fun library(): LibraryResponse? = null
-
-    override suspend fun thumb(videoId: String): ByteArray? = null
-
-    private fun ServerMessage.toReply(): Reply = when (this) {
-        is ServerMessage.State -> Reply.State(state)
-        is ServerMessage.Error -> Reply.Error(code)
+    override fun close() {
+        if (!closing.tryLock()) return
+        ended = true
+        incoming.cancel()
+        // The connector was closed: no goodbye, the connection goes at once.
+        if (!closer.isActive) return session.cancel()
+        closer.launch {
+            withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
+                try {
+                    session.close(CloseReason(CloseReason.Codes.NORMAL, ""))
+                } catch (e: Exception) {
+                    // Closing already (the player closed first): Ktor's own answer is on its way.
+                }
+                session.coroutineContext.job.join() // the close frame has to go out before the socket is dropped
+            }
+            session.cancel()
+        }
     }
 
     private companion object {

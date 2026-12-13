@@ -135,7 +135,8 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
     ConnectionStatus.Connected ->
         if (ui.transport == Transport.Bluetooth) Message(BLUETOOTH_NO_PICTURE, BLUETOOTH_NO_PICTURE_DETAIL, Glyph.Bluetooth, warn = false) else null
     ConnectionStatus.Searching, ConnectionStatus.NotConnected -> when (ui.pairing) {
-        PairingHint.PairThisPhone -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Bluetooth)
+        // The code entry takes the place of the controls from Task 10; until then the message asking to pair.
+        PairingHint.PairThisPhone, PairingHint.EnterCode -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Bluetooth)
         PairingHint.Pairing -> Message(PAIRING_HEADLINE, PAIRING_DETAIL, Glyph.Bluetooth, warn = false)
         null -> Message(STATUS_NOT_CONNECTED, STATUS_HINT)
     }

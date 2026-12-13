@@ -1,5 +1,6 @@
 package app.backseat.remote
 
+import app.backseat.protocol.secure.Pairing
 import app.backseat.remote.net.Connector
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -14,15 +15,19 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+/** Whose camera to watch: the host of the Wi-Fi link in use, and the pairing that link was opened with. */
+internal data class CameraTarget(val host: String, val pairing: Pairing)
+
 /**
- * The camera picture, on its own `/camera` socket beside the control link. Whatever this socket does
+ * The camera picture, on its own `/v3/camera` socket beside the control link. Whatever this socket does
  * (fails to open, errors, closes, goes quiet) changes only [frame]: never the status, never the control
  * socket, never a command.
  *
- * [follow] keeps the camera of the host it is given open while that host is non-null. A socket that
- * fails or closes is reopened 1 s later, and every 2 s after that while none delivers a frame.
+ * [follow] keeps the camera of the target it is given open while that target is non-null, with the
+ * target's pairing: no pairing, no camera socket. A socket that fails or closes (the handshake
+ * included) is reopened 1 s later, and every 2 s after that while none delivers a frame.
  *
- * [frame] is the newest JPEG as it came, or `null`: when there is no host, before the first frame, and
+ * [frame] is the newest JPEG as it came, or `null`: when there is no target, before the first frame, and
  * when no frame has arrived for [silenceMs] (a frozen picture would look like a child lying still). A
  * socket that delivers nothing for [silenceMs] is closed and reopened as above.
  *
@@ -35,12 +40,12 @@ internal class CameraLink(
     private val _frame = MutableStateFlow<ByteArray?>(null)
     val frame: StateFlow<ByteArray?> = _frame.asStateFlow()
 
-    /** Follows [hosts] until cancelled. Throws nothing but cancellation. */
-    suspend fun follow(hosts: Flow<String?>) {
+    /** Follows [targets] until cancelled. Throws nothing but cancellation. */
+    suspend fun follow(targets: Flow<CameraTarget?>) {
         try {
-            hosts.distinctUntilChanged().collectLatest { host ->
+            targets.distinctUntilChanged().collectLatest { target ->
                 _frame.value = null
-                if (host != null) watch(host)
+                if (target != null) watch(target)
             }
         } finally {
             _frame.value = null
@@ -52,7 +57,7 @@ internal class CameraLink(
         _frame.value = null
     }
 
-    private suspend fun watch(host: String) = coroutineScope {
+    private suspend fun watch(target: CameraTarget) = coroutineScope {
         var expiry: Job? = null
         val onFrame = { bytes: ByteArray ->
             _frame.value = bytes
@@ -64,13 +69,13 @@ internal class CameraLink(
         }
         var failedInARow = 0
         while (true) {
-            if (serve(host, onFrame)) failedInARow = 0
+            if (serve(target, onFrame)) failedInARow = 0
             delay(if (failedInARow++ == 0) FIRST_RETRY_MS else RETRY_MS)
         }
     }
 
     /** One socket's life. True when it delivered a frame. Throws nothing but cancellation. */
-    private suspend fun serve(host: String, onFrame: (ByteArray) -> Unit): Boolean {
+    private suspend fun serve(target: CameraTarget, onFrame: (ByteArray) -> Unit): Boolean {
         var delivered = false
         try {
             coroutineScope {
@@ -84,7 +89,7 @@ internal class CameraLink(
                     }
                 }
                 reader = launch {
-                    connector.camera(host).collect { bytes ->
+                    connector.camera(target.host, target.pairing).collect { bytes ->
                         delivered = true
                         onFrame(bytes)
                         arm()

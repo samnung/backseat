@@ -6,6 +6,8 @@ import app.backseat.remote.ble.BluetoothFinder
 import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.KtorConnector
 import app.backseat.remote.net.NoServiceBrowser
+import app.backseat.remote.pairing.PairingStore
+import app.backseat.remote.pairing.SecretStore
 import app.backseat.remote.ui.RemoteApp
 import io.ktor.client.engine.darwin.Darwin
 import kotlinx.coroutines.CoroutineScope
@@ -25,9 +27,10 @@ import platform.UIKit.UIViewController
 /**
  * One view model for the life of this view controller, confined to the main thread. It runs only
  * while the app is active: every time the app comes to the front it connects afresh, over Wi-Fi and
- * Bluetooth (CoreBluetooth calls back on the main queue, the same thread).
+ * Bluetooth (CoreBluetooth calls back on the main queue, the same thread). The pairing is kept in
+ * [secrets]: Swift passes its Keychain store.
  */
-fun MainViewController(): UIViewController {
+fun MainViewController(secrets: SecretStore): UIViewController {
     val connector = KtorConnector(Darwin.create())
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val override = NSProcessInfo.processInfo.environment["BACKSEAT_HOST"] as? String
@@ -41,7 +44,7 @@ fun MainViewController(): UIViewController {
     } else {
         null
     }
-    val vm = RemoteViewModel(connector, discovery, store, scope, bluetooth = bluetooth)
+    val vm = RemoteViewModel(connector, discovery, store, PairingStore(secrets), name = "iPhone", scope, bluetooth = bluetooth)
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 

@@ -46,7 +46,12 @@ class RemoteViewModelBluetoothTest {
         val store = FakeHostStore(pairedPlayer = if (paired) PLAYER else null)
         val central = FakeBleCentral()
         val player = central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = pairing, player = "00112233445566ff") }, inReach)
-        val vm = RemoteViewModel(connector, Discovery(connector), store, scope.backgroundScope, bluetooth = BluetoothFinder(central, store))
+        // Wi-Fi's pairing, with the player the fake connector reports; Bluetooth keeps its own until Task 12.
+        val pairings = pairingStore(pairingWith(PLAYER_ID))
+        val vm = RemoteViewModel(
+            connector, Discovery(connector), store, pairings, "Test", scope.backgroundScope,
+            bluetooth = BluetoothFinder(central, store),
+        )
         val ui get() = vm.ui.value
         val ble: FakeBleConnection get() = central.connection
         val wifiLink get() = connector.links.last()

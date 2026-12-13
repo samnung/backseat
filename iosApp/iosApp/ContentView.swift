@@ -3,7 +3,7 @@ import Remote
 
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
+        MainViewControllerKt.MainViewController(secrets: KeychainSecretStore())
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}

@@ -2,11 +2,17 @@ package app.backseat.remote
 
 import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
+import app.backseat.protocol.PROTOCOL_VERSION
+import app.backseat.protocol.PingInfo
 import app.backseat.protocol.PlayerState
 import app.backseat.protocol.Reply
+import app.backseat.protocol.secure.Pairing
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.Link
+import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.net.ServiceBrowser
+import app.backseat.remote.pairing.MemorySecretStore
+import app.backseat.remote.pairing.PairingStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -16,7 +22,18 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
-class FakeLink : Link {
+/** The id the fake players report unless a test says otherwise. */
+const val PLAYER_ID = "00112233445566aa"
+const val OTHER_PLAYER_ID = "ffeeddccbbaa9988"
+
+/** A pairing with [player]; [key] tells two pairings with the same player apart. */
+fun pairingWith(player: String = PLAYER_ID, remote: String = "0123456789abcdef", key: Int = 1) =
+    Pairing(player, remote, ByteArray(32) { key.toByte() })
+
+fun pairingStore(pairing: Pairing? = null) = PairingStore(MemorySecretStore()).apply { this.pairing = pairing }
+
+/** One control link of [host]; its library and thumbnails are what [connector] is set to give. */
+class FakeLink(private val host: String = "", private val connector: FakeConnector? = null) : Link {
     private val incoming = Channel<Reply>(Channel.UNLIMITED)
     val sent = mutableListOf<Command>()
 
@@ -40,9 +57,9 @@ class FakeLink : Link {
         if (!closed) sent += command
     }
 
-    override suspend fun library(): LibraryResponse? = null
+    override suspend fun library(): LibraryResponse? = connector?.linkLibrary(host)
 
-    override suspend fun thumb(videoId: String): ByteArray? = null
+    override suspend fun thumb(videoId: String): ByteArray? = connector?.linkThumb(host, videoId)
 
     fun push(message: Reply) {
         incoming.trySend(message)
@@ -64,11 +81,19 @@ class FakeConnector : Connector {
     /** Per-host answer times, overriding [pingLatencyMs] for the hosts listed. */
     var latencyOf: Map<String, Long> = emptyMap()
 
-    /** The answer of a host listed in [answering] is `true`; with this set, such hosts answer `false` after the latency. */
+    /** With this set, hosts listed in [answering] answer like something that is not a player (null) after the latency. */
     var answeringHostsSayNo = false
 
-    /** Hosts listed in [answering] that answer `false` (refuse) after their latency. */
+    /** Hosts listed in [answering] that answer like something that is not a player, after their latency. */
     var sayingNo: Set<String> = emptySet()
+
+    /** The id an answering host reports, unless it is listed in [playerOf]. */
+    var player: String = PLAYER_ID
+    var playerOf: Map<String, String> = emptyMap()
+
+    /** Whether the answering players are in pairing mode, and the protocol they speak. */
+    var pairingOpen = false
+    var protocol = PROTOCOL_VERSION
 
     /** Set to make every ping hang until cancelled. */
     var pingsHang = false
@@ -83,6 +108,10 @@ class FakeConnector : Connector {
     /** Set to make [ping] throw, which a real connector never does. */
     var pingError: Exception? = null
     val opened = mutableListOf<String>()
+
+    /** Each [open]: the host, the pairing it was given, and the id that host reported at that moment. */
+    class Open(val host: String, val pairing: Pairing, val hostPlayer: String)
+    val opens = mutableListOf<Open>()
     val links = mutableListOf<FakeLink>()
     val openTimes = mutableListOf<Long>()
     var clock: () -> Long = { 0L }
@@ -91,49 +120,80 @@ class FakeConnector : Connector {
     var libraryDelayMs = 0L
     var libraryCalls = 0
     var thumbResult: ByteArray? = null
+    var thumbDelayMs = 0L
     val thumbCalls = mutableListOf<Pair<String, String>>()
 
-    override suspend fun ping(host: String, timeoutMs: Long): Boolean {
+    /** Each [pair]: the host and the code. */
+    val pairCalls = mutableListOf<Pair<String, String>>()
+    val pairNames = mutableListOf<String>()
+    var pairOutcome: PairOutcome = PairOutcome.Failed
+    var pairLatencyMs = 0L
+
+    /** Set to make [pair] never return (until cancelled). */
+    var pairHangs = false
+    var pairsCancelled = 0
+
+    fun playerAt(host: String): String = playerOf[host] ?: player
+
+    override suspend fun ping(host: String, timeoutMs: Long): PingInfo? {
         pinged += host
         pingError?.let { pingError = null; throw it }
         if (pingsHang) awaitCancellation()
         if (host in answering) {
             delay(latencyOf[host] ?: pingLatencyMs)
-            return !answeringHostsSayNo && host !in sayingNo
+            if (answeringHostsSayNo || host in sayingNo) return null
+            return PingInfo(protocol = protocol, player = playerAt(host), pairing = pairingOpen)
         }
         delay(timeoutMs)
-        return false
+        return null
     }
 
-    override suspend fun open(host: String): Link {
+    override suspend fun pair(host: String, code: String, name: String): PairOutcome {
+        pairCalls += host to code
+        pairNames += name
+        try {
+            if (pairHangs) awaitCancellation()
+            delay(pairLatencyMs)
+        } catch (e: CancellationException) {
+            pairsCancelled++
+            throw e
+        }
+        return pairOutcome
+    }
+
+    override suspend fun open(host: String, pairing: Pairing): Link {
         opened += host
+        opens += Open(host, pairing, playerAt(host))
         openTimes += clock()
         if (openHangs) awaitCancellation()
         openError?.let { throw it }
-        return FakeLink().also { links += it }
+        return FakeLink(host, this).also { links += it }
     }
 
-    override suspend fun library(host: String): LibraryResponse? {
+    internal suspend fun linkLibrary(host: String): LibraryResponse? {
         libraryCalls++
         delay(libraryDelayMs)
         return libraryResult
     }
 
-    override suspend fun thumb(host: String, videoId: String): ByteArray? {
+    internal suspend fun linkThumb(host: String, videoId: String): ByteArray? {
         thumbCalls += host to videoId
+        delay(thumbDelayMs)
         return thumbResult
     }
 
     /** One per collection of [camera], in order. */
     val cameras = mutableListOf<FakeCamera>()
     val cameraHosts = mutableListOf<String>()
+    val cameraPairings = mutableListOf<Pairing>()
     val cameraOpenTimes = mutableListOf<Long>()
 
     /** Set to make the next collections of [camera] throw, as a socket that cannot be opened does. */
     var cameraError: Exception? = null
 
-    override fun camera(host: String): Flow<ByteArray> = flow {
+    override fun camera(host: String, pairing: Pairing): Flow<ByteArray> = flow {
         cameraHosts += host
+        cameraPairings += pairing
         cameraOpenTimes += clock()
         cameraError?.let { throw it }
         val socket = FakeCamera()

@@ -35,7 +35,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
 import io.ktor.client.engine.cio.CIO as ClientCIO
@@ -52,7 +51,7 @@ class RemoteServerCameraTest {
     private val registry = RemoteRegistry(store)
     private val desk = PairingDesk(registry, scope, clock = { System.nanoTime() / 1_000_000 })
     private val pairing: Pairing = registry.pairByHand()
-    private val port = ServerSocket(0).use { it.localPort }
+    private val port = freePort()
     private val client = HttpClient(ClientCIO) { install(WebSockets) }
     private val remote = TestRemote(client, "ws://127.0.0.1:$port")
     private val running = mutableListOf<RemoteServer>()

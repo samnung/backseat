@@ -25,7 +25,8 @@ class RemoteViewModelCameraTest {
             answering = setOf(ANDROID)
             clock = { scope.currentTime }
         }
-        val vm = RemoteViewModel(connector, Discovery(connector), FakeHostStore(), scope.backgroundScope)
+        val pairings = pairingStore(pairingWith(PLAYER_ID))
+        val vm = RemoteViewModel(connector, Discovery(connector), FakeHostStore(), pairings, "Test", scope.backgroundScope)
         val ui get() = vm.ui.value
         val frame get() = vm.cameraFrame.value
         val frameId get() = frame?.single()?.toInt()
@@ -76,6 +77,14 @@ class RemoteViewModelCameraTest {
         }
         assertEquals(1, h.connector.cameraHosts.size)
         assertTrue(h.camera.collecting)
+    }
+
+    @Test fun theCameraSocketUsesThePairingOfTheLinkInUse() = runTest {
+        val h = harness()
+        h.connect(on)
+        assertEquals(listOf(ANDROID), h.connector.cameraHosts)
+        assertSame(h.connector.opens.single().pairing, h.connector.cameraPairings.single())
+        assertSame(h.pairings.pairing, h.connector.cameraPairings.single())
     }
 
     @Test fun noCameraSocketBeforeConnected() = runTest {

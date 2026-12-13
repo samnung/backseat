@@ -11,6 +11,7 @@ import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.KtorConnector
 import app.backseat.remote.net.NoServiceBrowser
 import app.backseat.remote.net.searchPlan
+import app.backseat.remote.pairing.PairingStore
 import app.backseat.remote.ui.RemoteApp
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,8 @@ class AndroidRemote(context: Context, hostOverride: String?) {
         connector = connector,
         discovery = Discovery(connector, plan.hosts, if (plan.browse) NsdBrowser(app) else NoServiceBrowser),
         hostStore = store,
+        pairings = PairingStore(KeystoreSecretStore(app)),
+        name = "Android phone",
         scope = scope,
         bluetooth = central?.let { BluetoothFinder(it, store, log = { Log.i(TAG, it) }) },
     )

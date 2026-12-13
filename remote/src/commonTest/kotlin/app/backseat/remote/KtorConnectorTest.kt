@@ -1,7 +1,10 @@
 package app.backseat.remote
 
 import app.backseat.protocol.Codec
+import app.backseat.protocol.PROTOCOL_VERSION
+import app.backseat.protocol.PingInfo
 import app.backseat.remote.net.KtorConnector
+import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.net.authority
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -9,7 +12,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
@@ -18,12 +23,9 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class KtorConnectorTest {
 
@@ -46,78 +48,64 @@ class KtorConnectorTest {
             handler(request)
         }).also { opened += it }
 
-    @Test fun pingIsTrueForTheExactAnswer() = answered {
-        val c = connector { respond("backseat ok") }
-        assertTrue(c.ping("172.20.10.5", 700))
-        assertEquals("http://172.20.10.5:8765/ping", requests.single().url.toString())
+    private val info = PingInfo(player = PLAYER_ID, pairing = true)
+
+    private fun MockRequestHandleScope.json(info: PingInfo) = respond(Codec.encode(info), headers = headersOf(HttpHeaders.ContentType, "application/json"))
+
+    @Test fun pingGivesThePingInfoOfA200WithTheJson() = answered {
+        val c = connector { json(info) }
+        assertEquals(info, c.ping("172.20.10.5", 700))
+        assertEquals("http://172.20.10.5:8765/v3/ping", requests.single().url.toString())
     }
 
-    @Test fun pingAllowsTrailingWhitespace() = answered {
-        assertTrue(connector { respond("backseat ok\r\n") }.ping("172.20.10.5", 700))
+    @Test fun pingGivesAnotherVersionAsItIs() = answered {
+        // The view model tells the parent to update; the ping must not hide it.
+        val later = PingInfo(protocol = PROTOCOL_VERSION + 1, player = "a player of the future", pairing = false)
+        assertEquals(later, connector { json(later) }.ping("172.20.10.5", 700))
     }
 
-    @Test fun pingIsFalseForAnotherProgramOnThePort() = answered {
-        assertFalse(connector { respond("backseat-probe ok") }.ping("172.20.10.5", 700))
-        assertFalse(connector { respond("") }.ping("172.20.10.5", 700))
-        assertFalse(connector { respond("not backseat ok") }.ping("172.20.10.5", 700))
+    @Test fun pingIsNullFor404() = answered {
+        assertNull(connector { respond(Codec.encode(info), HttpStatusCode.NotFound) }.ping("172.20.10.5", 700))
+        assertNull(connector { respondError(HttpStatusCode.InternalServerError, Codec.encode(info)) }.ping("172.20.10.5", 700))
     }
 
-    @Test fun pingIsFalseForOtherStatuses() = answered {
-        assertFalse(connector { respond("backseat ok", HttpStatusCode.NotFound) }.ping("172.20.10.5", 700))
-        assertFalse(connector { respondError(HttpStatusCode.InternalServerError, "backseat ok") }.ping("172.20.10.5", 700))
+    @Test fun pingIsNullForTheOldBody() = answered {
+        assertNull(connector { respond("backseat ok") }.ping("172.20.10.5", 700))
+    }
+
+    @Test fun pingIsNullForGarbage() = answered {
+        assertNull(connector { respond("") }.ping("172.20.10.5", 700))
+        assertNull(connector { respond("{\"protocol\":3}") }.ping("172.20.10.5", 700))
+        assertNull(connector { respond("not json") }.ping("172.20.10.5", 700))
+        // A version-3 answer must carry a real player id: one could not be paired with.
+        assertNull(connector { json(info.copy(player = "not an id")) }.ping("172.20.10.5", 700))
     }
 
     @Test fun pingNeverThrows() = answered {
-        assertFalse(connector { throw IllegalStateException("unreachable") }.ping("172.20.10.5", 700))
+        assertNull(connector { throw IllegalStateException("unreachable") }.ping("172.20.10.5", 700))
     }
 
-    @Test fun pingGivesUpAfterTheTimeout() = runTest {
+    @Test fun pingIsNullAfterTheTimeout() = runTest {
         val c = connector { awaitCancellation() }
-        assertFalse(c.ping("172.20.10.5", 700))
+        assertNull(c.ping("172.20.10.5", 700))
         assertEquals(700, currentTime)
     }
 
-    @Test fun libraryIsDecoded() = answered {
-        val body = Codec.encode(library(4))
-        val c = connector { respond(body) }
-        assertEquals(library(4), c.library("172.20.10.5"))
-        assertEquals("http://172.20.10.5:8765/library", requests.single().url.toString())
-    }
-
-    @Test fun libraryIsNullOnAnyFailure() = answered {
-        assertNull(connector { respondError(HttpStatusCode.InternalServerError) }.library("h"))
-        assertNull(connector { respond("not json") }.library("h"))
-        assertNull(connector { throw IllegalStateException("x") }.library("h"))
-    }
-
-    @Test fun libraryIsNullWhenNobodyAnswers() = runTest {
-        assertNull(connector { awaitCancellation() }.library("h"))
-        assertEquals(5_000, currentTime)
-    }
-
-    @Test fun thumbIsTheBodyOr404IsNull() = answered {
-        val jpeg = byteArrayOf(1, 2, 3)
-        val c = connector { if (it.url.encodedPath == "/thumb/abc") respond(jpeg) else respondError(HttpStatusCode.NotFound) }
-        assertContentEquals(jpeg, c.thumb("172.20.10.5", "abc"))
-        assertNull(c.thumb("172.20.10.5", "other"))
-        assertNull(connector { throw IllegalStateException("x") }.thumb("h", "abc"))
-    }
-
-    @Test fun thumbIdIsEncodedInThePath() = answered {
-        connector { respond(byteArrayOf(1)) }.thumb("172.20.10.5", "a b/c")
-        assertEquals("/thumb/a%20b%2Fc", requests.single().url.encodedPath)
-    }
-
     @Test fun openThrowsWhenTheSocketCannotBeOpened() = answered {
-        assertFailsWith<Exception> { connector { respondError(HttpStatusCode.NotFound) }.open("172.20.10.5") }
-        assertFailsWith<Exception> { connector { throw IllegalStateException("refused") }.open("172.20.10.5") }
-        assertEquals("ws://172.20.10.5:8765/control", requests.first().url.toString())
+        assertFailsWith<Exception> { connector { respondError(HttpStatusCode.NotFound) }.open("172.20.10.5", pairingWith()) }
+        assertFailsWith<Exception> { connector { throw IllegalStateException("refused") }.open("172.20.10.5", pairingWith()) }
+        assertEquals("ws://172.20.10.5:8765/v3/control", requests.first().url.toString())
     }
 
     @Test fun cameraThrowsWhenTheSocketCannotBeOpened() = answered {
-        assertFailsWith<Exception> { connector { respondError(HttpStatusCode.NotFound) }.camera("172.20.10.5").toList() }
-        assertFailsWith<Exception> { connector { throw IllegalStateException("refused") }.camera("172.20.10.5").toList() }
-        assertEquals("ws://172.20.10.5:8765/camera", requests.first().url.toString())
+        assertFailsWith<Exception> { connector { respondError(HttpStatusCode.NotFound) }.camera("172.20.10.5", pairingWith()).toList() }
+        assertFailsWith<Exception> { connector { throw IllegalStateException("refused") }.camera("172.20.10.5", pairingWith()).toList() }
+        assertEquals("ws://172.20.10.5:8765/v3/camera", requests.first().url.toString())
+    }
+
+    @Test fun pairingIsFailedWhenTheSocketCannotBeOpened() = answered {
+        assertEquals(PairOutcome.Failed, connector { respondError(HttpStatusCode.NotFound) }.pair("172.20.10.5", "123456", "Test"))
+        assertEquals("ws://172.20.10.5:8765/v3/pair", requests.single().url.toString())
     }
 
     @Test fun ipv6LiteralsGoInBrackets() {
@@ -128,7 +116,7 @@ class KtorConnectorTest {
     }
 
     @Test fun ipv6ZoneReachesTheEngineEncoded() = answered {
-        connector { respond("backseat ok") }.ping("fe80::1%en0", 700)
-        assertEquals("http://[fe80::1%25en0]:8765/ping", requests.single().url.toString())
+        connector { json(info) }.ping("fe80::1%en0", 700)
+        assertEquals("http://[fe80::1%25en0]:8765/v3/ping", requests.single().url.toString())
     }
 }

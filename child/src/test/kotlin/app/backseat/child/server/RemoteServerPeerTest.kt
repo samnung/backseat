@@ -22,7 +22,6 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -45,7 +44,7 @@ class RemoteServerPeerTest {
     private val controller = CarController(FakeEngine(), FakeDevice(), store, FakeSource(), camera, scope)
     private val registry = RemoteRegistry(store)
     private val desk = PairingDesk(registry, scope, clock = { System.nanoTime() / 1_000_000 })
-    private val port = ServerSocket(0).use { it.localPort }
+    private val port = freePort()
     private val asked = Collections.synchronizedList(mutableListOf<String>())
     private val logs = Collections.synchronizedList(mutableListOf<String>())
     private val thumbRequests = Collections.synchronizedList(mutableListOf<String>())

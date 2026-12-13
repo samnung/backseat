@@ -5,44 +5,73 @@ import app.backseat.protocol.LibraryResponse
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.PlayerState
 import app.backseat.protocol.Reply
+import app.backseat.protocol.secure.Pairing
+import app.backseat.protocol.secure.PairingWire
 import app.backseat.remote.ble.BluetoothFinder
 import app.backseat.remote.ble.BluetoothHint
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.Discovery
+import app.backseat.remote.net.Found
 import app.backseat.remote.net.Link
+import app.backseat.remote.net.NotPairedException
+import app.backseat.remote.net.PairOutcome
+import app.backseat.remote.pairing.PairingOffer
+import app.backseat.remote.pairing.PairingStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 enum class ConnectionStatus { Searching, Connected, NotConnected, VersionMismatch }
 
 /** The link a [ConnectionStatus.Connected] remote uses. */
 enum class Transport { WiFi, Bluetooth }
 
-/** While not connected: what to tell about pairing this phone over Bluetooth. */
+/** While not connected: what to tell about pairing this phone. */
 enum class PairingHint {
-    /** A player is in reach over Bluetooth, this phone is not one of its remotes, pairing mode is closed. */
+    /** A player is in reach, this phone is not one of its remotes (or no longer), and its pairing mode is closed. */
     PairThisPhone,
 
-    /** Pairing is under way: the system's prompt may be up on both phones. */
+    /** As [PairThisPhone], with the player's pairing mode open: the code it shows can be entered ([RemoteViewModel.submitCode]). */
+    EnterCode,
+
+    /** A code is being tried, and after a right one until the link it made is up. (Bluetooth, until it pairs by code: the system's prompt may be up.) */
     Pairing,
+}
+
+/** Why the last code tried did not pair; shown with the code entry. */
+enum class CodeNote {
+    /** The player's code was another one. */
+    NoMatch,
+
+    /** The exchange broke off before it was done. */
+    NotFinished,
 }
 
 data class RemoteUiState(
@@ -53,20 +82,28 @@ data class RemoteUiState(
     val transport: Transport = Transport.WiFi,
     /** Only while [ConnectionStatus.Searching] or [ConnectionStatus.NotConnected]. */
     val pairing: PairingHint? = null,
+    /** Only with [pairing]: the outcome of the last code tried, until the next one or until there is nothing to pair with. */
+    val codeNote: CodeNote? = null,
 )
 
 /**
  * Finds the Android, keeps links to it, and shows only what it reports: [send] never changes [ui].
  *
- * Two links are looked for at once: Wi-Fi (as before) and, with [bluetooth], Bluetooth. Each runs on
- * its own; the one *in use* is Wi-Fi whenever Wi-Fi has a matching state, otherwise Bluetooth when it
- * has one. So whichever answers first is used, Wi-Fi takes over as soon as it is there, and when Wi-Fi
- * drops while Bluetooth is up, Bluetooth is used at once, without passing through "not connected".
- * [ui] shows the state last reported on the link in use, and nothing else; [send] goes to that link
- * only, so a command is never sent twice, and one queued on a link that ends is dropped with it.
+ * Two links are looked for at once: Wi-Fi and, with [bluetooth], Bluetooth. Each runs on its own; the
+ * one *in use* is Wi-Fi whenever Wi-Fi has a matching state, otherwise Bluetooth when it has one. So
+ * whichever answers first is used, Wi-Fi takes over as soon as it is there, and when Wi-Fi drops while
+ * Bluetooth is up, Bluetooth is used at once, without passing through "not connected". [ui] shows the
+ * state last reported on the link in use, and nothing else; [send] goes to that link only, so a
+ * command is never sent twice, and one queued on a link that ends is dropped with it.
  *
- * [scope] must be confined to one thread (the UI thread) and [start], [stop] and [send] must be
- * called on that thread: the state below is plain fields, safe only because nothing runs in
+ * Over Wi-Fi only paired remotes are served: the remote keeps one pairing in [pairings], and opens a
+ * link with it only to the player whose id it holds, so with two players in reach its own wins and no
+ * Hello ever goes to another. A player found without a pairing for it is offered for pairing (see
+ * [wifiAttempt]); [submitCode] tries the code the parent read on the player, introducing this remote
+ * as [name].
+ *
+ * [scope] must be confined to one thread (the UI thread) and [start], [stop], [send] and [submitCode]
+ * must be called on that thread: the state below is plain fields, safe only because nothing runs in
  * parallel. All work runs on [scope]; nothing blocks.
  *
  * A link that sends nothing at all (no state, no error frame; over Bluetooth, no fragment) for
@@ -74,13 +111,16 @@ data class RemoteUiState(
  * seconds, and a dead Android sends no FIN.
  *
  * The library is fetched over the link in use when its revision changes (a new Wi-Fi link fetches it
- * afresh; Bluetooth, which is slow, only when the revision is not the one shown). Thumbnails and the
- * camera picture ([cameraFrame], over a second socket of its own, [CameraLink]) exist on Wi-Fi only.
+ * afresh; Bluetooth, which is slow, only when the revision is not the one shown). Thumbnails ([thumb])
+ * and the camera picture ([cameraFrame], over a second socket of its own, [CameraLink]) exist on
+ * Wi-Fi only.
  */
 class RemoteViewModel(
     private val connector: Connector,
     private val discovery: Discovery,
     private val hostStore: HostStore,
+    private val pairings: PairingStore,
+    private val name: String,
     private val scope: CoroutineScope,
     private val silenceTimeoutMs: Long = 6_000,
     private val bluetooth: BluetoothFinder? = null,
@@ -88,12 +128,17 @@ class RemoteViewModel(
     private val _ui = MutableStateFlow(RemoteUiState())
     val ui: StateFlow<RemoteUiState> = _ui.asStateFlow()
 
-    private val _host = MutableStateFlow<String?>(null)
+    /** The Wi-Fi link in use, if it is the one in use. */
+    private val _wifi = MutableStateFlow<CameraTarget?>(null)
 
     /** The connected Android, for thumbnails; `null` unless [ConnectionStatus.Connected] over Wi-Fi. */
-    val host: String? get() = _host.value
+    val host: String? get() = _wifi.value?.host
 
     private val camera = CameraLink(connector)
+    private val offering = WifiOffering(connector, discovery, hostStore, pairings, name)
+
+    /** The one thread of [scope]: [thumb] is called from elsewhere and reads the state below there. */
+    private val confined: CoroutineContext = scope.coroutineContext[ContinuationInterceptor] ?: EmptyCoroutineContext
 
     /**
      * The newest camera frame (raw JPEG) while [ConnectionStatus.Connected] over Wi-Fi and the Android
@@ -115,6 +160,8 @@ class RemoteViewModel(
         var mismatch = false
         var outbox: Channel<Command>? = null
         var host: String? = null
+        var link: Link? = null
+        var pairing: Pairing? = null
         var fetch: (suspend () -> LibraryResponse?)? = null
         var scope: CoroutineScope? = null
 
@@ -123,18 +170,39 @@ class RemoteViewModel(
             mismatch = false
             outbox = null
             host = null
+            link = null
+            pairing = null
             fetch = null
             scope = null
         }
     }
 
-    private class Run {
+    private class Run(val scope: CoroutineScope) {
         val wifi = Slot(Transport.WiFi)
         val ble = Slot(Transport.Bluetooth)
 
         /** Wi-Fi attempts that failed in a row (no first `State`). */
         var wifiFailed = 0
+
+        /** The last player found over Wi-Fi speaks another version. */
+        var wifiMismatch = false
         var hint: BluetoothHint? = null
+
+        /** Wi-Fi's offer while it has one; Task 12 adds Bluetooth's beside it. */
+        var wifiOffer: PairingOffer? = null
+
+        /** The stored pairing the player refused this run: tried again only now and then ([WifiOffering]). */
+        var refused: Pairing? = null
+
+        /** A code being tried. */
+        var pairingJob: Job? = null
+
+        /** A code just paired: "Pairing…" stays until the Wi-Fi attempt it starts has a state or ends. */
+        var paired = false
+        var note: CodeNote? = null
+
+        /** Callers of [thumb] wait here for their turn, one request on the link at a time. */
+        val thumbTurn = Mutex()
 
         /** The revision whose library is shown; set only once its fetch succeeded. */
         var fetchedRevision: Int? = null
@@ -149,20 +217,24 @@ class RemoteViewModel(
             ble.player != null -> ble
             else -> null
         }
+
+        /** Wi-Fi's first, so a code goes to Wi-Fi's offer when both are open. */
+        fun offers(): List<PairingOffer> = listOfNotNull(wifiOffer)
     }
 
     fun start() {
         if (job != null) return
-        val run = Run().also { this.run = it }
+        val runJob = Job(scope.coroutineContext[Job])
+        val run = Run(CoroutineScope(scope.coroutineContext + runJob)).also { this.run = it }
+        job = runJob
         _ui.update { RemoteUiState(library = it.library) }
-        job = scope.launch {
-            launch { wifiLoop(run) }
-            bluetooth?.let { finder -> launch { bluetoothLoop(run, finder) } }
-        }
+        run.scope.launch { wifiLoop(run) }
+        bluetooth?.let { finder -> run.scope.launch { bluetoothLoop(run, finder) } }
         // A job of its own, beside the control loop: nothing on the camera's path can end or delay that.
-        cameraJob = scope.launch { camera.follow(cameraHost()) }
+        cameraJob = scope.launch { camera.follow(cameraTarget()) }
     }
 
+    /** Ends everything this run started, a code being tried included. */
     fun stop() {
         val running = job ?: return
         job = null
@@ -171,7 +243,7 @@ class RemoteViewModel(
         cameraJob?.cancel()
         cameraJob = null
         camera.clear()
-        _host.value = null
+        _wifi.value = null
         _ui.update { RemoteUiState(library = it.library) }
     }
 
@@ -181,40 +253,104 @@ class RemoteViewModel(
         run?.inUse()?.outbox?.trySend(command)
     }
 
-    /** The host whose camera to show: only while connected over Wi-Fi and the Android reports the camera on. */
-    private fun cameraHost(): Flow<String?> = combine(_ui, _host) { ui, host ->
-        host.takeIf { ui.status == ConnectionStatus.Connected && ui.player?.cameraOn == true }
+    /**
+     * Tries [code] with the open offer (Wi-Fi's first). Ignored unless [code] is six digits and an
+     * offer is open, and while another code is being tried. A pairing it makes replaces the stored one
+     * and is connected with at once.
+     */
+    fun submitCode(code: String) {
+        val run = run ?: return
+        if (!PairingWire.isCode(code) || run.pairingJob != null) return
+        val offer = run.offers().firstOrNull { it.open } ?: return
+        run.note = null
+        run.pairingJob = run.scope.launch {
+            try {
+                val outcome = try {
+                    offer.pair(code)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PairOutcome.Failed
+                }
+                when (outcome) {
+                    is PairOutcome.Paired -> {
+                        pairings.pairing = outcome.pairing // replaces any other; the offer then connects with it
+                        run.paired = true
+                    }
+                    PairOutcome.WrongCode -> run.note = CodeNote.NoMatch
+                    PairOutcome.Failed -> run.note = CodeNote.NotFinished
+                    PairOutcome.Closed -> Unit
+                }
+            } finally {
+                run.pairingJob = null
+                publish(run)
+            }
+        }
+        publish(run)
     }
 
-    /** Null without a Wi-Fi link: there are no thumbnails over Bluetooth. */
-    suspend fun thumb(videoId: String): ByteArray? {
-        val h = host ?: return null
-        return connector.thumb(h, videoId)
+    /** The camera to show: only while connected over Wi-Fi and the Android reports the camera on. */
+    private fun cameraTarget(): Flow<CameraTarget?> = combine(_ui, _wifi) { ui, wifi ->
+        wifi.takeIf { ui.status == ConnectionStatus.Connected && ui.player?.cameraOn == true }
+    }
+
+    /**
+     * The picture of [videoId], over the Wi-Fi link in use; null without one (there are none over
+     * Bluetooth). The link asks for one at a time, so callers wait for their turn, in order; one that
+     * is cancelled while it waits leaves the queue at once. A request already sent runs to its answer
+     * (at most the link's thumbnail timeout) even when its caller gives up: a message cut off half sent
+     * would end the link, and it keeps the next caller waiting only that long.
+     */
+    suspend fun thumb(videoId: String): ByteArray? = withContext(confined) {
+        val run = run ?: return@withContext null
+        run.thumbTurn.withLock {
+            // Looked up when this caller's turn comes: the link in use then.
+            val slot = run.inUse()?.takeIf { it === run.wifi && run === this@RemoteViewModel.run } ?: return@withLock null
+            val link = slot.link ?: return@withLock null
+            val linkScope = slot.scope ?: return@withLock null
+            val request = linkScope.async { link.thumb(videoId) }
+            try {
+                request.await()
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                null // the link ended
+            } finally {
+                withContext(NonCancellable) { request.join() }
+            }
+        }
     }
 
     /** Shows what [run] knows, unless it is no longer the current run; then makes sure of the library. */
     private fun publish(run: Run) {
         if (run !== this.run) return
         val use = run.inUse()
-        _host.value = run.wifi.host.takeIf { use === run.wifi }
+        _wifi.value = if (use === run.wifi) CameraTarget(run.wifi.host!!, run.wifi.pairing!!) else null
         _ui.update { old ->
             when {
                 use != null -> RemoteUiState(ConnectionStatus.Connected, use.player, old.library, use.transport)
-                run.wifi.mismatch || run.ble.mismatch || run.hint == BluetoothHint.VersionMismatch ->
+                run.wifiMismatch || run.wifi.mismatch || run.ble.mismatch || run.hint == BluetoothHint.VersionMismatch ->
                     RemoteUiState(ConnectionStatus.VersionMismatch, null, old.library)
-                else -> RemoteUiState(
-                    status = if (run.wifiFailed >= MAX_FAILED_ATTEMPTS) ConnectionStatus.NotConnected else ConnectionStatus.Searching,
-                    library = old.library,
-                    pairing = when (run.hint) {
-                        BluetoothHint.Pairing -> PairingHint.Pairing
-                        // Not before Wi-Fi had its first try, which usually wins: no hint flashing up at every start.
-                        BluetoothHint.PairThisPhone -> PairingHint.PairThisPhone.takeIf { run.wifiFailed > 0 }
-                        else -> null
-                    },
-                )
+                else -> {
+                    val pairing = pairingHint(run)
+                    RemoteUiState(
+                        status = if (run.wifiFailed >= MAX_FAILED_ATTEMPTS) ConnectionStatus.NotConnected else ConnectionStatus.Searching,
+                        library = old.library,
+                        pairing = pairing,
+                        codeNote = run.note.takeIf { pairing != null },
+                    )
+                }
             }
         }
         checkLibrary(run)
+    }
+
+    private fun pairingHint(run: Run): PairingHint? = when {
+        run.pairingJob != null || run.paired || run.hint == BluetoothHint.Pairing -> PairingHint.Pairing
+        run.offers().any { it.open } -> PairingHint.EnterCode
+        run.offers().isNotEmpty() -> PairingHint.PairThisPhone
+        // Not before Wi-Fi had its first try, which usually wins: no hint flashing up at every start.
+        run.hint == BluetoothHint.PairThisPhone && run.wifiFailed > 0 -> PairingHint.PairThisPhone
+        else -> null
     }
 
     /**
@@ -256,20 +392,23 @@ class RemoteViewModel(
     }
 
     /**
-     * One attempt after another: find, open, serve until the link ends. An attempt that does not
-     * reach a first `State` counts as failed; three failed in a row mean [ConnectionStatus.NotConnected]
-     * (unless Bluetooth is in use), and retrying goes on. A first `State` resets the count.
+     * One attempt after another, each a [wifiAttempt]. An attempt that does not reach a first `State`
+     * counts as failed; three failed in a row mean [ConnectionStatus.NotConnected] (unless Bluetooth is
+     * in use), and retrying goes on. A first `State` resets the count. A new pairing ends the wait
+     * between attempts: it is connected with at once.
      */
     private suspend fun wifiLoop(run: Run) {
         var waits = 0 // the ladder: 1 s, 2 s, then 5 s; a first State starts it over
         while (true) {
             val gotState = try {
-                val host = discovery.find(hostStore.lastHost)
-                host != null && openAndServe(run, host)
+                wifiAttempt(run)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 false // whatever went wrong, it is one more failed attempt, never the end of retrying
+            } finally {
+                run.paired = false
+                endOffer(run)
             }
             if (gotState) {
                 run.wifiFailed = 0
@@ -278,8 +417,89 @@ class RemoteViewModel(
                 run.wifiFailed++
             }
             publish(run)
-            delay(retryDelayMs(waits++))
+            val before = pairings.pairing
+            withTimeoutOrNull(retryDelayMs(waits++)) { pairings.current.first { it !== before } }
         }
+    }
+
+    /**
+     * Finds a player (this remote's own first, see [Discovery.find]) and serves a link to it until the
+     * link ends; true when it sent a matching state. A player of another version is a mismatch. With a
+     * pairing for the player found, a link is opened with it; a player that says it does not know this
+     * remote leaves the pairing stored (the answer is not authenticated, so anyone could fake it) but
+     * counts as not paired with for this run. Without a pairing that may be used, the player is offered
+     * for pairing ([WifiOffering.offer]) until it is gone, a pairing for it is made, or a pairing may be
+     * tried again.
+     */
+    private suspend fun wifiAttempt(run: Run): Boolean {
+        var found = discovery.find(hostStore.lastHost, pairings.pairing?.playerId)
+        var retry = false
+        while (true) {
+            run.wifiMismatch = found != null && found.info.protocol != PROTOCOL_VERSION
+            if (found == null || run.wifiMismatch) return false
+            val pairing = pairings.pairing
+            // Never a Hello to a player whose id is not the pairing's.
+            if (pairing != null && pairing.playerId == found.info.player && (pairing !== run.refused || retry)) {
+                when (val opened = openLink(found.host, pairing)) {
+                    Opened.Failed -> return false
+                    Opened.Refused -> run.refused = pairing
+                    is Opened.Up -> {
+                        if (run.refused === pairing) run.refused = null
+                        endOffer(run)
+                        val link = opened.link
+                        return serve(run, run.wifi, link, found.host, pairing, fetch = { link.library() }, activity = emptyFlow())
+                    }
+                }
+            }
+            val next = offer(run, found)
+            found = next.found
+            retry = next.retry
+        }
+    }
+
+    private sealed interface Opened {
+        class Up(val link: Link) : Opened
+
+        /** The player does not know this remote. */
+        data object Refused : Opened
+
+        /** No link: the connection or the handshake failed, or took too long. */
+        data object Failed : Opened
+    }
+
+    private suspend fun openLink(host: String, pairing: Pairing): Opened {
+        var link: Link? = null
+        try {
+            // Assigned inside, so a link that comes as the time runs out is still taken, never lost.
+            withTimeoutOrNull(OPEN_TIMEOUT_MS) { link = connector.open(host, pairing) }
+        } catch (e: NotPairedException) {
+            return Opened.Refused
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Opened.Failed
+        }
+        return link?.let { Opened.Up(it) } ?: Opened.Failed
+    }
+
+    /** Offers [found] for pairing through [offering], until the attempt can go on; see [WifiOffering.offer]. */
+    private suspend fun offer(run: Run, found: Found): WifiOffering.Next =
+        offering.offer(found, show = { showOffer(run, it) }, codeUnderWay = { run.pairingJob != null }).also {
+            // The offer stays shown when the attempt goes on with the same player, so it does not flicker.
+            if (it.found?.host != found.host) endOffer(run)
+        }
+
+    private fun showOffer(run: Run, offer: PairingOffer) {
+        run.wifiOffer = offer
+        publish(run)
+    }
+
+    /** No offer any more: its note goes with it. */
+    private fun endOffer(run: Run) {
+        if (run.wifiOffer == null) return
+        run.wifiOffer = null
+        if (run.offers().isEmpty()) run.note = null
+        publish(run)
     }
 
     /** Bluetooth links, one after another, for as long as this run lasts. */
@@ -290,7 +510,7 @@ class RemoteViewModel(
                     run.hint = hint
                     publish(run)
                 }
-                serve(run, run.ble, link, host = null, fetch = { link.library() }, activity = link.activity)
+                serve(run, run.ble, link, host = null, pairing = null, fetch = { link.library() }, activity = link.activity)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -299,20 +519,6 @@ class RemoteViewModel(
             publish(run)
             delay(BLUETOOTH_RETRY_MS)
         }
-    }
-
-    /** One socket's life. Returns true when the Android sent a matching state. */
-    private suspend fun openAndServe(run: Run, host: String): Boolean {
-        val link = withTimeoutOrNull(OPEN_TIMEOUT_MS) {
-            try {
-                connector.open(host)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-        } ?: return false
-        return serve(run, run.wifi, link, host, fetch = { connector.library(host) }, activity = emptyFlow())
     }
 
     /**
@@ -326,6 +532,7 @@ class RemoteViewModel(
         slot: Slot,
         link: Link,
         host: String?,
+        pairing: Pairing?,
         fetch: suspend () -> LibraryResponse?,
         activity: Flow<Unit>,
     ): Boolean {
@@ -358,12 +565,15 @@ class RemoteViewModel(
                         }
                         if (!gotState && slot.transport == Transport.WiFi) {
                             run.fetchedRevision = null // a new Wi-Fi link fetches the library afresh
+                            run.paired = false
                         }
                         gotState = true
                         slot.mismatch = false
                         if (slot.outbox == null) {
                             slot.outbox = commands
                             slot.host = host
+                            slot.link = link
+                            slot.pairing = pairing
                             slot.fetch = fetch
                             slot.scope = this@coroutineScope
                             if (host != null && hostStore.lastHost != host) hostStore.lastHost = host

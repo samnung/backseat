@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import app.backseat.protocol.Command
 import app.backseat.remote.FakeConnector
 import app.backseat.remote.FakeHostStore
+import app.backseat.remote.PLAYER_ID
+import app.backseat.remote.pairingStore
+import app.backseat.remote.pairingWith
 import app.backseat.remote.Haptics
 import app.backseat.remote.RemoteViewModel
 import app.backseat.remote.Transport
@@ -51,7 +54,10 @@ class RemoteAppTest {
         }
         // The view model wants one thread: the compose test sets Main to its own dispatcher.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val vm = RemoteViewModel(connector, Discovery(connector, hosts), store, scope, silenceTimeoutMs = 3_600_000, bluetooth = bluetooth)
+        val vm = RemoteViewModel(
+            connector, Discovery(connector, hosts), store, pairingStore(pairingWith(PLAYER_ID)), "Test", scope,
+            silenceTimeoutMs = 3_600_000, bluetooth = bluetooth,
+        )
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
     }
