@@ -14,6 +14,7 @@ class P256KeyPair(val publicKey: ByteArray, val privateKey: ByteArray)
  */
 object SystemCrypto {
     private const val P256_POINT_BYTES = 65
+    private const val P256_SCALAR_BYTES = 32
     private const val UNCOMPRESSED = 0x04.toByte()
 
     fun sha256(data: ByteArray): ByteArray = systemSha256(data)
@@ -21,8 +22,9 @@ object SystemCrypto {
     fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray = systemHmacSha256(key, data)
 
     /**
-     * AES-256 in counter mode, the 16-byte [counterBlock] counting up as one big-endian number.
-     * Encrypting and decrypting are the same call.
+     * AES-256 in counter mode, starting at the 16-byte [counterBlock]. Only its low 64 bits are
+     * relied on to count up (big-endian): past their end the JVM carries into the high half and iOS
+     * wraps to zero, so a caller must never let them wrap. Encrypting and decrypting are the same call.
      *
      * @throws IllegalArgumentException if [key] is not 32 bytes or [counterBlock] not 16.
      */
@@ -46,10 +48,15 @@ object SystemCrypto {
      * The ECDH shared secret (the X coordinate, 32 bytes) of [own] and [peerPublicKey], or null when
      * [peerPublicKey] is not a valid uncompressed point: wrong length, wrong prefix, or not on the
      * curve. A point off the curve must never reach the agreement: it can leak the private key.
+     *
+     * @throws IllegalArgumentException if [own] does not have the sizes of a P-256 pair. That is the
+     *   caller's bug, not something the peer sent, so it must not read as a refused peer.
      */
     fun p256SharedSecret(own: P256KeyPair, peerPublicKey: ByteArray): ByteArray? {
+        require(own.publicKey.size == P256_POINT_BYTES) { "own public key must be $P256_POINT_BYTES bytes, was ${own.publicKey.size}" }
+        require(own.privateKey.size == P256_SCALAR_BYTES) { "own private key must be $P256_SCALAR_BYTES bytes, was ${own.privateKey.size}" }
         if (peerPublicKey.size != P256_POINT_BYTES || peerPublicKey[0] != UNCOMPRESSED) return null
-        return systemP256SharedSecret(own, peerPublicKey)
+        return systemP256SharedSecret(own, peerPublicKey)?.takeIf { it.size == P256_SCALAR_BYTES }
     }
 }
 

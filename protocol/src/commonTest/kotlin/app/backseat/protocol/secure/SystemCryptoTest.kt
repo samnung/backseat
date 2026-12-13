@@ -20,9 +20,11 @@ class SystemCryptoTest {
         "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
         hkdfSha256(ByteArray(22) { 0x0b }, hex("000102030405060708090a0b0c"), hex("f0f1f2f3f4f5f6f7f8f9"), 42).toHex())
 
-    @Test fun hkdfRfc5869Case3() = assertEquals(   // RFC: no salt means 32 zero bytes
-        "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8",
-        hkdfSha256(ByteArray(22) { 0x0b }, ByteArray(32), ByteArray(0), 42).toHex())
+    @Test fun hkdfRfc5869Case3() {   // RFC: no salt means 32 zero bytes
+        val okm = "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
+        assertEquals(okm, hkdfSha256(ByteArray(22) { 0x0b }, ByteArray(32), ByteArray(0), 42).toHex())
+        assertEquals(okm, hkdfSha256(ByteArray(22) { 0x0b }, ByteArray(0), ByteArray(0), 42).toHex())
+    }
 
     // NIST SP 800-38A, F.5.5 (CTR-AES256.Encrypt), first two blocks.
     private val ctrKey = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
@@ -37,7 +39,6 @@ class SystemCryptoTest {
         assertEquals(0, SystemCrypto.aes256Ctr(ctrKey, ctrBlock, ByteArray(0)).size)
         assertFailsWith<IllegalArgumentException> { SystemCrypto.aes256Ctr(ctrKey.copyOf(16), ctrBlock, ctrPlain) }
     }
-
     // RFC 5903, 8.1
     private val i = hex("c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433")
     private val gi = hex("04 dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c3772581180 5271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3")
@@ -65,6 +66,13 @@ class SystemCryptoTest {
         assertNull(SystemCrypto.p256SharedSecret(own, gr.copyOf(64)))
         assertNull(SystemCrypto.p256SharedSecret(own, gr.copyOf().also { it[0] = 2 }))
         assertNull(SystemCrypto.p256SharedSecret(own, ByteArray(65).also { it[0] = 4 })) // (0, 0)
+        // (0, y) on the curve, but written with x = p: a coordinate must be below p.
+        assertNull(SystemCrypto.p256SharedSecret(own, hex("04 ffffffff00000001000000000000000000000000ffffffffffffffffffffffff 66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4")))
+    }
+
+    @Test fun aWrongOwnKeyPairIsTheCallersBug() {
+        assertFailsWith<IllegalArgumentException> { SystemCrypto.p256SharedSecret(P256KeyPair(gi, i.copyOf(31)), gr) }
+        assertFailsWith<IllegalArgumentException> { SystemCrypto.p256SharedSecret(P256KeyPair(gi.copyOf(64), i), gr) }
     }
 
     @Test fun randomIsRandom() {
