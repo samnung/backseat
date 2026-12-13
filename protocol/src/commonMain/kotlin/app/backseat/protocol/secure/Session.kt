@@ -1,13 +1,13 @@
 package app.backseat.protocol.secure
 
-private const val ID_CHARS = 16
-private const val NONCE_BYTES = 32
+internal const val ID_CHARS = 16
+internal const val NONCE_BYTES = 32
 
 /** What a remote keeps of a pairing: both ids and the 32-byte key the pairing produced. */
 class Pairing(val playerId: String, val remoteId: String, val key: ByteArray) {
     init {
-        require(isId(playerId)) { "the player id is $ID_CHARS lowercase hex characters" }
-        require(isId(remoteId)) { "the remote id is $ID_CHARS lowercase hex characters" }
+        require(PairingWire.isId(playerId)) { "the player id is $ID_CHARS lowercase hex characters" }
+        require(PairingWire.isId(remoteId)) { "the remote id is $ID_CHARS lowercase hex characters" }
         require(key.size == 32) { "a pairing key is 32 bytes, was ${key.size}" }
     }
 }
@@ -46,11 +46,8 @@ private fun sealKeys(pairingKey: ByteArray, rr: ByteArray, rp: ByteArray, channe
     return SealKeys(okm.copyOfRange(0, 32), okm.copyOfRange(32, 64))
 }
 
-/** True for an id as the protocol writes it: 16 characters, each 0-9 or a-f. */
-private fun isId(id: String): Boolean = id.length == ID_CHARS && id.all { it in '0'..'9' || it in 'a'..'f' }
-
 // A short answer from the random source would weaken a nonce without anyone noticing.
-private fun nonce(random: (Int) -> ByteArray): ByteArray {
+internal fun nonce(random: (Int) -> ByteArray): ByteArray {
     val bytes = random(NONCE_BYTES)
     check(bytes.size == NONCE_BYTES) { "the random source gave ${bytes.size} bytes, not $NONCE_BYTES" }
     return bytes
@@ -133,7 +130,7 @@ class PlayerHandshake(
         if (answered) return Answer.Bad
         if (message.size != 1 + ID_CHARS + NONCE_BYTES || message[0].toInt() != HandshakeWire.HELLO) return Answer.Bad
         val id = message.copyOfRange(1, 1 + ID_CHARS).decodeToString()
-        if (!isId(id)) return Answer.Bad
+        if (!PairingWire.isId(id)) return Answer.Bad
         answered = true
         val key = keyOf(id) ?: return Answer.NotPaired(byteArrayOf(HandshakeWire.NOT_PAIRED.toByte()))
         val rr = message.copyOfRange(1 + ID_CHARS, message.size)
