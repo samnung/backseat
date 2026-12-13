@@ -51,8 +51,9 @@ class KeystoreSecretStore(context: Context) : SecretStore {
                 Base64.Default.encode(iv + cipher.doFinal(plain.encodeToByteArray()))
             }
         }
-        // A value that could not be encrypted removes the old one rather than leave it in place.
-        preferences.edit { if (wrapped == null) remove(VALUE_KEY) else putString(VALUE_KEY, wrapped) }
+        // A value that could not be encrypted removes the old one rather than leave it in place. Written
+        // at once (commit, not apply): a pairing the player kept must not be lost if the app dies now.
+        preferences.edit(commit = true) { if (wrapped == null) remove(VALUE_KEY) else putString(VALUE_KEY, wrapped) }
     }
 
     private fun key(create: Boolean): SecretKey? {

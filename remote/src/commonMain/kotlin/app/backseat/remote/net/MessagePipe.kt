@@ -17,7 +17,10 @@ interface MessagePipe {
     /** One message per item, in order. Closes when the connection ends. */
     val incoming: ReceiveChannel<ByteArray>
 
-    /** False once the connection has ended. */
+    /**
+     * False when [message] could not be sent, and from then on: once the connection has ended. A failure
+     * is reported by returning false, never by throwing; only cancellation throws.
+     */
     suspend fun send(message: ByteArray): Boolean
 
     /** Ends the connection; [incoming] then closes. */

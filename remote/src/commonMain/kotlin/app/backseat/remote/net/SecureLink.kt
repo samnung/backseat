@@ -7,7 +7,6 @@ import app.backseat.protocol.Reply
 import app.backseat.protocol.Request
 import app.backseat.protocol.bytes
 import app.backseat.protocol.secure.SecureSession
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -47,8 +46,16 @@ class SecureLink(
     @Volatile private var pendingThumb: PendingThumb? = null
     @Volatile private var ended = false
 
-    /** States and errors; library and thumbnail replies go to [library] and [thumb]. Collected once. */
+    // The session opens messages in order, from one reader: a second collector would race the first.
+    // Taken by the first collection and never given back; tryLock is the atomic test-and-set.
+    private val collected = Mutex()
+
+    /**
+     * States and errors; library and thumbnail replies go to [library] and [thumb]. Collected once: a
+     * second collection throws [IllegalStateException] and leaves the first one running.
+     */
     override val messages: Flow<Reply> = flow {
+        check(collected.tryLock()) { "the messages of a link are collected once" }
         try {
             // A close, with or without an error, ends the loop; only cancellation throws.
             while (true) {
@@ -62,6 +69,8 @@ class SecureLink(
                         if (reply.code == Reply.Error.TOO_LARGE) pendingLibrary?.complete(null)
                         emit(reply)
                     }
+                    // Replies carry no id, so a late one (after its request gave up) goes to the next request.
+                    // It is still the player's library; at worst a newer one is asked for again later.
                     is Reply.Library -> pendingLibrary?.complete(reply.library)
                     // An answer for another video is a late one to a request that gave up: not this caller's.
                     is Reply.Thumb -> pendingThumb?.takeIf { it.videoId == reply.videoId }?.bytes?.complete(reply.bytes())
@@ -77,7 +86,11 @@ class SecureLink(
         request(Request.Cmd(command))
     }
 
-    /** Null when the player answers `too_large`, after [libraryTimeoutMs], or when the link ends. */
+    /**
+     * Null when the player answers `too_large`, after [libraryTimeoutMs], or when the link ends. A late
+     * answer to an earlier request that gave up may answer this one: it is the same library, or a
+     * `too_large` that would hold for this one too.
+     */
     override suspend fun library(): LibraryResponse? = askingLibrary.withLock {
         val reply = CompletableDeferred<LibraryResponse?>()
         pendingLibrary = reply
@@ -113,9 +126,9 @@ class SecureLink(
     private suspend fun request(request: Request): Boolean = sending.withLock {
         try {
             pipe.send(session.seal(Codec.encode(request)))
-        } catch (e: CancellationException) {
-            // Sealed but maybe not sent: every later message would be numbered past it and fail at the
-            // player. End the link rather than leave it like that.
+        } catch (e: Throwable) {
+            // Sealed but maybe not sent, whether cancelled or failed: every later message would be
+            // numbered past it and fail at the player. End the link rather than leave it like that.
             end()
             throw e
         }

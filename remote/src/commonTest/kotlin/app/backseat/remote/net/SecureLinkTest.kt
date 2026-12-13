@@ -11,6 +11,7 @@ import app.backseat.protocol.secure.PairingWire
 import app.backseat.remote.library
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -106,6 +107,17 @@ class SecureLinkTest {
         val player = FakePlayer(backgroundScope).apply { afterKey = FakePlayer.AfterKey.HangUp }
         assertEquals(PairOutcome.Failed, player.pairingPipe().pair("123456", "Phone"))
         assertEquals(0, currentTime)
+    }
+
+    @Test fun aClosingMessageThatCannotBeSentIsFailed() = runTest {
+        val player = FakePlayer(backgroundScope)
+        val pipe = player.pairingPipe()
+        pipe.beforeSend = { it[0].toInt() != 0x07 } // RemoteClosing
+
+        assertEquals(PairOutcome.Failed, pipe.pair("123456", "Phone"))
+        runCurrent()
+
+        assertTrue(player.paired.isEmpty())
     }
 
     @Test fun aBadMessageIsFailedAndTheRemoteSaysSo() = runTest {
@@ -211,6 +223,56 @@ class SecureLinkTest {
         assertEquals(0, currentTime)
         assertFalse(r.ended)
         assertEquals(Reply.Error(Reply.Error.TOO_LARGE), r.received.last())
+    }
+
+    @Test fun aLibraryThatNeverComesIsNullAfterTheTimeout() = runTest {
+        val r = connected()
+        r.player.holdLibrary = true
+
+        val library = async { r.link.library() }
+        advanceTimeBy(89_999)
+        assertFalse(library.isCompleted)
+        advanceTimeBy(2)
+
+        assertNull(library.await())
+        assertFalse(r.ended)
+    }
+
+    @Test fun aSendCancelledPartWayEndsTheLink() = runTest {
+        val r = connected()
+        r.pipe.beforeSend = { awaitCancellation() }
+
+        val sender = launch { r.link.send(Command.Play) }
+        runCurrent()
+        sender.cancel()
+        runCurrent()
+
+        assertTrue(r.pipe.closed)
+        assertTrue(r.ended)
+        assertNull(r.link.library())
+    }
+
+    @Test fun aSendThatThrowsEndsTheLink() = runTest {
+        val r = connected()
+        r.pipe.beforeSend = { throw IllegalStateException("broken pipe") }
+
+        assertFailsWith<IllegalStateException> { r.link.send(Command.Play) }
+        runCurrent()
+
+        assertTrue(r.pipe.closed)
+        assertTrue(r.ended)
+    }
+
+    @Test fun aSecondCollectionFailsAndLeavesTheFirstRunning() = runTest {
+        val r = connected()
+
+        assertFailsWith<IllegalStateException> { r.link.messages.collect { } }
+        r.player.push(PlayerState(volume = 6))
+        runCurrent()
+
+        assertFalse(r.pipe.closed)
+        assertFalse(r.ended)
+        assertEquals(listOf<Reply>(Reply.State(PlayerState(volume = 5)), Reply.State(PlayerState(volume = 6))), r.received)
     }
 
     @Test fun aMessageThatDoesNotOpenEndsTheLink() = runTest {

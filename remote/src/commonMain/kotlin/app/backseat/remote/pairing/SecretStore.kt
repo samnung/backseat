@@ -9,8 +9,9 @@ import kotlinx.serialization.json.Json
 
 /**
  * Where a platform keeps one secret string: the Keychain on iOS, the Keystore on Android, a file on
- * the desktop. Neither call throws: what cannot be read is null, and a write that fails is dropped.
- * Neither logs the value. Public so that Swift can implement it.
+ * the desktop. Neither call throws: what cannot be read is null, and a write that fails is dropped,
+ * leaving the old value or none, never part of the new one. Neither logs the value. Public so that
+ * Swift can implement it.
  */
 interface SecretStore {
     fun read(): String?

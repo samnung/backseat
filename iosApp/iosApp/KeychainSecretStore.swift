@@ -4,8 +4,8 @@ import os
 import Remote
 
 /// The pairing in the Keychain: a generic password kept on this device only, readable after the first
-/// unlock, never synchronised. Any failure reads as nil, or drops the write; only its status code is
-/// logged, never the value.
+/// unlock, never synchronised. Any failure reads as nil, or drops the write and keeps the old value;
+/// only its status code is logged, never the value.
 final class KeychainSecretStore: NSObject, SecretStore {
     private static let logger = Logger(subsystem: "app.backseat.remote", category: "keychain")
 
@@ -30,14 +30,23 @@ final class KeychainSecretStore: NSObject, SecretStore {
     }
 
     func write(value: String?) {
-        // Delete, then add: the new item gets its protection set afresh, whatever the old one had.
-        let deleted = SecItemDelete(item as CFDictionary)
-        if deleted != errSecSuccess && deleted != errSecItemNotFound { Self.failed("delete", deleted) }
-        guard let value else { return }
-        var add = item
-        add[kSecValueData as String] = Data(value.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let added = SecItemAdd(add as CFDictionary, nil)
+        guard let value else {
+            let deleted = SecItemDelete(item as CFDictionary)
+            if deleted != errSecSuccess && deleted != errSecItemNotFound { Self.failed("delete", deleted) }
+            return
+        }
+        // Updated in place, so a write that fails leaves the old pairing rather than none.
+        let changes: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updated = SecItemUpdate(item as CFDictionary, changes as CFDictionary)
+        if updated == errSecSuccess { return }
+        if updated != errSecItemNotFound {
+            Self.failed("update", updated)
+            return
+        }
+        let added = SecItemAdd(item.merging(changes) { _, new in new } as CFDictionary, nil)
         if added != errSecSuccess { Self.failed("add", added) }
     }
 

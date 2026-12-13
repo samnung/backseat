@@ -30,9 +30,12 @@ class MemoryPipe : MessagePipe {
     var closed = false
         private set
 
+    /** Runs before each message the remote sends: false refuses it; it may also suspend or throw. */
+    var beforeSend: suspend (ByteArray) -> Boolean = { true }
+
     override val incoming: ReceiveChannel<ByteArray> get() = remoteBound
 
-    override suspend fun send(message: ByteArray): Boolean = playerBound.trySend(message).isSuccess
+    override suspend fun send(message: ByteArray): Boolean = beforeSend(message) && playerBound.trySend(message).isSuccess
 
     override fun close() {
         closed = true
@@ -72,6 +75,9 @@ class FakePlayer(private val scope: CoroutineScope, var code: String = "123456")
 
     /** The library to answer with; null answers `too_large`. */
     var library: LibraryResponse? = null
+
+    /** Set to leave library requests unanswered. */
+    var holdLibrary = false
 
     /** Pictures by video id; a video not listed has none. */
     var thumbs: Map<String, ByteArray> = emptyMap()
@@ -191,7 +197,7 @@ class FakePlayer(private val scope: CoroutineScope, var code: String = "123456")
             requests += request
             when (request) {
                 is Request.Cmd -> Unit
-                Request.GetLibrary -> reply(library?.let { Reply.Library(it) } ?: Reply.Error(Reply.Error.TOO_LARGE))
+                Request.GetLibrary -> if (!holdLibrary) reply(library?.let { Reply.Library(it) } ?: Reply.Error(Reply.Error.TOO_LARGE))
                 is Request.GetThumb -> if (holdThumbs) heldThumbs += request.videoId else answerThumb(request.videoId)
             }
         }
