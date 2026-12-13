@@ -96,7 +96,7 @@ fun ParentSettingsScreen(
 
     // Both screens close the desk when they leave, also when parent settings go away under them.
     when (page) {
-        Page.AddRemote -> return AddRemoteScreen(pairing, onDone = { page = Page.Settings })
+        Page.AddRemote -> return AddRemoteScreen(pairing, remotes, onDone = { page = Page.Settings })
         Page.Remotes -> return RemotesScreen(remotes, onBack = { page = Page.Settings }, onIdle = onClose)
         Page.Settings -> Unit
     }

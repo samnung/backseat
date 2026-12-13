@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import app.backseat.child.R
 import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.PairingMode
+import app.backseat.child.pairing.RemoteRegistry
 import kotlinx.coroutines.delay
 
 /**
@@ -39,7 +40,7 @@ import kotlinx.coroutines.delay
  * own two minutes end it.
  */
 @Composable
-internal fun AddRemoteScreen(desk: PairingDesk, onDone: () -> Unit) {
+internal fun AddRemoteScreen(desk: PairingDesk, registry: RemoteRegistry, onDone: () -> Unit) {
     val mode by desk.mode.collectAsState()
     var added by remember { mutableStateOf(false) }
     val done by rememberUpdatedState(onDone)
@@ -49,20 +50,18 @@ internal fun AddRemoteScreen(desk: PairingDesk, onDone: () -> Unit) {
         desk.open()
         onDispose { desk.close() }
     }
-    // The flow has no replay: collected from the first frame. The desk closes at the same moment as
-    // it adds, so the closing below waits for this to be seen.
-    LaunchedEffect(desk) {
-        desk.added.collect {
-            added = true
-            delay(ADDED_SHOWN_MS)
-            done()
-        }
-    }
+    // The desk adds the remote to the registry before it closes, so a closed desk with a remote
+    // that was not here before means it paired.
+    val before = remember { registry.remotes.value.map { it.id }.toSet() }
     val closed = mode is PairingMode.Closed
     LaunchedEffect(closed) {
-        if (!closed) return@LaunchedEffect
-        delay(CLOSED_GRACE_MS)
-        if (!added) done()
+        // The first frame is drawn before the desk opens.
+        if (!closed || desk.mode.value !is PairingMode.Closed) return@LaunchedEffect
+        if (wasAdded(before, registry.remotes.value)) {
+            added = true
+            delay(ADDED_SHOWN_MS)
+        }
+        done()
     }
     BackHandler(onBack = onDone)
 
@@ -133,6 +132,4 @@ private fun TimeLeft(endsAt: Long) {
 }
 
 private const val ADDED_SHOWN_MS = 2_000L
-// Long enough for `added` to be collected after the mode shows closed; short next to ADDED_SHOWN_MS.
-private const val CLOSED_GRACE_MS = 300L
 private const val TICK_MS = 1_000L
