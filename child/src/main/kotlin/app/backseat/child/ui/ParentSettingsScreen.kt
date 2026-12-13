@@ -4,7 +4,6 @@ import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -36,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,9 +55,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import app.backseat.child.R
-import app.backseat.child.ble.BleLink
 import app.backseat.child.core.StateStore
 import app.backseat.child.lock.PinAttempts
+import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.setup.SetupChecks
 import app.backseat.child.setup.SetupItem
 import kotlinx.coroutines.delay
@@ -76,8 +75,11 @@ fun ParentSettingsScreen(
     missing: List<SetupItem>,
     sideInsetDp: Int,
     onSideInsetDp: (Int) -> Unit,
-    /** Bluetooth remotes; null on a phone without Bluetooth LE. */
-    bluetooth: BleLink?,
+    /** The paired remotes, and the desk that pairs one. */
+    remotes: RemoteRegistry,
+    pairing: PairingDesk,
+    /** This phone has Bluetooth LE. */
+    hasBluetooth: Boolean,
     /** Setup's Bluetooth row is done: without it nothing about Bluetooth is offered (the note above says why). */
     bluetoothAllowed: Boolean,
     bluetoothOn: Boolean,
@@ -90,7 +92,14 @@ fun ParentSettingsScreen(
     val context = LocalContext.current
     var backCamera by remember { mutableStateOf(store.useBackCamera) }
     var pinStep by remember { mutableStateOf(PinChange.None) }
+    var page by remember { mutableStateOf(Page.Settings) }
 
+    // Both screens close the desk when they leave, also when parent settings go away under them.
+    when (page) {
+        Page.AddRemote -> return AddRemoteScreen(pairing, onDone = { page = Page.Settings })
+        Page.Remotes -> return RemotesScreen(remotes, onBack = { page = Page.Settings }, onIdle = onClose)
+        Page.Settings -> Unit
+    }
     BackHandler(onBack = onClose)
     ParentLayer(onIdle = onClose, overlay = { PinChangePads(pinStep, { pinStep = it }, attempts, checkPin, setPin) }) {
         Header(stringResource(R.string.settings_title)) {
@@ -130,7 +139,15 @@ fun ParentSettingsScreen(
                 BigButton("+", Modifier.width(STEP_BUTTON)) { onSideInsetDp(SideMargin.larger(sideInsetDp)) }
                 Spacer(Modifier.weight(1f))
             }
-            if (bluetooth != null && bluetoothAllowed) BluetoothRows(bluetooth, bluetoothOn)
+            if (hasBluetooth && bluetoothAllowed && !bluetoothOn) {
+                SettingsRow(stringResource(R.string.settings_bluetooth_turn_on)) { context.askToTurnOnBluetooth() }
+            }
+            SettingsRow(stringResource(R.string.settings_add_remote)) { page = Page.AddRemote }
+            val paired by remotes.remotes.collectAsState()
+            ParentRow(Modifier.clip(RoundedCornerShape(12.dp)).clickable { page = Page.Remotes }) {
+                Label(stringResource(R.string.settings_remotes_count, paired.size))
+                if (paired.isNotEmpty()) BigButton(stringResource(R.string.settings_remotes_forget)) { remotes.removeAll() }
+            }
             SettingsRow(stringResource(R.string.settings_run_setup), onRunSetup)
             SettingsRow(stringResource(R.string.settings_change_home)) { context.open(checks.homeIntent()) }
             SettingsRow(stringResource(R.string.settings_android)) { context.open(checks.androidSettingsIntent()) }
@@ -138,52 +155,7 @@ fun ParentSettingsScreen(
     }
 }
 
-/**
- * Bluetooth remotes: with Bluetooth off, the system's prompt to turn it on; otherwise adding one
- * (pairing mode, with the time left). Then how many there are, and forgetting them.
- */
-@Composable
-private fun BluetoothRows(bluetooth: BleLink, on: Boolean) {
-    val context = LocalContext.current
-    val endsAt by bluetooth.pairingEndsAt.collectAsState()
-    val remotes by bluetooth.remotes.collectAsState()
-    if (!on) {
-        SettingsRow(stringResource(R.string.settings_bluetooth_turn_on)) { context.askToTurnOnBluetooth() }
-    } else {
-        val until = endsAt
-        if (until == null) {
-            SettingsRow(stringResource(R.string.settings_bluetooth_add)) { bluetooth.openPairing() }
-        } else {
-            var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-            LaunchedEffect(until) {
-                while (true) {
-                    now = SystemClock.elapsedRealtime()
-                    delay(COUNTDOWN_TICK_MS)
-                }
-            }
-            val seconds = ((until - now).coerceAtLeast(0) + 999) / 1000
-            ParentRow {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.settings_bluetooth_adding, (seconds / 60).toInt(), (seconds % 60).toInt()),
-                        color = Color.White,
-                        fontSize = 22.sp,
-                    )
-                    Text(
-                        stringResource(R.string.settings_bluetooth_how),
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 16.sp,
-                    )
-                }
-                BigButton(stringResource(R.string.settings_bluetooth_stop)) { bluetooth.closePairing() }
-            }
-        }
-    }
-    ParentRow {
-        Label(stringResource(R.string.settings_bluetooth_count, remotes.size))
-        if (remotes.isNotEmpty()) BigButton(stringResource(R.string.settings_bluetooth_forget)) { bluetooth.forgetRemotes() }
-    }
-}
+private enum class Page { Settings, AddRemote, Remotes }
 
 /** The system's "Allow Backseat to turn on Bluetooth?" prompt; needs `BLUETOOTH_CONNECT`, which setup asked for. */
 private fun Context.askToTurnOnBluetooth() {
@@ -351,4 +323,3 @@ private val STEP_BUTTON = 72.dp
 private val CARD = Color.White.copy(alpha = 0.10f)
 private val BUTTON = Color(0xFF2F6FD6)
 private const val IDLE_CLOSE_MS = 60_000L
-private const val COUNTDOWN_TICK_MS = 250L
