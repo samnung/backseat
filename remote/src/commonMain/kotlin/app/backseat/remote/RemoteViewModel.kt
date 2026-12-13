@@ -199,8 +199,9 @@ class RemoteViewModel(
 
         /**
          * A code just paired and its link is being opened: "Pairing…" stays until that ends. Cleared by
-         * the link's first state, by an open that fails or is refused, by any offer shown, and at the
-         * end of every Wi-Fi attempt, so it is never left on with nothing under way.
+         * the link's first state, by an open that fails or is refused (one with an earlier pairing, still
+         * under way when the code paired, does not count: the new one is opened at once), by any offer
+         * shown, and at the end of every Wi-Fi attempt, so it is never left on with nothing under way.
          */
         var paired = false
         var note: CodeNote? = null
@@ -445,6 +446,12 @@ class RemoteViewModel(
             // Never a Hello to a player whose id is not the pairing's.
             if (pairing != null && pairing.playerId == found.info.player && (pairing !== run.refused || retry)) {
                 val opened = openLink(found.host, pairing)
+                if (opened !is Opened.Up && pairings.pairing !== pairing) {
+                    // A code paired while that open was under way: its outcome says nothing about the new
+                    // pairing, which is tried at once, "Pairing…" staying.
+                    retry = false
+                    continue
+                }
                 if (opened !is Opened.Up) connectEnded(run)
                 when (opened) {
                     Opened.Failed -> return false

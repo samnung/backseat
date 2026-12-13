@@ -105,6 +105,12 @@ class FakeConnector : Connector {
     /** Set to make [open] never return (until cancelled). */
     var openHangs = false
 
+    /** How long [open] takes before it answers. */
+    var openLatencyMs = 0L
+
+    /** The error [open] throws for a given pairing, before [openError]. */
+    var openErrorOf: (Pairing) -> Exception? = { null }
+
     /** Set to make [ping] throw, which a real connector never does. */
     var pingError: Exception? = null
     val opened = mutableListOf<String>()
@@ -166,7 +172,8 @@ class FakeConnector : Connector {
         opens += Open(host, pairing, playerAt(host))
         openTimes += clock()
         if (openHangs) awaitCancellation()
-        openError?.let { throw it }
+        delay(openLatencyMs)
+        (openErrorOf(pairing) ?: openError)?.let { throw it }
         return FakeLink(host, this).also { links += it }
     }
 

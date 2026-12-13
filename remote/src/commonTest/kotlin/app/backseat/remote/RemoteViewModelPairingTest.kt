@@ -204,6 +204,53 @@ class RemoteViewModelPairingTest {
         assertTrue(h.connector.opens.isEmpty())
     }
 
+    @Test fun aPairingMadeWhileTheOldOneIsTriedIsTriedAtOnceWhenTheOldIsRefused() = runTest {
+        pairingMadeDuringAnOpen(oldOpenEnds = NotPairedException())
+    }
+
+    @Test fun aPairingMadeWhileTheOldOneIsTriedIsTriedAtOnceWhenTheOldFails() = runTest {
+        pairingMadeDuringAnOpen(oldOpenEnds = RuntimeException("the socket broke"))
+    }
+
+    /**
+     * The player refused the stored pairing; at its 10 s retry, while that open is in flight, a code
+     * pairs. The old open then ends with [oldOpenEnds]: that says nothing about the new pairing, which is
+     * opened at once, and "Pairing…" stays until it is up.
+     */
+    private fun TestScope.pairingMadeDuringAnOpen(oldOpenEnds: Exception) {
+        val old = pairingWith(PLAYER_ID, key = 1)
+        val made = pairingWith(PLAYER_ID, remote = "fedcba9876543210", key = 2)
+        val h = harness(old)
+        h.connector.pairingOpen = true
+        h.connector.pairOutcome = PairOutcome.Paired(made)
+        h.connector.openErrorOf = { if (it === old) NotPairedException() else null }
+        h.start()
+        assertEquals(PairingHint.EnterCode, h.ui.pairing)
+        h.connector.openLatencyMs = 2_000
+        h.connector.openErrorOf = { if (it === old) oldOpenEnds else null }
+        advanceTimeBy(10_001) // the old pairing's open starts at 10 s and runs until 12 s
+        assertEquals(listOf(0L, 10_000L), h.connector.openTimes)
+        advanceTimeBy(500)
+        h.submit()
+        assertSame(made, h.pairings.pairing)
+        val seen = h.record()
+        advanceTimeBy(1_499) // 11 999 ms
+        assertEquals(2, h.connector.opens.size)
+        advanceTimeBy(1)
+        runCurrent() // the old open ends at 12 s
+        assertSame(made, h.connector.opens.last().pairing)
+        assertEquals(12_000L, h.connector.openTimes.last()) // at once, no retry tick or ladder wait
+        assertEquals(PairingHint.Pairing, h.ui.pairing)
+        advanceTimeBy(2_000)
+        runCurrent()
+        h.link.push(PlayerState())
+        runCurrent()
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
+        val beforeConnected = seen.takeWhile { it.status != ConnectionStatus.Connected }
+        assertTrue(beforeConnected.all { it.pairing == PairingHint.Pairing }, "the hint left Pairing: $beforeConnected")
+        h.vm.stop()
+    }
+
     @Test fun aWrongCodeShowsNoMatchAndTheEntryAgain() = runTest {
         val h = harness()
         h.connector.pairingOpen = true
