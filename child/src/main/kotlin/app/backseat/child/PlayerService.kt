@@ -33,6 +33,8 @@ import app.backseat.child.device.AndroidDeviceControls
 import app.backseat.child.engine.ExoPlayerEngine
 import app.backseat.child.library.MediaStoreVideoSource
 import app.backseat.child.lock.LockGuard
+import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.server.Nsd
 import app.backseat.child.server.RemoteServer
 import app.backseat.child.store.PrefsStateStore
@@ -91,6 +93,12 @@ class PlayerService : Service() {
         /** The display's rotation while the activity is in front, so the camera knows how the phone is mounted. */
         fun displayRotation(rotation: Int) = this@PlayerService.camera.displayRotationSeen(rotation)
 
+        /** The remotes paired with a code, for parent settings. */
+        val remotes: RemoteRegistry get() = this@PlayerService.remotes
+
+        /** Pairing mode and its code, for parent settings. */
+        val pairing: PairingDesk get() = this@PlayerService.pairing
+
         /** Bluetooth remotes, for parent settings; null on a phone without Bluetooth LE. */
         val bluetooth: BleLink? get() = this@PlayerService.bleLink
 
@@ -107,6 +115,8 @@ class PlayerService : Service() {
     private lateinit var thumbnails: Thumbnails
     private lateinit var lockGuard: LockGuard
     private lateinit var store: StateStore
+    private lateinit var remotes: RemoteRegistry
+    private lateinit var pairing: PairingDesk
     private lateinit var camera: CameraStreamer
     /** True once the foreground types include the camera. */
     private var cameraInForeground = false
@@ -135,6 +145,9 @@ class PlayerService : Service() {
         startInForeground()
         engine = ExoPlayerEngine(this)
         store = PrefsStateStore(this)
+        // One registry and one desk for every link, so pairing and removal hold everywhere at once.
+        remotes = RemoteRegistry(store)
+        pairing = PairingDesk(remotes, scope, clock = SystemClock::elapsedRealtime)
         cameraLifecycle.registry.currentState = Lifecycle.State.RESUMED
         camera = CameraStreamer(this, cameraLifecycle)
         controller = CarController(
@@ -196,6 +209,8 @@ class PlayerService : Service() {
         val remote = RemoteServer(
             controller, camera, controller.cameraWatchers,
             thumb = { thumbnails.jpeg(it) },
+            registry = remotes,
+            desk = pairing,
             log = { Log.w(TAG, it) },
         )
         server = remote

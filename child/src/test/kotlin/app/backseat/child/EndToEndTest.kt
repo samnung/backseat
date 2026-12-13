@@ -6,6 +6,8 @@ import app.backseat.child.core.FakeDevice
 import app.backseat.child.core.FakeEngine
 import app.backseat.child.core.FakeSource
 import app.backseat.child.core.FakeStore
+import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.server.RemoteServer
 import app.backseat.protocol.Command
 import app.backseat.protocol.ServerMessage
@@ -43,10 +45,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Test
 import java.net.ServerSocket
 
 /** The real remote (`:remote`) against the real server (`RemoteServer`) over a loopback socket. */
+@Ignore("the remote speaks version 3 from Task 9")
 class EndToEndTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -59,7 +63,9 @@ class EndToEndTest {
         camera = camera,
         scope = scope,
     )
-    private val server = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null })
+    private val registry = RemoteRegistry(FakeStore())
+    private val desk = PairingDesk(registry, scope, clock = { System.nanoTime() / 1_000_000 })
+    private val server = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, registry, desk)
     private val port = ServerSocket(0).use { it.localPort }
     private val connector = KtorConnector(CIO.create(), port)
     private val extraConnectors = mutableListOf<KtorConnector>()

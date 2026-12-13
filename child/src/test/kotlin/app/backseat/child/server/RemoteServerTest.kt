@@ -7,15 +7,25 @@ import app.backseat.child.core.FakeEngine
 import app.backseat.child.core.FakeSource
 import app.backseat.child.core.FakeStore
 import app.backseat.child.core.video
+import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.protocol.Codec
 import app.backseat.protocol.Command
 import app.backseat.protocol.PROTOCOL_VERSION
-import app.backseat.protocol.ServerMessage
-import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import app.backseat.protocol.Paths
+import app.backseat.protocol.PingInfo
+import app.backseat.protocol.Reply
+import app.backseat.protocol.Request
+import app.backseat.protocol.bytes
+import app.backseat.protocol.secure.Channel
+import app.backseat.protocol.secure.HandshakeWire
+import app.backseat.protocol.secure.Pairing
+import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.RemoteHandshake
+import app.backseat.protocol.secure.SystemCrypto
+import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -24,256 +34,534 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
-import io.ktor.websocket.readText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.experimental.xor
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
-import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
-import java.net.InetSocketAddress
+import org.junit.rules.Timeout
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URI
 import java.net.URL
-import java.net.http.HttpClient
-import java.net.http.WebSocket
-import java.util.concurrent.CompletionStage
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import io.ktor.client.engine.cio.CIO as ClientCIO
 
-/** Real sockets through Ktor's `testApplication`; the controller runs on a real dispatcher. */
+/** `/v3/ping`, the session handshake and `/v3/control`, through Ktor's `testApplication` and on a real port. */
 class RemoteServerTest {
 
+    // A hang fails the test instead of the run.
+    @get:Rule val timeout: Timeout = Timeout.seconds(60)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val thumbs = mutableMapOf<String, ByteArray>()
-    private val thumbRequests = mutableListOf<String>()
+    private val thumbs = ConcurrentHashMap<String, ByteArray>()
+    private val thumbRequests = CopyOnWriteArrayList<String>()
 
     private val engine = FakeEngine()
     private val camera = FakeCamera()
+    private val store = FakeStore().apply { pin = "1234" }
 
     private val controller = CarController(
         engine = engine,
         device = FakeDevice(volume = 5, volumeMax = 15),
-        store = FakeStore(),
+        store = store,
         source = FakeSource(),
         camera = camera,
         scope = scope,
     )
 
-    private val server = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { id ->
-        synchronized(thumbRequests) { thumbRequests += id }
+    private val registry = RemoteRegistry(store)
+    private val desk = PairingDesk(registry, scope, clock = { System.nanoTime() / 1_000_000 })
+
+    /** A remote the player knows. */
+    private val pairing: Pairing = registry.pairByHand("A")
+
+    private val thumbLookup: suspend (String) -> ByteArray? = { id ->
+        thumbRequests += id
         thumbs[id]
-    })
+    }
 
-    @After fun tearDown() = scope.cancel()
+    private fun server(
+        controller: CarController = this.controller,
+        thumb: suspend (String) -> ByteArray? = thumbLookup,
+        pingPeriod: Duration = 5.seconds,
+        pingTimeout: Duration = 10.seconds,
+        heartbeat: Duration = 2.seconds,
+        handshakeTimeout: Duration = 5.seconds,
+    ) = RemoteServer(
+        controller, camera, controller.cameraWatchers, thumb, registry, desk,
+        pingPeriod = pingPeriod, pingTimeout = pingTimeout, heartbeat = heartbeat, handshakeTimeout = handshakeTimeout,
+    )
 
-    private fun run(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+    private val server = server()
+    private val running = mutableListOf<RemoteServer>()
+    private val clients = mutableListOf<HttpClient>()
+    private val raw = mutableListOf<Socket>()
+
+    @After fun tearDown() {
+        raw.forEach { it.close() }
+        clients.forEach { it.close() }
+        running.forEach { it.stop() }
+        scope.cancel()
+    }
+
+    private fun run(block: suspend ApplicationTestBuilder.(TestRemote) -> Unit) = testApplication {
         application { with(server) { routes() } }
-        block()
+        block(TestRemote(createClient { install(WebSockets) }))
     }
 
-    private suspend fun ApplicationTestBuilder.remote(): DefaultClientWebSocketSession =
-        createClient { install(WebSockets) }.webSocketSession("/control")
-
-    private suspend fun DefaultClientWebSocketSession.next(): ServerMessage = withTimeout(TIMEOUT_MS) {
-        val frame = incoming.receive() as Frame.Text
-        checkNotNull(Codec.decodeServerMessage(frame.readText()))
+    /** [server] on a free real port, and a remote that reaches it through a real client. */
+    private fun serveForReal(server: RemoteServer): Pair<Int, TestRemote> {
+        val port = ServerSocket(0).use { it.localPort }
+        server.start(port)
+        running += server
+        val client = HttpClient(ClientCIO) { install(WebSockets) }.also { clients += it }
+        return port to TestRemote(client, "ws://127.0.0.1:$port")
     }
 
-    private suspend fun DefaultClientWebSocketSession.nextState() = (next() as ServerMessage.State).state
+    /** Puts the player to sleep with the camera off: a remote that connects would turn the camera on. */
+    private suspend fun asleepWithTheCameraOff(): Int {
+        controller.handle(Command.SetSleep(true))
+        controller.handle(Command.SetCamera(false))
+        eventually("asleep, camera off") { controller.state.value.let { it.sleeping && !it.cameraOn } }
+        return camera.starts
+    }
 
-    /** Reads states until one has [volume]; states in between may have been skipped. */
-    private suspend fun DefaultClientWebSocketSession.awaitVolume(volume: Int) {
-        while (true) {
-            if (nextState().volume == volume) return
+    /** Fails if anything called `onRemoteConnected` since [asleepWithTheCameraOff] gave [starts]. */
+    private suspend fun assertNoRemoteConnected(starts: Int) {
+        controller.refreshLibrary() // applied after everything queued before it
+        assertFalse(controller.state.value.cameraOn)
+        assertEquals(starts, camera.starts)
+    }
+
+    // --- Ping and paths -----------------------------------------------------------------------
+
+    @Test fun pingTellsVersionPlayerAndPairing() = run {
+        val closed = client.get(Paths.PING)
+        assertEquals(HttpStatusCode.OK, closed.status)
+        assertEquals(ContentType.Application.Json, closed.contentType()?.withoutParameters())
+        assertEquals(PingInfo(PROTOCOL_VERSION, registry.playerId, pairing = false), Codec.decodePing(closed.bodyAsText()))
+        desk.open()
+        val open = Codec.decodePing(client.get(Paths.PING).bodyAsText())
+        assertEquals(PingInfo(PROTOCOL_VERSION, "a1b2c3d4e5f60718", pairing = true), open)
+    }
+
+    @Test fun oldPathsAreNotFound() = run { remote ->
+        for (path in listOf("/ping", "/library", "/thumb/x", "/control", "/camera")) {
+            assertEquals(path, HttpStatusCode.NotFound, client.get(path).status)
         }
+        for (path in listOf("/control", "/camera")) {
+            val opened = try {
+                remote.socket(path)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            assertFalse(path, opened)
+        }
+        assertTrue(thumbRequests.isEmpty())
     }
 
-    private suspend fun DefaultClientWebSocketSession.send(command: Command) =
-        send(Frame.Text(Codec.encode(command)))
+    // --- The handshake ------------------------------------------------------------------------
 
-    @Test fun pingAnswers() = run {
-        val response = client.get("/ping")
-        assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("backseat ok", response.bodyAsText())
+    @Test fun aSocketWithoutHelloIsSentNothingAndClosedAfterFiveSeconds() = run { remote ->
+        val control = remote.socket(Paths.CONTROL)
+        val camera = remote.socket(Paths.CAMERA)
+        val started = TimeSource.Monotonic.markNow()
+        control.awaitClosed(within = 8.seconds)
+        camera.awaitClosed(within = 1.seconds)
+        val took = started.elapsedNow()
+        assertTrue("closed after $took", took > 4.5.seconds && took < 7.seconds)
+        assertEquals(0, controller.cameraWatchers.count)
     }
 
-    @Test fun controlSendsFullStateOnConnect() = run {
-        val state = remote().nextState()
-        assertEquals(PROTOCOL_VERSION, state.protocolVersion)
-        assertEquals(5, state.volume)
+    @Test fun anUnknownRemoteGetsNotPairedAndNoState() = run { remote ->
+        val starts = asleepWithTheCameraOff()
+        val stranger = Pairing(registry.playerId, PairingWire.newId(), SystemCrypto.random(32))
+        val socket = remote.socket(Paths.CONTROL)
+        val handshake = RemoteHandshake(stranger, Channel.Control)
+        socket.sendBinary(handshake.hello())
+        val answer = checkNotNull(socket.nextBinary())
+        assertArrayEquals(byteArrayOf(HandshakeWire.NOT_PAIRED.toByte()), answer)
+        assertEquals(RemoteHandshake.Result.NotPaired, handshake.receive(answer))
+        socket.awaitClosed()
+        assertNoRemoteConnected(starts)
     }
 
-    @Test fun commandReachesEveryRemote() = run {
-        val a = remote()
-        val b = remote()
+    @Test fun aRemoteWithAWrongKeyIsClosedAtReady() = run { remote ->
+        val starts = asleepWithTheCameraOff()
+        val impostor = Pairing(pairing.playerId, pairing.remoteId, SystemCrypto.random(32))
+        val socket = remote.socket(Paths.CONTROL)
+        val handshake = RemoteHandshake(impostor, Channel.Control)
+        socket.sendBinary(handshake.hello())
+        // The id is known, so it gets a Welcome; its Ready, sealed with the wrong key, does not open.
+        val established = handshake.receive(checkNotNull(socket.nextBinary())) as RemoteHandshake.Result.Established
+        socket.sendBinary(established.ready)
+        socket.awaitClosed()
+        assertNoRemoteConnected(starts)
+    }
+
+    @Test fun aReplayedHandshakeIsRefused() = run { remote ->
+        // A genuine session, recorded by someone on the network.
+        val genuine = remote.socket(Paths.CONTROL)
+        val handshake = RemoteHandshake(pairing, Channel.Control)
+        val hello = handshake.hello()
+        genuine.sendBinary(hello)
+        val established = handshake.receive(checkNotNull(genuine.nextBinary())) as RemoteHandshake.Result.Established
+        genuine.sendBinary(established.ready)
+        assertNotNull("the genuine remote gets its state", genuine.nextBinary())
+        val starts = asleepWithTheCameraOff()
+
+        // The same Hello and Ready on a new socket: the Welcome is new, so the old Ready does not open.
+        val replay = remote.socket(Paths.CONTROL)
+        replay.sendBinary(hello)
+        assertEquals(HandshakeWire.WELCOME, checkNotNull(replay.nextBinary())[0].toInt())
+        replay.sendBinary(established.ready)
+        replay.awaitClosed()
+
+        // A second Hello on one socket is not a new start either.
+        val twice = remote.socket(Paths.CONTROL)
+        twice.sendBinary(hello)
+        checkNotNull(twice.nextBinary())
+        twice.sendBinary(hello)
+        twice.awaitClosed()
+        assertNoRemoteConnected(starts)
+    }
+
+    @Test fun aNinthSocketInHandshakeIsRefused() = run { remote ->
+        val waiting = List(8) { remote.socket(Paths.CONTROL) }
+        eventually("eight sockets in their handshake") { server.controlSockets == 8 }
+        // The limit is for both paths together; the ninth is closed before it can say Hello.
+        val ninth = remote.socket(Paths.CAMERA)
+        ninth.sendBinary(RemoteHandshake(pairing, Channel.Camera).hello())
+        ninth.awaitClosed(within = 1.seconds)
+        assertEquals(0, controller.cameraWatchers.count)
+        // One of the eight leaves: there is room for one again.
+        waiting.first().close()
+        eventually("the first handshake ended") { server.controlSockets == 7 }
+        remote.control(pairing).nextState()
+    }
+
+    // --- Inside the session -------------------------------------------------------------------
+
+    @Test fun aPairedRemoteGetsStateAndItsCommandsWork() = run { remote ->
+        val link = remote.control(pairing)
+        val first = link.nextState()
+        assertEquals(PROTOCOL_VERSION, first.protocolVersion)
+        assertEquals(5, first.volume)
+        link.send(Request.Cmd(Command.VolumeStep(1)))
+        link.awaitVolume(6)
+        assertEquals(0, link.unopened)
+    }
+
+    @Test fun commandReachesEveryRemote() = run { remote ->
+        val a = remote.control(pairing)
+        val b = remote.control(registry.pairByHand("B"))
         a.nextState()
         b.nextState()
-        a.send(Command.VolumeStep(1))
+        a.send(Request.Cmd(Command.VolumeStep(1)))
         a.awaitVolume(6)
         b.awaitVolume(6)
     }
 
-    @Test fun commandsApplyInArrivalOrder() = run {
-        val a = remote()
-        val b = remote()
-        a.send(Command.VolumeStep(1))
-        b.send(Command.VolumeStep(1))
+    @Test fun commandsApplyInArrivalOrder() = run { remote ->
+        val a = remote.control(pairing)
+        val b = remote.control(pairing)
+        a.send(Request.Cmd(Command.VolumeStep(1)))
+        b.send(Request.Cmd(Command.VolumeStep(1)))
         a.awaitVolume(7)
         b.awaitVolume(7)
     }
 
-    @Test fun commandsOnOneSocketApplyInOrderAndTheLastWins() = run {
+    @Test fun commandsOnOneSocketApplyInOrderAndTheLastWins() = run { remote ->
         controller.refreshLibrary()
-        val a = remote()
+        val a = remote.control(pairing)
         a.nextState()
-        a.send(Command.PlayVideo("a"))
-        a.send(Command.SeekTo(10_000))
-        a.send(Command.SeekTo(20_000))
-        a.send(Command.SeekTo(30_000))
+        a.send(Request.Cmd(Command.PlayVideo("a")))
+        a.send(Request.Cmd(Command.SeekTo(10_000)))
+        a.send(Request.Cmd(Command.SeekTo(20_000)))
+        a.send(Request.Cmd(Command.SeekTo(30_000)))
         do {
             val position = a.nextState().positionMs
         } while (position != 30_000L)
         assertEquals(listOf(10_000L, 20_000L, 30_000L), engine.seeks.toList())
     }
 
-    @Test fun badFrameGetsErrorAndSocketSurvives() = run {
-        val a = remote()
-        a.nextState()
-        a.send(Frame.Text("garbage"))
-        assertEquals(ServerMessage.Error("bad_message"), a.next())
-        a.send(Command.VolumeStep(1))
-        a.awaitVolume(6)
+    @Test fun libraryAndThumbnailsComeInsideTheSession() = run { remote ->
+        controller.refreshLibrary()
+        thumbs["a"] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3)
+        val link = remote.control(pairing)
+        link.send(Request.GetLibrary)
+        link.send(Request.GetThumb("a"))
+        val library = (link.nextReply() as Reply.Library).library
+        assertEquals(1, library.sections.size)
+        assertEquals(3, library.sections.single().videos.size)
+        val thumb = link.nextReply() as Reply.Thumb
+        assertEquals("a", thumb.videoId)
+        assertArrayEquals(thumbs["a"], thumb.bytes())
+        assertEquals(0, link.unopened)
     }
 
-    @Test fun wellFormedJsonOfUnknownTypeIsABadMessage() = run {
-        val a = remote()
-        a.nextState()
-        a.send(Frame.Text("""{"type":"Explode"}"""))
-        assertEquals(ServerMessage.Error("bad_message"), a.next())
+    @Test fun aMissingThumbnailIsNull() = run { remote ->
+        val link = remote.control(pairing)
+        link.send(Request.GetThumb("nope"))
+        assertEquals(Reply.Thumb("nope", null), link.nextReply())
+        assertEquals(listOf("nope"), thumbRequests.toList())
     }
 
-    @Test fun binaryFrameIsIgnoredAndSocketSurvives() = run {
-        val a = remote()
-        a.nextState()
-        a.send(Frame.Binary(true, byteArrayOf(1, 2, 3)))
-        a.send(Command.VolumeStep(1))
-        // The next message is the new state, not an error.
-        assertEquals(6, a.nextState().volume)
+    @Test fun aBadThumbnailIdIsNull() = run { remote ->
+        thumbs["../x"] = byteArrayOf(1)
+        thumbs["a/b"] = byteArrayOf(1)
+        val link = remote.control(pairing)
+        for (id in listOf("../x", "..", "a/b", "a\\b", "")) {
+            link.send(Request.GetThumb(id))
+            assertEquals(id, Reply.Thumb(id, null), link.nextReply())
+        }
+        assertTrue("never reached the lookup: $thumbRequests", thumbRequests.isEmpty())
     }
 
-    @Test fun badFrameOnOneSocketDoesNotTouchTheOthers() = run {
-        val a = remote()
-        val b = remote()
+    @Test fun aFailingThumbnailLookupIsNullAndTheLinkStays() {
+        val failing = server(thumb = { throw IllegalStateException("boom") })
+        testApplication {
+            application { with(failing) { routes() } }
+            val link = TestRemote(createClient { install(WebSockets) }).control(pairing)
+            link.send(Request.GetThumb("a"))
+            assertEquals(Reply.Thumb("a", null), link.nextReply())
+            link.send(Request.Cmd(Command.VolumeStep(1)))
+            link.awaitVolume(6)
+        }
+    }
+
+    @Test fun notARequestIsAnsweredWithBadMessage() = run { remote ->
+        val link = remote.control(pairing)
+        link.nextState()
+        link.sendSealed("garbage".toByteArray())
+        assertEquals(Reply.Error(Reply.Error.BAD_MESSAGE), link.nextReply())
+        link.sendSealed("""{"type":"Explode"}""".toByteArray())
+        assertEquals(Reply.Error(Reply.Error.BAD_MESSAGE), link.nextReply())
+        // The link stays.
+        link.send(Request.Cmd(Command.VolumeStep(1)))
+        link.awaitVolume(6)
+    }
+
+    @Test fun aBadMessageOnOneSocketDoesNotTouchTheOthers() = run { remote ->
+        val a = remote.control(pairing)
+        val b = remote.control(pairing)
         a.nextState()
         b.nextState()
-        a.send(Frame.Text("garbage"))
-        assertEquals(ServerMessage.Error("bad_message"), a.next())
-        b.send(Command.VolumeStep(1))
+        a.sendSealed("garbage".toByteArray())
+        assertEquals(Reply.Error(Reply.Error.BAD_MESSAGE), a.nextReply())
+        b.send(Request.Cmd(Command.VolumeStep(1)))
         b.awaitVolume(6)
         a.awaitVolume(6)
     }
 
-    @Test fun silentRemoteDoesNotBlockOthers() = run {
-        remote() // connects and never reads
-        val b = remote()
+    @Test fun aTamperedFrameClosesTheSocket() = run { remote ->
+        val link = remote.control(pairing)
+        link.nextState()
+        val sealed = link.seal(Codec.encode(Request.Cmd(Command.VolumeStep(1))))
+        sealed[0] = sealed[0] xor 1
+        link.sendRaw(Frame.Binary(true, sealed))
+        link.awaitClosed()
+        controller.refreshLibrary() // anything the frame did would be applied by now
+        assertEquals(5, controller.state.value.volume)
+        assertNull("no answer, sealed or not", link.replies.tryReceive().getOrNull())
+    }
+
+    @Test fun aReplayedFrameClosesTheSocket() = run { remote ->
+        val link = remote.control(pairing)
+        link.nextState()
+        val sealed = link.seal(Codec.encode(Request.Cmd(Command.VolumeStep(1))))
+        link.sendRaw(Frame.Binary(true, sealed))
+        link.awaitVolume(6)
+        link.sendRaw(Frame.Binary(true, sealed))
+        link.awaitClosed()
+        controller.refreshLibrary()
+        assertEquals(6, controller.state.value.volume)
+    }
+
+    @Test fun aTextFrameClosesTheSocket() = run { remote ->
+        val link = remote.control(pairing)
+        link.nextState()
+        link.sendRaw(Frame.Text(Codec.encode(Command.VolumeStep(1))))
+        link.awaitClosed()
+        controller.refreshLibrary()
+        assertEquals(5, controller.state.value.volume)
+        assertNull(link.replies.tryReceive().getOrNull())
+    }
+
+    /** Review Focus 1: two senders on one socket, a state and a reply at the same moment. */
+    @Test fun statesAndThumbnailsAtTheSameTimeKeepTheLink() = run { remote ->
+        thumbs["a"] = ByteArray(20_000) { it.toByte() }
+        val link = remote.control(pairing)
+        link.nextState()
+        val changes = scope.launch {
+            repeat(200) { i ->
+                controller.handle(Command.VolumeStep(if (i % 2 == 0) 1 else -1))
+                if (i % 4 == 0) delay(1)
+            }
+        }
+        repeat(50) {
+            link.send(Request.GetThumb("a"))
+            assertArrayEquals(thumbs["a"], (link.nextReply() as Reply.Thumb).bytes())
+        }
+        withTimeout(WAIT) { changes.join() }
+        assertEquals("every message opened", 0, link.unopened)
+        assertFalse(link.isClosed)
+        link.send(Request.Cmd(Command.VolumeStep(1)))
+        link.awaitVolume(6)
+        assertEquals(0, link.unopened)
+    }
+
+    @Test fun aSlowThumbnailDoesNotHoldUpStates() {
+        val release = CompletableDeferred<Unit>()
+        val slow = server(thumb = { release.await(); null })
+        testApplication {
+            application { with(slow) { routes() } }
+            val link = TestRemote(createClient { install(WebSockets) }).control(pairing)
+            link.nextState()
+            link.send(Request.GetThumb("a"))
+            link.send(Request.Cmd(Command.VolumeStep(1)))
+            link.awaitVolume(6)
+            release.complete(Unit)
+            assertEquals(Reply.Thumb("a", null), link.nextReply())
+        }
+    }
+
+    @Test fun requestsBeyondTheQueueAreDropped() {
+        val release = CompletableDeferred<Unit>()
+        val slow = server(thumb = { release.await(); null })
+        testApplication {
+            application { with(slow) { routes() } }
+            val link = TestRemote(createClient { install(WebSockets) }).control(pairing)
+            link.nextState()
+            repeat(20) { link.send(Request.GetThumb("v$it")) }
+            // A command after them is read, so all twenty were read too.
+            link.send(Request.Cmd(Command.VolumeStep(1)))
+            link.awaitVolume(6)
+            release.complete(Unit)
+            // One in the worker and eight in the queue are answered, in order; the rest are dropped.
+            val answered = List(9) { (link.nextReply() as Reply.Thumb).videoId }
+            assertEquals((0..8).map { "v$it" }, answered)
+            delay(QUIET)
+            assertNull(link.replies.tryReceive().getOrNull())
+            assertFalse(link.isClosed)
+        }
+    }
+
+    // --- Cut off ------------------------------------------------------------------------------
+
+    @Test fun aRemovedRemoteIsCutOffAtOnce() = run { remote ->
+        val other = registry.pairByHand("B")
+        val control = remote.control(pairing)
+        val camera = remote.camera(pairing)
+        val stays = remote.control(other)
+        control.nextState()
+        stays.nextState()
+        eventually("A watches the camera") { controller.cameraWatchers.count == 1 }
+        registry.remove(pairing.remoteId)
+        control.awaitClosed(within = 1.seconds)
+        camera.awaitClosed(within = 1.seconds)
+        eventually("A's camera socket left") { controller.cameraWatchers.count == 0 }
+        stays.send(Request.Cmd(Command.VolumeStep(1)))
+        stays.awaitVolume(6)
+        // And it cannot come back without pairing again.
+        val again = remote.socket(Paths.CONTROL)
+        val handshake = RemoteHandshake(pairing, Channel.Control)
+        again.sendBinary(handshake.hello())
+        assertEquals(RemoteHandshake.Result.NotPaired, handshake.receive(checkNotNull(again.nextBinary())))
+    }
+
+    @Test fun forgetAllCutsEveryRemoteOff() = run { remote ->
+        val a = remote.control(pairing)
+        val b = remote.control(registry.pairByHand("B"))
+        val camera = remote.camera(pairing)
+        a.nextState()
+        b.nextState()
+        registry.removeAll()
+        a.awaitClosed(within = 1.seconds)
+        b.awaitClosed(within = 1.seconds)
+        camera.awaitClosed(within = 1.seconds)
+        eventually("no control socket left") { server.controlSockets == 0 }
+    }
+
+    // --- Sockets come and go ------------------------------------------------------------------
+
+    @Test fun silentRemoteDoesNotBlockOthers() = run { remote ->
+        remote.open(Paths.CONTROL, pairing) // a session that never reads
+        val b = remote.control(pairing)
         b.nextState()
         repeat(25) {
-            b.send(Command.VolumeStep(1))
-            b.send(Command.VolumeStep(-1))
+            b.send(Request.Cmd(Command.VolumeStep(1)))
+            b.send(Request.Cmd(Command.VolumeStep(-1)))
         }
-        b.send(Command.VolumeStep(2))
+        b.send(Request.Cmd(Command.VolumeStep(2)))
         withTimeout(1_000) { b.awaitVolume(7) }
     }
 
-    @Test fun droppedRemoteIsForgotten() = run {
-        val a = remote()
-        val b = remote()
+    @Test fun droppedRemoteIsForgotten() = run { remote ->
+        val a = remote.control(pairing)
+        val b = remote.control(pairing)
         a.nextState()
         b.nextState()
         a.close()
-        b.send(Command.VolumeStep(1))
+        b.send(Request.Cmd(Command.VolumeStep(1)))
         b.awaitVolume(6)
         // A new remote still gets the current state.
-        assertEquals(6, remote().nextState().volume)
+        assertEquals(6, remote.control(pairing).nextState().volume)
     }
 
-    @Test fun everySocketHasOneSenderAndItEndsWithTheSocket() = run {
+    @Test fun everySocketHasOneSenderAndItEndsWithTheSocket() = run { remote ->
         assertEquals(0, server.controlSockets)
-        val a = remote()
-        val b = remote()
+        val a = remote.control(pairing)
+        val b = remote.control(pairing)
         a.nextState()
         b.nextState()
-        awaitCondition("two senders") { server.controlSockets == 2 }
+        eventually("two senders") { server.controlSockets == 2 }
         a.close()
-        awaitCondition("A's sender cancelled") { server.controlSockets == 1 }
-        repeat(5) { remote().apply { nextState(); close() } } // reconnecting remotes
-        awaitCondition("only B's sender left") { server.controlSockets == 1 }
+        eventually("A's sender cancelled") { server.controlSockets == 1 }
+        repeat(5) { remote.control(pairing).apply { nextState(); close() } } // reconnecting remotes
+        eventually("only B's sender left") { server.controlSockets == 1 }
     }
 
-    @Test fun libraryListsSections() = run {
-        controller.refreshLibrary()
-        val response = client.get("/library")
-        assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters())
-        val library = checkNotNull(Codec.decodeLibrary(response.bodyAsText()))
-        assertEquals(1, library.sections.size)
-        assertEquals(3, library.sections.single().videos.size)
-    }
-
-    @Test fun thumbServesJpeg() = run {
-        thumbs["a"] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3)
-        val response = client.get("/thumb/a")
-        assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals(ContentType.Image.JPEG, response.contentType()?.withoutParameters())
-        assertArrayEquals(thumbs["a"], response.bodyAsBytes())
-    }
-
-    @Test fun unknownThumbIs404() = run {
-        assertEquals(HttpStatusCode.NotFound, client.get("/thumb/nope").status)
-    }
-
-    @Test fun thumbIdWithPathSeparatorsOrDotsIs404AndNeverReachesTheLookup() = run {
-        thumbs["a/b"] = byteArrayOf(1)
-        thumbs[".."] = byteArrayOf(1)
-        for (path in listOf("/thumb/a%2Fb", "/thumb/..", "/thumb/%2E%2E", "/thumb/a%5Cb", "/thumb/..%2F..%2Fetc")) {
-            assertEquals(path, HttpStatusCode.NotFound, client.get(path).status)
-        }
-        assertTrue(synchronized(thumbRequests) { thumbRequests.isEmpty() })
-    }
-
-    @Test fun failingThumbLookupIs404AndServerSurvives() {
-        val failing = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { throw IllegalStateException("boom") })
-        testApplication {
-            application { with(failing) { routes() } }
-            assertEquals(HttpStatusCode.NotFound, client.get("/thumb/a").status)
-            assertEquals("backseat ok", client.get("/ping").bodyAsText())
-        }
-    }
+    // --- A real port --------------------------------------------------------------------------
 
     @Test fun startServesOnARealPortAndStopReleasesIt() {
         val port = ServerSocket(0).use { it.localPort }
         server.start(port)
         try {
-            assertEquals("backseat ok", URL("http://127.0.0.1:$port/ping").readText())
+            assertEquals(registry.playerId, Codec.decodePing(URL("http://127.0.0.1:$port${Paths.PING}").readText())?.player)
         } finally {
             server.stop()
         }
-        awaitCondition("the port is free again") {
-            try {
-                ServerSocket(port).close()
-                true
-            } catch (_: java.io.IOException) {
-                false
+        runBlocking {
+            eventually("the port is free again") {
+                try {
+                    ServerSocket(port).close()
+                    true
+                } catch (_: java.io.IOException) {
+                    false
+                }
             }
         }
     }
@@ -287,100 +575,9 @@ class RemoteServerTest {
         val port = ServerSocket(0).use { it.localPort }
         server.start(port) // and the same instance can start again
         try {
-            assertNotNull(URL("http://127.0.0.1:$port/library").readText())
+            assertNotNull(Codec.decodePing(URL("http://127.0.0.1:$port${Paths.PING}").readText()))
         } finally {
             server.stop()
-        }
-    }
-
-    // --- Real sockets: remotes that go silent -------------------------------------------------
-
-    /** Polls [condition] until it holds or five seconds pass. */
-    private fun awaitCondition(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS)
-        while (!condition()) {
-            if (System.nanoTime() > deadline) fail("timed out waiting for: $what")
-            Thread.sleep(5)
-        }
-    }
-
-    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
-
-    /** A remote that does the WebSocket handshake with a tiny receive buffer and then never reads or answers. */
-    private fun silentRemote(port: Int): Socket {
-        val socket = Socket()
-        try {
-            socket.receiveBufferSize = 1024
-            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
-            socket.getOutputStream().apply {
-                write(
-                    ("GET /control HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").toByteArray(),
-                )
-                flush()
-            }
-            // Read the response head byte by byte, so no frame is consumed.
-            val head = StringBuilder()
-            val input = socket.getInputStream()
-            socket.soTimeout = 2_000
-            while (!head.endsWith("\r\n\r\n")) {
-                val b = input.read()
-                check(b >= 0) { "closed during handshake" }
-                head.append(b.toChar())
-            }
-            check(head.startsWith("HTTP/1.1 101")) { head.toString() }
-            return socket
-        } catch (e: Throwable) {
-            socket.close()
-            throw e
-        }
-    }
-
-    /** A healthy remote on the JDK's WebSocket client, which answers pings by itself. */
-    private class Peer(port: Int) {
-        val texts = LinkedBlockingQueue<String>()
-        @Volatile var closed = false
-        private val partial = StringBuilder()
-        private val socket: WebSocket = HttpClient.newHttpClient().newWebSocketBuilder()
-            .buildAsync(
-                URI("ws://127.0.0.1:$port/control"),
-                object : WebSocket.Listener {
-                    override fun onText(ws: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
-                        partial.append(data)
-                        if (last) {
-                            texts.add(partial.toString())
-                            partial.setLength(0)
-                        }
-                        ws.request(1)
-                        return null
-                    }
-
-                    override fun onClose(ws: WebSocket, statusCode: Int, reason: String): CompletionStage<*>? {
-                        closed = true
-                        return null
-                    }
-
-                    override fun onError(ws: WebSocket, error: Throwable) {
-                        closed = true
-                    }
-                },
-            ).get(5, TimeUnit.SECONDS)
-
-        fun send(command: Command) {
-            socket.sendText(Codec.encode(command), true).get(5, TimeUnit.SECONDS)
-        }
-
-        /** Reads states until one has [volume]; fails if none arrives within [timeoutMs] of the last frame. */
-        fun awaitVolume(volume: Int, timeoutMs: Long = TIMEOUT_MS) {
-            while (true) {
-                val text = texts.poll(timeoutMs, TimeUnit.MILLISECONDS) ?: fail("no state with volume $volume")
-                val message = Codec.decodeServerMessage(text as String)
-                if (message is ServerMessage.State && message.state.volume == volume) return
-            }
-        }
-
-        fun close() {
-            socket.abort()
         }
     }
 
@@ -394,122 +591,106 @@ class RemoteServerTest {
             camera = camera,
             scope = scope,
         )
-        kotlinx.coroutines.runBlocking { big.refreshLibrary() }
+        runBlocking { big.refreshLibrary() }
         return big
     }
 
-    @Test fun remoteThatNeverReadsDoesNotDelayOthers() {
-        val big = bigStateController()
-        val port = freePort()
-        val real = RemoteServer(big, camera, big.cameraWatchers, thumb = { null })
-        real.start(port)
-        var silent: Socket? = null
-        var healthy: Peer? = null
-        try {
-            silent = silentRemote(port)
-            healthy = Peer(port).also { it.awaitVolume(5) }
-            awaitCondition("both senders") { real.controlSockets == 2 }
-            healthy.send(Command.PlayVideo("a"))
-            // About 10000 states of 4 KB each: far more than the silent socket's buffers hold.
-            repeat(5_000) {
-                healthy.send(Command.VolumeStep(1))
-                healthy.send(Command.VolumeStep(-1))
-            }
-            healthy.send(Command.VolumeStep(2))
-            healthy.awaitVolume(7, timeoutMs = 1_000)
-            assertEquals(2, real.controlSockets) // the silent one is still connected, and still just waiting
-        } finally {
-            healthy?.close()
-            silent?.close()
-            real.stop()
+    @Test fun remoteThatNeverReadsDoesNotDelayOthers() = runBlocking<Unit> {
+        val real = server(controller = bigStateController())
+        val (port, remote) = serveForReal(real)
+        raw += silentRemote(port, Paths.CONTROL, pairing)
+        val healthy = remote.control(pairing)
+        healthy.awaitVolume(5)
+        eventually("both senders") { real.controlSockets == 2 }
+        healthy.send(Request.Cmd(Command.PlayVideo("a")))
+        // About 10000 states of 4 KB each: far more than the silent socket's buffers hold.
+        repeat(5_000) {
+            healthy.send(Request.Cmd(Command.VolumeStep(1)))
+            healthy.send(Request.Cmd(Command.VolumeStep(-1)))
         }
+        healthy.send(Request.Cmd(Command.VolumeStep(2)))
+        healthy.awaitVolume(7)
+        assertEquals(2, real.controlSockets) // the silent one is still connected, and still just waiting
     }
 
-    @Test fun remoteThatStopsAnsweringPingsIsDroppedAndOthersKeepWorking() {
-        val port = freePort()
-        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, pingPeriod = 100.milliseconds, pingTimeout = 300.milliseconds)
-        real.start(port)
-        var silent: Socket? = null
-        var healthy: Peer? = null
-        try {
-            silent = silentRemote(port)
-            healthy = Peer(port).also { it.awaitVolume(5) }
-            awaitCondition("both senders") { real.controlSockets == 2 }
-            awaitCondition("the silent remote is dropped") { real.controlSockets == 1 }
-            assertTrue(!healthy.closed)
-            healthy.send(Command.VolumeStep(1))
-            healthy.awaitVolume(6)
-            assertTrue(!healthy.closed)
-        } finally {
-            healthy?.close()
-            silent?.close()
-            real.stop()
-        }
+    @Test fun remoteThatStopsAnsweringPingsIsDroppedAndOthersKeepWorking() = runBlocking<Unit> {
+        val real = server(pingPeriod = 100.milliseconds, pingTimeout = 300.milliseconds)
+        val (port, remote) = serveForReal(real)
+        raw += silentRemote(port, Paths.CONTROL, pairing)
+        val healthy = remote.control(pairing)
+        healthy.awaitVolume(5)
+        eventually("the silent remote is dropped") { real.controlSockets == 1 }
+        assertFalse(healthy.isClosed)
+        healthy.send(Request.Cmd(Command.VolumeStep(1)))
+        healthy.awaitVolume(6)
+        assertFalse(healthy.isClosed)
     }
 
-    @Test fun quietSocketGetsTheSameStateAgainEveryHeartbeat() {
-        val port = freePort()
-        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, heartbeat = 100.milliseconds)
-        real.start(port)
-        var peer: Peer? = null
-        try {
-            peer = Peer(port)
-            val times = mutableListOf<Long>()
-            val frames = mutableListOf<String>()
-            while (frames.size < 5) {
-                val frame = peer.texts.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                assertNotNull("heartbeat stopped after ${frames.size} frames", frame)
-                frames.add(frame!!)
-                times += System.nanoTime()
-            }
-            assertEquals("every frame is the same State", 1, frames.toSet().size)
-            assertEquals(5, (Codec.decodeServerMessage(frames[0]) as ServerMessage.State).state.volume)
-            // Frames 2..5 are heartbeats: about 100 ms apart, never back to back.
-            times.zipWithNext { a, b -> (b - a) / 1_000_000 }.forEach { assertTrue("gap $it ms", it in 60..400) }
-        } finally {
-            peer?.close()
-            real.stop()
-        }
+    @Test fun aSilentSocketIsDisconnectedWhenItsHandshakeRunsOut() {
+        val (port, _) = serveForReal(server(handshakeTimeout = 300.milliseconds))
+        // It never answers the close frame either: the connection itself goes.
+        val socket = upgradedSocket(port, Paths.CONTROL).also { raw += it }
+        socket.awaitDisconnected(within = 3.seconds)
     }
 
-    @Test fun noHeartbeatWhileStatesKeepChanging() {
-        val port = freePort()
+    @Test fun aRemovedRemoteThatNeverReadsIsDisconnected() = runBlocking<Unit> {
+        val real = server()
+        val (port, _) = serveForReal(real)
+        val socket = silentRemote(port, Paths.CONTROL, pairing).also { raw += it }
+        eventually("its session runs") { real.controlSockets == 1 }
+        registry.remove(pairing.remoteId)
+        socket.awaitDisconnected(within = 3.seconds)
+        eventually("its handler ended") { real.controlSockets == 0 }
+    }
+
+    @Test fun quietSocketGetsTheSameStateAgainEveryHeartbeat() = runBlocking<Unit> {
+        val (_, remote) = serveForReal(server(heartbeat = 100.milliseconds))
+        val link = remote.control(pairing)
+        val times = mutableListOf<Long>()
+        val states = List(5) {
+            link.nextState().also { times += System.nanoTime() }
+        }
+        assertEquals("every frame is the same State", 1, states.toSet().size)
+        assertEquals(5, states[0].volume)
+        // Frames 2..5 are heartbeats: about 100 ms apart, never back to back.
+        times.zipWithNext { a, b -> (b - a) / 1_000_000 }.forEach { assertTrue("gap $it ms", it in 60..400) }
+    }
+
+    @Test fun noHeartbeatWhileStatesKeepChanging() = runBlocking<Unit> {
         // 300 ms heartbeat, a change every 40 ms: a heartbeat that fired regardless of changes would
         // add duplicates over the 8 steps (about 320 ms), while a pause of a busy test machine would
         // need to pass 260 ms to add one by itself.
-        val real = RemoteServer(controller, camera, controller.cameraWatchers, thumb = { null }, heartbeat = 300.milliseconds)
-        real.start(port)
-        var peer: Peer? = null
-        try {
-            peer = Peer(port)
-            val steps = 8
-            val frames = mutableListOf<Int>() // the volume of every State frame, in arrival order
-            fun record(text: String) {
-                frames += (Codec.decodeServerMessage(text) as ServerMessage.State).state.volume
-            }
-            fun drain(waitMs: Long) {
-                while (true) record(peer.texts.poll(waitMs, TimeUnit.MILLISECONDS) ?: return)
-            }
-            // The first frame (volume 5), however long the connection took.
-            record(peer.texts.poll(TIMEOUT_MS, TimeUnit.MILLISECONDS) ?: throw AssertionError("no first state"))
-            repeat(steps) {
-                peer.send(Command.VolumeStep(1))
-                val until = System.nanoTime() + 40_000_000L
-                while (System.nanoTime() < until) drain(1)
-            }
-            drain(30)
-            assertEquals(5, frames.first())
-            assertEquals(5 + steps, frames.last())
-            // Every frame is a distinct state: no repeats at all while the state kept changing.
-            assertEquals("frames $frames", frames.distinct().size, frames.size)
-            assertTrue("frames $frames", frames.size <= steps + 1)
-        } finally {
-            peer?.close()
-            real.stop()
+        val (_, remote) = serveForReal(server(heartbeat = 300.milliseconds))
+        val link = remote.control(pairing)
+        val steps = 8
+        val frames = mutableListOf<Int>() // the volume of every State frame, in arrival order
+        fun drain() {
+            while (true) frames += (link.states.tryReceive().getOrNull() ?: return).volume
         }
+        frames += link.nextState().volume // the first frame, however long the connection took
+        repeat(steps) {
+            link.send(Request.Cmd(Command.VolumeStep(1)))
+            val until = System.nanoTime() + 40_000_000L
+            while (System.nanoTime() < until) {
+                delay(1)
+                drain()
+            }
+        }
+        delay(30)
+        drain()
+        assertEquals(5, frames.first())
+        assertEquals(5 + steps, frames.last())
+        // Every frame is a distinct state: no repeats at all while the state kept changing.
+        assertEquals("frames $frames", frames.distinct().size, frames.size)
+        assertTrue("frames $frames", frames.size <= steps + 1)
     }
+}
 
-    private companion object {
-        const val TIMEOUT_MS = 5_000L
+/** Polls [condition] until it holds; fails after [WAIT]. */
+suspend fun eventually(what: String, condition: () -> Boolean) {
+    val deadline = TimeSource.Monotonic.markNow() + WAIT
+    while (!condition()) {
+        if (deadline.hasPassedNow()) fail("timed out waiting for: $what")
+        delay(5)
     }
 }
