@@ -98,17 +98,17 @@ internal class TinyWsServer : AutoCloseable {
         return (b0 and 0x0F) to payload
     }
 
-    /** The player's side of the handshake for [pairing]: Hello in, Welcome out, Ready in. */
-    fun handshake(pairing: Pairing): SecureSession {
-        val handshake = PlayerHandshake(Channel.Camera, keyOf = { if (it == pairing.remoteId) pairing.key else null })
+    /** The player's side of the handshake for [pairing] on [channel]: Hello in, Welcome out, Ready in. */
+    fun handshake(pairing: Pairing, channel: Channel): SecureSession {
+        val handshake = PlayerHandshake(channel, keyOf = { if (it == pairing.remoteId) pairing.key else null })
         val answer = handshake.receiveHello(nextFrame()!!.second) as PlayerHandshake.Answer.Welcome
         binary(answer.message)
         return checkNotNull(handshake.receiveReady(nextFrame()!!.second)) { "Ready did not open" }
     }
 
-    /** Answers a Hello with NotPaired, as a player that does not know the remote. */
-    fun refuse() {
-        val handshake = PlayerHandshake(Channel.Camera, keyOf = { null })
+    /** Answers a Hello on [channel] with NotPaired, as a player that does not know the remote. */
+    fun refuse(channel: Channel) {
+        val handshake = PlayerHandshake(channel, keyOf = { null })
         val answer = handshake.receiveHello(nextFrame()!!.second) as PlayerHandshake.Answer.NotPaired
         binary(answer.message)
     }

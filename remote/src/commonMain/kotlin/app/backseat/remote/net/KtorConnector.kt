@@ -219,7 +219,8 @@ private class WebSocketPipe(
             send(frame.readBytes())
         }
         // The connection ended, or the peer sent what this protocol never does: either way it is over.
-        this@WebSocketPipe.close()
+        // Only end(): this may run before the constructor has assigned [incoming], which ends with it anyway.
+        end()
     }
 
     override suspend fun send(message: ByteArray): Boolean {
@@ -236,9 +237,14 @@ private class WebSocketPipe(
     }
 
     override fun close() {
+        incoming.cancel() // does nothing once it is closed
+        end()
+    }
+
+    /** Marks the pipe ended and says goodbye, once; never touches [incoming]. */
+    private fun end() {
         if (!closing.tryLock()) return
         ended = true
-        incoming.cancel()
         // The connector was closed: no goodbye, the connection goes at once.
         if (!closer.isActive) return session.cancel()
         closer.launch {

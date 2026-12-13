@@ -1,6 +1,7 @@
 package app.backseat.remote.net
 
 import app.backseat.protocol.CAMERA_MAX_FRAME_BYTES
+import app.backseat.protocol.secure.Channel
 import app.backseat.protocol.secure.Pairing
 import app.backseat.protocol.secure.SEAL_TAG_BYTES
 import app.backseat.protocol.secure.SystemCrypto
@@ -41,7 +42,7 @@ class KtorConnectorCameraTest {
         var sealedSize = 0
         val serving = thread {
             server.accept()
-            val session = server.handshake(pairing)
+            val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(small))
             val sealedFull = session.seal(full)
             sealedSize = sealedFull.size
@@ -59,7 +60,7 @@ class KtorConnectorCameraTest {
         val server = server()
         val serving = thread {
             server.accept()
-            val session = server.handshake(pairing)
+            val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(ByteArray(CAMERA_MAX_FRAME_BYTES + 1)))
             runCatching { server.binary(session.seal(byteArrayOf(7))) } // the client may already be gone
         }
@@ -73,7 +74,7 @@ class KtorConnectorCameraTest {
         val server = server()
         val serving = thread {
             server.accept()
-            val session = server.handshake(pairing)
+            val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(byteArrayOf(5)))
             server.binary(ByteArray(40) { 9 }) // sealed by no key of this session
             runCatching { server.binary(session.seal(byteArrayOf(6))) }
@@ -87,7 +88,7 @@ class KtorConnectorCameraTest {
         val server = server()
         val serving = thread {
             server.accept()
-            val session = server.handshake(pairing)
+            val session = server.handshake(pairing, Channel.Camera)
             server.text("not a picture")
             runCatching { server.binary(session.seal(byteArrayOf(6))) }
         }
@@ -100,7 +101,7 @@ class KtorConnectorCameraTest {
         val server = server()
         val serving = thread {
             server.accept()
-            server.refuse()
+            server.refuse(Channel.Camera)
         }
         withTimeout(5_000) {
             assertFailsWith<NotPairedException> { connector(server).camera("127.0.0.1", pairing).toList() }
@@ -112,7 +113,7 @@ class KtorConnectorCameraTest {
         val server = server()
         val serving = thread {
             server.accept()
-            val session = server.handshake(pairing)
+            val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(byteArrayOf(5)))
             server.closeFrame()
         }
@@ -126,7 +127,7 @@ class KtorConnectorCameraTest {
         var answer = 0
         val serving = thread {
             server.accept()
-            val session = server.handshake(pairing)
+            val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(byteArrayOf(5)))
             answer = server.nextOpcode() // the first frame after Ready
         }

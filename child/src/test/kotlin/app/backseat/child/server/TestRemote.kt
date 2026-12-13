@@ -268,7 +268,7 @@ suspend fun DefaultClientWebSocketSession.staysQuiet(): Boolean =
  * 127.0.0.1 with the same port; the test's connections to 127.0.0.1 would then reach that app.
  */
 fun freePort(): Int {
-    while (true) {
+    repeat(100) {
         val port = ServerSocket(0).use { it.localPort }
         val loopbackFree = try {
             ServerSocket(port, 1, InetAddress.getLoopbackAddress()).close()
@@ -278,6 +278,7 @@ fun freePort(): Int {
         }
         if (loopbackFree) return port
     }
+    error("no port free on both the wildcard address and 127.0.0.1 in 100 tries")
 }
 
 /** A remote paired by hand: its entry in [registry], and the [Pairing] it keeps. */

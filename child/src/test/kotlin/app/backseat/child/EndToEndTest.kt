@@ -286,6 +286,9 @@ class EndToEndTest {
             val forged = Pairing(registry.playerId, pairing.remoteId, SystemCrypto.random(32))
             val got = runCatching { connector.open(HOST, forged).messages.toList() }
             assertTrue("a forged key got ${got.getOrNull()}", got.getOrNull().isNullOrEmpty())
+            // And none of these sockets is left on the player.
+            withTimeoutOrNull(TIMEOUT_MS) { while (server.controlSockets != 0) delay(10) }
+                ?: throw AssertionError("control sockets left: ${server.controlSockets}")
         }
     }
 

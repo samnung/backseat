@@ -122,6 +122,88 @@ class RemoteViewModelPairingTest {
         assertNull(h.ui.pairing)
     }
 
+    @Test fun aPairingThePlayerRefusesAtOnceShowsTheEntryAgain() = runTest {
+        // The player never kept this remote (its closing message was lost, say): the new pairing is refused.
+        val h = harness()
+        val made = pairingWith(PLAYER_ID, key = 7)
+        h.connector.pairingOpen = true
+        h.connector.pairOutcome = PairOutcome.Paired(made)
+        h.connector.openError = NotPairedException()
+        h.start()
+        h.submit()
+        assertSame(made, h.connector.opens.single().pairing)
+        assertSame(made, h.pairings.pairing) // kept, as any refused pairing is
+        assertEquals(PairingHint.EnterCode, h.ui.pairing)
+        // Nor across the 10 s retry, refused again.
+        val seen = h.record()
+        advanceTimeBy(10_001)
+        assertEquals(2, h.connector.opens.size)
+        assertEquals(PairingHint.EnterCode, h.ui.pairing)
+        assertTrue(seen.none { it.pairing == PairingHint.Pairing }, "back on Pairing: $seen")
+        // And a code can be tried again.
+        h.connector.pairOutcome = PairOutcome.WrongCode
+        h.submit()
+        assertEquals(CodeNote.NoMatch, h.ui.codeNote)
+    }
+
+    @Test fun aConnectThatFailsAfterPairingDoesNotStayOnPairing() = runTest {
+        for (failure in listOf("the socket cannot be opened", "the open takes too long", "the link ends before a state")) {
+            val h = harness()
+            h.connector.pairingOpen = true
+            h.connector.pairOutcome = PairOutcome.Paired(pairingWith(PLAYER_ID, key = 7))
+            when (failure) {
+                "the socket cannot be opened" -> h.connector.openError = RuntimeException("refused")
+                "the open takes too long" -> h.connector.openHangs = true
+            }
+            h.start()
+            h.submit()
+            assertEquals(1, h.connector.opens.size, failure)
+            when (failure) {
+                "the open takes too long" -> {
+                    advanceTimeBy(2_999)
+                    assertEquals(PairingHint.Pairing, h.ui.pairing, failure) // the link is still being opened
+                    advanceTimeBy(1)
+                    runCurrent()
+                }
+                "the link ends before a state" -> {
+                    assertEquals(PairingHint.Pairing, h.ui.pairing, failure)
+                    h.link.close()
+                    runCurrent()
+                }
+            }
+            assertTrue(h.ui.pairing != PairingHint.Pairing, "$failure: ${h.ui}")
+            // Nothing is being tried from now on, retries included: never "Pairing…" again.
+            h.connector.openHangs = false
+            val seen = h.record()
+            advanceTimeBy(30_000)
+            assertTrue(h.connector.opens.size > 1, failure)
+            assertTrue(seen.none { it.pairing == PairingHint.Pairing }, "$failure: $seen")
+            h.vm.stop()
+        }
+    }
+
+    @Test fun aPairingWhosePlayerHasGoneLeavesNoPairingHint() = runTest {
+        // The code pairs as the player leaves; only another player is found afterwards, and offered.
+        val h = harness()
+        h.connector.pairingOpen = true
+        h.connector.pairOutcome = PairOutcome.Paired(pairingWith(PLAYER_ID, key = 7))
+        h.connector.pairLatencyMs = 5_000
+        h.start()
+        h.submit()
+        h.connector.answering = emptySet() // the offer goes at 4 s, while the code is still being tried
+        advanceTimeBy(4_500)
+        h.connector.answering = setOf(HOST)
+        h.connector.playerOf = mapOf(HOST to OTHER_PLAYER_ID)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(PairingHint.EnterCode, h.ui.pairing) // the other player, offered
+        val seen = h.record()
+        advanceTimeBy(30_000)
+        assertTrue(seen.none { it.pairing == PairingHint.Pairing }, "stuck on Pairing: $seen")
+        h.assertNoHelloToAnotherPlayer()
+        assertTrue(h.connector.opens.isEmpty())
+    }
+
     @Test fun aWrongCodeShowsNoMatchAndTheEntryAgain() = runTest {
         val h = harness()
         h.connector.pairingOpen = true

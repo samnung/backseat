@@ -197,7 +197,11 @@ class RemoteViewModel(
         /** A code being tried. */
         var pairingJob: Job? = null
 
-        /** A code just paired: "Pairing…" stays until the Wi-Fi attempt it starts has a state or ends. */
+        /**
+         * A code just paired and its link is being opened: "Pairing…" stays until that ends. Cleared by
+         * the link's first state, by an open that fails or is refused, by any offer shown, and at the
+         * end of every Wi-Fi attempt, so it is never left on with nothing under way.
+         */
         var paired = false
         var note: CodeNote? = null
 
@@ -440,7 +444,9 @@ class RemoteViewModel(
             val pairing = pairings.pairing
             // Never a Hello to a player whose id is not the pairing's.
             if (pairing != null && pairing.playerId == found.info.player && (pairing !== run.refused || retry)) {
-                when (val opened = openLink(found.host, pairing)) {
+                val opened = openLink(found.host, pairing)
+                if (opened !is Opened.Up) connectEnded(run)
+                when (opened) {
                     Opened.Failed -> return false
                     Opened.Refused -> run.refused = pairing
                     is Opened.Up -> {
@@ -483,11 +489,20 @@ class RemoteViewModel(
     }
 
     /** Offers [found] for pairing through [offering], until the attempt can go on; see [WifiOffering.offer]. */
-    private suspend fun offer(run: Run, found: Found): WifiOffering.Next =
-        offering.offer(found, show = { showOffer(run, it) }, codeUnderWay = { run.pairingJob != null }).also {
+    private suspend fun offer(run: Run, found: Found): WifiOffering.Next {
+        connectEnded(run) // an offer means no link is being opened with a new pairing
+        return offering.offer(found, show = { showOffer(run, it) }, codeUnderWay = { run.pairingJob != null }).also {
             // The offer stays shown when the attempt goes on with the same player, so it does not flicker.
             if (it.found?.host != found.host) endOffer(run)
         }
+    }
+
+    /** The link a code just made is no longer being opened: "Pairing…" goes. */
+    private fun connectEnded(run: Run) {
+        if (!run.paired) return
+        run.paired = false
+        publish(run)
+    }
 
     private fun showOffer(run: Run, offer: PairingOffer) {
         run.wifiOffer = offer
