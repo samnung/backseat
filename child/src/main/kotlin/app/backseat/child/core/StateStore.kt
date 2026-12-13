@@ -1,6 +1,7 @@
 package app.backseat.child.core
 
 import app.backseat.child.ble.BluetoothRemote
+import app.backseat.child.pairing.PairedRemote
 
 /** Everything that survives a restart. */
 interface StateStore {
@@ -25,4 +26,10 @@ interface StateStore {
 
     /** The remotes a parent added for Bluetooth, in the order added; see [app.backseat.child.ble.BleLink]. */
     var bluetoothRemotes: List<BluetoothRemote>
+
+    /** The remotes paired with a code, in the order added; see [app.backseat.child.pairing.RemoteRegistry]. */
+    var remotes: List<PairedRemote>
+
+    /** This player's id, as it gives it to the remotes it pairs with: made on first read, then kept. */
+    val playerId: String
 }

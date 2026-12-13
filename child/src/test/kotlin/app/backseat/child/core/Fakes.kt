@@ -4,6 +4,7 @@ import app.backseat.child.ble.BluetoothRemote
 import app.backseat.child.camera.CameraFeed
 import app.backseat.child.library.VideoFile
 import app.backseat.child.library.VideoSource
+import app.backseat.child.pairing.PairedRemote
 import app.backseat.protocol.BRIGHTNESS_MAX
 import java.io.IOException
 import kotlinx.coroutines.channels.BufferOverflow
@@ -140,6 +141,8 @@ class FakeStore : StateStore {
     override var brightness: Int = BRIGHTNESS_MAX
     override var setupCompletedOnce: Boolean = false
     override var bluetoothRemotes: List<BluetoothRemote> = emptyList()
+    override var remotes: List<PairedRemote> = emptyList()
+    override val playerId: String = "a1b2c3d4e5f60718"
 }
 
 /** A camera that records what it was asked; [emitFrame] and [fail] act as the real feed would. */
