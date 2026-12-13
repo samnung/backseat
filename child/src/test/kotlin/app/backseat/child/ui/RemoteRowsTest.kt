@@ -10,7 +10,8 @@ class RemoteRowsTest {
     @Test
     fun `time left is minutes and seconds`() {
         assertEquals(2 to 0, timeLeft(endsAt = 120_000, now = 0))
-        assertEquals(0 to 58, timeLeft(endsAt = 120_000, now = 61_500))
+        assertEquals(0 to 59, timeLeft(endsAt = 120_000, now = 61_500))
+        assertEquals(0 to 1, timeLeft(endsAt = 1_000, now = 500))
     }
 
     @Test

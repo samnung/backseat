@@ -93,6 +93,8 @@ fun ParentSettingsScreen(
     var backCamera by remember { mutableStateOf(store.useBackCamera) }
     var pinStep by remember { mutableStateOf(PinChange.None) }
     var page by remember { mutableStateOf(Page.Settings) }
+    // Here, above the page switch, so coming back from Add a remote or Remotes finds the list where it was.
+    val scroll = rememberScrollState()
 
     // Both screens close the desk when they leave, also when parent settings go away under them.
     when (page) {
@@ -106,7 +108,7 @@ fun ParentSettingsScreen(
             BigButton(stringResource(R.string.settings_close), onClick = onClose)
         }
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(ROW_GAP),
         ) {
             // First, where it is seen: what setup lost since it was done (the child still has the videos).

@@ -60,7 +60,7 @@
     <string name="add_remote_cancel">Cancel</string>
     <string name="settings_remotes_count">Remotes: %1$d</string>
     <string name="remotes_title">Remotes</string>
-    <string name="remotes_item">%1$s, added %2$s</string>
+    <string name="remotes_added">, added %1$s</string>
     <string name="remotes_remove">Remove</string>
     <string name="settings_remotes_forget">Forget all remotes</string>
     <string name="settings_run_setup">Run setup again</string>

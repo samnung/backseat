@@ -132,4 +132,4 @@ private fun TimeLeft(endsAt: Long) {
 }
 
 private const val ADDED_SHOWN_MS = 2_000L
-private const val TICK_MS = 1_000L
+private const val TICK_MS = 250L
