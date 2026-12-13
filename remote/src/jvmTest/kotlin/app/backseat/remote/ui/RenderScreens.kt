@@ -3,14 +3,21 @@ package app.backseat.remote.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
@@ -34,10 +41,18 @@ import kotlin.test.Test
 class RenderScreens {
     private val out = System.getenv("BACKSEAT_RENDERS")?.takeIf { it.isNotBlank() }?.let(::File)
 
-    private fun render(name: String, w: Int, h: Int, waitFor: List<String> = emptyList(), content: @Composable () -> Unit) {
+    private fun render(
+        name: String,
+        w: Int,
+        h: Int,
+        waitFor: List<String> = emptyList(),
+        act: SkikoComposeUiTest.() -> Unit = {},
+        content: @Composable () -> Unit,
+    ) {
         val scale = 3f
         runSkikoComposeUiTest(Size(w * scale, h * scale), Density(scale)) {
             setContent { Box(Modifier.size(w.dp, h.dp)) { content() } }
+            act()
             for (tag in waitFor) {
                 waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             }
@@ -91,17 +106,32 @@ class RenderScreens {
         }
         val overBluetooth = locked.copy(transport = Transport.Bluetooth)
         val pair = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone)
-        val pairing = RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing)
+        val enter = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.EnterCode)
+        val noMatch = enter.copy(codeNote = CodeNote.NoMatch)
+        fun SkikoComposeUiTest.tap(digits: String) { for (d in digits) onNodeWithTag("key_$d").performClick() }
         for (dark in listOf(false, true)) {
             val theme = if (dark) "dark" else "light"
             render("main-bluetooth-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
             render("main-pair-this-phone-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(pair, null, {}, {}) } }
-            render("main-pairing-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(pairing, null, {}, {}) } }
+            render("main-enter-code-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(enter, null, {}, {}) } }
+            render("main-enter-code-3-digits-$theme", 393, 759, act = { tap("481") }) { BackseatTheme(dark) { MainScreen(enter, null, {}, {}) } }
+            // The sixth digit sent: the view model then says Pairing, and the places stay filled.
+            var tried by mutableStateOf(enter)
+            render("main-pairing-$theme", 393, 759, act = { tap("481926"); tried = enter.copy(pairing = PairingHint.Pairing) }) {
+                BackseatTheme(dark) { MainScreen(tried, null, {}, {}) }
+            }
+            // The code did not match: empty again, with the note.
+            var after by mutableStateOf(enter)
+            render("main-no-match-$theme", 393, 759, act = { tap("481926"); after = enter.copy(pairing = PairingHint.Pairing); waitForIdle(); after = noMatch }) {
+                BackseatTheme(dark) { MainScreen(after, null, {}, {}) }
+            }
         }
         render("main-bluetooth-light-375x647", 375, 647) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
         render("main-bluetooth-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
         render("main-pair-this-phone-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
         render("main-pair-this-phone-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
+        render("main-enter-code-light-320x568", 320, 568) { BackseatTheme(false) { MainScreen(noMatch, null, {}, {}) } }
+        render("main-enter-code-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(noMatch, null, {}, {}) } }
         render("videos-bluetooth-light", 393, 759) {
             BackseatTheme(false) { VideosScreen(videosState().copy(transport = Transport.Bluetooth), { null }, {}, {}) }
         }

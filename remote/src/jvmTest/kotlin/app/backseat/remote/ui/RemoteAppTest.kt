@@ -25,6 +25,7 @@ import app.backseat.remote.PLAYER_ID
 import app.backseat.remote.pairingStore
 import app.backseat.remote.pairingWith
 import app.backseat.remote.Haptics
+import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteViewModel
 import app.backseat.remote.Transport
 import app.backseat.remote.ble.BluetoothFinder
@@ -47,7 +48,12 @@ class RemoteAppTest {
         override fun tick() { ticks++ }
     }
 
-    private class Rig(hosts: List<String> = listOf("h"), store: FakeHostStore = FakeHostStore(), bluetooth: BluetoothFinder? = null) {
+    private class Rig(
+        hosts: List<String> = listOf("h"),
+        store: FakeHostStore = FakeHostStore(),
+        bluetooth: BluetoothFinder? = null,
+        paired: Boolean = true,
+    ) {
         val connector = FakeConnector().apply {
             answering = setOf(hosts.first())
             libraryResult = library("Animals" to listOf(video("a"), video("x", playable = false)))
@@ -55,7 +61,7 @@ class RemoteAppTest {
         // The view model wants one thread: the compose test sets Main to its own dispatcher.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val vm = RemoteViewModel(
-            connector, Discovery(connector, hosts), store, pairingStore(pairingWith(PLAYER_ID)), "Test", scope,
+            connector, Discovery(connector, hosts), store, pairingStore(if (paired) pairingWith(PLAYER_ID) else null), "Test", scope,
             silenceTimeoutMs = 3_600_000, bluetooth = bluetooth,
         )
         val haptics = CountingHaptics()
@@ -82,6 +88,22 @@ class RemoteAppTest {
         rig.link.push(playing(locked = true))
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player?.locked == true }
         onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock on")
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theSixthDigitReachesSubmitCode() = runComposeUiTest {
+        val rig = Rig(paired = false)
+        rig.connector.pairingOpen = true
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        rig.vm.start()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.pairing == PairingHint.EnterCode }
+        onNodeWithTag("code_headline").assertTextEquals("Enter the code shown on the player")
+        for (d in "00012") onNodeWithTag("key_$d").performClick()
+        waitForIdle()
+        assertEquals(emptyList(), rig.connector.pairCalls.toList())
+        onNodeWithTag("key_3").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.connector.pairCalls.isNotEmpty() }
+        assertEquals(listOf("h" to "000123"), rig.connector.pairCalls.toList())
         rig.vm.stop(); rig.scope.cancel()
     }
 
