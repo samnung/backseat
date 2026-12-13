@@ -209,7 +209,7 @@ class RemotePairing(
         val remoteId = plain.decodeToString(ID_CHARS, 2 * ID_CHARS)
         if (!PairingWire.isId(playerId) || !PairingWire.isId(remoteId)) return fail(PairingFailure.BadMessage)
         val closing = byteArrayOf(REMOTE_CLOSING.toByte()) + Sealer(keys.remoteToPlayer).seal(name)
-        return Step.Paired(listOf(closing), Pairing(playerId, remoteId, keys.pairingKey))
+        return Step.Paired(listOf(closing), Pairing(playerId, remoteId, keys.pairingKey.copyOf()))
     }
 }
 
@@ -336,6 +336,6 @@ class PlayerPairing(
         } catch (_: CharacterCodingException) {
             return fail(PairingFailure.BadMessage)
         }
-        return Step.Paired(remoteId, name, keys.pairingKey)
+        return Step.Paired(remoteId, name, keys.pairingKey.copyOf())
     }
 }

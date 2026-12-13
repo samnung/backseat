@@ -8,6 +8,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class PairingExchangeTest {
     private val code = "000123"
@@ -346,5 +347,96 @@ class PairingExchangeTest {
         val first = assertNotNull(r.start())
         assertEquals(66, first.size)
         assertFailsWith<IllegalStateException> { r.start() }
+    }
+
+    /**
+     * A real pair driven by hand. [passUntil] hands the queued messages over in order and stops before
+     * the first one [stop] picks, leaving it queued; [passed] is what was handed over.
+     */
+    private inner class Driven {
+        val remoteKeys = SystemCrypto.p256Generate()
+        val playerKeys = SystemCrypto.p256Generate()
+        val remote = RemotePairing(code, "iPhone", keyPair = remoteKeys)
+        val player = PlayerPairing(code, playerId, remoteId, keyPair = playerKeys)
+        val passed = mutableListOf<Passed>()
+        private val queue = ArrayDeque(listOf(Passed(toPlayer = true, remote.start())))
+
+        fun passUntil(stop: (Passed) -> Boolean): Driven {
+            while (true) {
+                val next = queue.removeFirstOrNull() ?: fail("the exchange ended before the point asked for")
+                if (stop(next)) {
+                    queue.addFirst(next)
+                    return this
+                }
+                passed += next
+                val answers = if (next.toPlayer) {
+                    assertIs<PlayerPairing.Step.Send>(player.receive(next.message)).messages
+                } else {
+                    assertIs<RemotePairing.Step.Send>(remote.receive(next.message)).messages
+                }
+                answers.forEach { queue += Passed(toPlayer = !next.toPlayer, it) }
+            }
+        }
+
+        /** The message of [type] for [round] that was handed over. */
+        fun passedOf(type: Int, round: Int): ByteArray = passed.single { it.type == type && it.round == round }.message
+    }
+
+    private fun assertBadAndNothingElse(step: PlayerPairing.Step, what: String) {
+        val failed = assertIs<PlayerPairing.Step.Failed>(step, what)
+        assertEquals(PairingFailure.BadMessage, failed.reason, what)
+        assertContentEquals(byteArrayOf(8, 4), failed.messages.single(), what)
+    }
+
+    @Test
+    fun aReplayedOrMisplacedRemoteMessageEndsThePlayersExchange() {
+        val waitingForReveal = { it: Passed -> it.toPlayer && it.type == 5 && it.round == 2 }
+        val waitingForCommit = { it: Passed -> it.toPlayer && it.type == 3 && it.round == 2 }
+
+        // The player answers one commitment per round: a second one gets no second reveal.
+        Driven().passUntil(waitingForReveal).let {
+            assertBadAndNothingElse(it.player.receive(it.passedOf(3, 2)), "a second commitment for round 2")
+            assertTrue(it.player.revealed)
+        }
+        Driven().passUntil(waitingForReveal).let {
+            assertBadAndNothingElse(it.player.receive(it.passedOf(5, 1)), "the reveal of round 1 again")
+            assertTrue(it.player.revealed)
+        }
+        Driven().passUntil(waitingForCommit).let {
+            assertBadAndNothingElse(it.player.receive(it.passedOf(3, 1)), "the commitment of round 1 again")
+            assertTrue(it.player.revealed)
+        }
+        Driven().passUntil(waitingForCommit).let {
+            assertBadAndNothingElse(it.player.receive(byteArrayOf(3, 3) + ByteArray(32)), "a commitment for round 3")
+            assertTrue(it.player.revealed)
+        }
+    }
+
+    @Test
+    fun aReplayedPlayerRevealGetsNoRemoteReveal() {
+        val d = Driven().passUntil { !it.toPlayer && it.type == 4 && it.round == 2 }
+        val step = assertIs<RemotePairing.Step.Failed>(d.remote.receive(d.passedOf(4, 1)))
+        assertEquals(PairingFailure.BadMessage, step.reason)
+        assertContentEquals(byteArrayOf(8, 4), step.messages.single())
+    }
+
+    /** What the player makes of a RemoteClosing sealed as a genuine remote would, around [name]. */
+    private fun closingWithName(name: ByteArray): PlayerPairing.Step {
+        val d = Driven().passUntil { it.type == 6 }
+        val transcript = d.passed.filter { it.type in 1..5 }.fold(ByteArray(0)) { all, it -> all + it.message }
+        val secret = assertNotNull(SystemCrypto.p256SharedSecret(d.remoteKeys, d.playerKeys.publicKey))
+        val keys = derivePairingKeys(secret, transcript, code)
+        val sealer = Sealer(SealKeys(keys.copyOfRange(96, 128), keys.copyOfRange(128, 160)))
+        return d.player.receive(byteArrayOf(7) + sealer.seal(name))
+    }
+
+    @Test
+    fun theReceivedNameIsChecked() {
+        assertBadAndNothingElse(closingWithName(ByteArray(0)), "an empty name")
+        assertBadAndNothingElse(closingWithName(ByteArray(65) { 'x'.code.toByte() }), "a name of 65 bytes")
+        assertBadAndNothingElse(closingWithName(hex("c3 28")), "a name that is not UTF-8")
+        val name = "é".repeat(32)
+        val paired = assertIs<PlayerPairing.Step.Paired>(closingWithName(name.encodeToByteArray()))
+        assertEquals(name, paired.name)
     }
 }
