@@ -3,6 +3,7 @@ package app.backseat.protocol.secure
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -140,6 +141,63 @@ class SessionTest {
 
     @Test
     fun aPairingRefusesAKeyOfTheWrongSize() {
-        kotlin.test.assertFailsWith<IllegalArgumentException> { Pairing("a", "b", ByteArray(31)) }
+        assertFailsWith<IllegalArgumentException> { Pairing(pairing.playerId, pairing.remoteId, ByteArray(31)) }
+    }
+
+    @Test
+    fun aPairingRefusesIdsThatAreNotLowercaseHex() {
+        val key = ByteArray(32)
+        for (bad in listOf("a", "A1B2C3D4E5F60718", "g1b2c3d4e5f60718", "a1b2c3d4e5f607180")) {
+            assertFailsWith<IllegalArgumentException> { Pairing(bad, pairing.remoteId, key) }
+            assertFailsWith<IllegalArgumentException> { Pairing(pairing.playerId, bad, key) }
+        }
+    }
+
+    @Test
+    fun aSecondHelloIsBadAlsoAfterReady() {
+        val r = remote()
+        val p = player()
+        val hello = r.hello()
+        val welcome = assertIs<PlayerHandshake.Answer.Welcome>(p.receiveHello(hello))
+        assertIs<PlayerHandshake.Answer.Bad>(p.receiveHello(hello))
+        val ready = assertIs<RemoteHandshake.Result.Established>(r.receive(welcome.message)).ready
+        assertNotNull(p.receiveReady(ready))
+        assertIs<PlayerHandshake.Answer.Bad>(p.receiveHello(hello))
+        assertEquals("a1b2c3d4e5f60718", p.remoteId)
+
+        val unknown = PlayerHandshake(Channel.Control, { null }, playerRandom)
+        assertIs<PlayerHandshake.Answer.NotPaired>(unknown.receiveHello(hello))
+        assertIs<PlayerHandshake.Answer.Bad>(unknown.receiveHello(hello))
+    }
+
+    @Test
+    fun aFailedReadyEndsTheHandshake() {
+        val r = remote()
+        val p = player()
+        val welcome = assertIs<PlayerHandshake.Answer.Welcome>(p.receiveHello(r.hello()))
+        val ready = assertIs<RemoteHandshake.Result.Established>(r.receive(welcome.message)).ready
+        assertNull(p.receiveReady(ByteArray(16)))
+        assertNull(p.receiveReady(ready))
+    }
+
+    @Test
+    fun theRemoteTakesOneAnswerOnly() {
+        val r = remote()
+        val p = player()
+        val welcome = assertIs<PlayerHandshake.Answer.Welcome>(p.receiveHello(r.hello()))
+        assertIs<RemoteHandshake.Result.Established>(r.receive(welcome.message))
+        assertIs<RemoteHandshake.Result.Bad>(r.receive(welcome.message))
+
+        val r2 = remote()
+        r2.hello()
+        assertIs<RemoteHandshake.Result.NotPaired>(r2.receive(byteArrayOf(0x12)))
+        assertIs<RemoteHandshake.Result.Bad>(r2.receive(welcome.message))
+    }
+
+    @Test
+    fun aShortRandomSourceIsRefused() {
+        assertFailsWith<IllegalStateException> { RemoteHandshake(pairing, Channel.Control) { ByteArray(it - 1) }.hello() }
+        val hello = remote().hello()
+        assertFailsWith<IllegalStateException> { player(random = { ByteArray(it - 1) }).receiveHello(hello) }
     }
 }
