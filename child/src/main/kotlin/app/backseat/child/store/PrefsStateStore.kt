@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
-import app.backseat.child.ble.BluetoothRemote
-import app.backseat.child.ble.BluetoothRemotes
 import app.backseat.child.core.StateStore
 import app.backseat.child.pairing.PairedRemote
 import app.backseat.protocol.BRIGHTNESS_MAX
@@ -25,6 +23,8 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         // Earlier versions kept the videos the player failed on here, for good. They are kept for the
         // process only now; a set left from before is dropped, so those videos can be played again.
         if (prefs.contains(LEGACY_UNPLAYABLE)) write { remove(LEGACY_UNPLAYABLE) }
+        // The Bluetooth allow-list of earlier versions: remotes now pair with a code, on both links.
+        if (prefs.contains(LEGACY_BLUETOOTH_REMOTES)) write { remove(LEGACY_BLUETOOTH_REMOTES) }
     }
 
     override fun position(id: String): Long = prefs.getLong(POSITION + id, 0L)
@@ -64,10 +64,6 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         get() = prefs.getInt(BRIGHTNESS, BRIGHTNESS_MAX)
         set(value) = write { putInt(BRIGHTNESS, value) }
 
-    override var bluetoothRemotes: List<BluetoothRemote>
-        get() = BluetoothRemotes.decode(prefs.getString(BLUETOOTH_REMOTES, null))
-        set(value) = write { putString(BLUETOOTH_REMOTES, BluetoothRemotes.encode(value)) }
-
     override var remotes: List<PairedRemote>
         get() = storedRemotes.read(prefs.getString(REMOTES, null))
         set(value) {
@@ -96,7 +92,7 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         const val BRIGHTNESS = "brightness"
         const val SETUP_DONE_ONCE = "setup_completed_once"
         const val SIDE_INSET = "side_inset_dp"
-        const val BLUETOOTH_REMOTES = "bluetooth_remotes"
+        const val LEGACY_BLUETOOTH_REMOTES = "bluetooth_remotes"
         const val REMOTES = "remotes"
         const val PLAYER_ID = "player_id"
         const val TAG = "Backseat"

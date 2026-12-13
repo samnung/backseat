@@ -33,14 +33,8 @@ interface BlePort {
     /** Answers write request [requestId] of [device]: success, or "insufficient authorization". */
     fun answer(device: String, requestId: Int, ok: Boolean)
 
-    /** [device] is bonded with this phone. */
-    fun isBonded(device: String): Boolean
-
     /** The largest fragment [device] can be sent now, in bytes: its ATT MTU less 3, at most 512, at least 20. */
     fun fragmentSize(device: String): Int
-
-    /** [device]'s Bluetooth name, if known. */
-    fun nameOf(device: String): String?
 
     /** Drops the connection to [device]. */
     fun disconnect(device: String)

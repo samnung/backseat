@@ -99,8 +99,8 @@ class PlayerService : Service() {
         /** Pairing mode and its code, for parent settings. */
         val pairing: PairingDesk get() = this@PlayerService.pairing
 
-        /** Bluetooth remotes, for parent settings; null on a phone without Bluetooth LE. */
-        val bluetooth: BleLink? get() = this@PlayerService.bleLink
+        /** The phone has Bluetooth LE, so remotes can reach the player that way too; for parent settings. */
+        val hasBluetooth: Boolean get() = this@PlayerService.bleLink != null
 
         /** Bluetooth is on; always false without Bluetooth LE. */
         val bluetoothOn: StateFlow<Boolean> get() = this@PlayerService.blePort?.enabled ?: NO_BLUETOOTH
@@ -240,7 +240,7 @@ class PlayerService : Service() {
         val port = AndroidBlePort(this, log = { Log.i(TAG, it) })
         // One coroutine at a time, as BleLink needs; off the main thread, which plays the video.
         val bleScope = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1))
-        val link = BleLink(port, controller, store, bleScope, clock = SystemClock::elapsedRealtime, log = { Log.i(TAG, it) })
+        val link = BleLink(port, controller, remotes, pairing, bleScope, log = { Log.i(TAG, it) })
         blePort = port
         bleLink = link
         try {

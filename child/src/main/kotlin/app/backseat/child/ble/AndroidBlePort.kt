@@ -43,9 +43,8 @@ import java.util.concurrent.ConcurrentHashMap
  * permission it does nothing, quietly. Every system call that can throw is guarded: nothing here can
  * stop the player.
  *
- * The two data characteristics and the notify descriptor carry encrypted permissions, so Android
- * delivers nothing from them before the link is encrypted (bonded): an unbonded phone's attempt makes
- * the system pairing prompt appear instead. The info characteristic is plain read.
+ * No characteristic or descriptor needs an encrypted link, so the system never asks to pair: who may
+ * do what is [BleLink]'s to decide, from the remotes paired with a code.
  *
  * Callbacks come on Binder threads; state shared with the callers is guarded by [lock] or concurrent.
  */
@@ -191,19 +190,19 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
             BluetoothGattCharacteristic(
                 TO_PLAYER,
                 BluetoothGattCharacteristic.PROPERTY_WRITE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED,
+                BluetoothGattCharacteristic.PERMISSION_WRITE,
             ),
         )
         addCharacteristic(
             BluetoothGattCharacteristic(
                 FROM_PLAYER,
                 BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED,
+                BluetoothGattCharacteristic.PERMISSION_READ,
             ).apply {
                 addDescriptor(
                     BluetoothGattDescriptor(
                         CLIENT_CONFIG,
-                        BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED,
+                        BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
                     ),
                 )
             },
@@ -286,23 +285,8 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         respond(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else INSUFFICIENT_AUTHORIZATION)
     }
 
-    override fun isBonded(device: String): Boolean {
-        val target = devices[device] ?: return false
-        return try {
-            target.bondState == BluetoothDevice.BOND_BONDED
-        } catch (e: SecurityException) {
-            false
-        }
-    }
-
     override fun fragmentSize(device: String): Int =
         ((mtus[device] ?: DEFAULT_MTU) - ATT_HEADER).coerceIn(DEFAULT_MTU - ATT_HEADER, MAX_ATTRIBUTE)
-
-    override fun nameOf(device: String): String? = try {
-        devices[device]?.name
-    } catch (e: SecurityException) {
-        null
-    }
 
     override fun disconnect(device: String) {
         val target = devices[device] ?: return

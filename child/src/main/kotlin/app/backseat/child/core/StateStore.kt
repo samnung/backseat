@@ -1,6 +1,5 @@
 package app.backseat.child.core
 
-import app.backseat.child.ble.BluetoothRemote
 import app.backseat.child.pairing.PairedRemote
 
 /** Everything that survives a restart. */
@@ -23,9 +22,6 @@ interface StateStore {
 
     /** The window brightness a parent chose, 0..[app.backseat.protocol.BRIGHTNESS_MAX]; Sleep's black is never stored. */
     var brightness: Int
-
-    /** The remotes a parent added for Bluetooth, in the order added; see [app.backseat.child.ble.BleLink]. */
-    var bluetoothRemotes: List<BluetoothRemote>
 
     /** The remotes paired with a code, in the order added; see [app.backseat.child.pairing.RemoteRegistry]. */
     var remotes: List<PairedRemote>

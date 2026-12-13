@@ -2,88 +2,85 @@ package app.backseat.child.ble
 
 import app.backseat.child.core.CarController
 import app.backseat.child.core.Source
-import app.backseat.child.core.StateStore
+import app.backseat.child.pairing.PairedRemote
+import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.PairingMode
+import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.protocol.BLE_MAX_MESSAGE_BYTES
 import app.backseat.protocol.BleCodec
 import app.backseat.protocol.BleFraming
 import app.backseat.protocol.BleInfo
-import app.backseat.protocol.BleReply
-import app.backseat.protocol.BleRequest
+import app.backseat.protocol.Codec
 import app.backseat.protocol.PlayerState
+import app.backseat.protocol.Reply
+import app.backseat.protocol.Request
+import app.backseat.protocol.secure.HandshakeWire
+import app.backseat.protocol.secure.PairingFailure
+import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.PlayerHandshake
+import app.backseat.protocol.secure.SEAL_TAG_BYTES
+import app.backseat.protocol.secure.SecureSession
+import app.backseat.protocol.secure.constantTimeEquals
+import app.backseat.protocol.thumbReply
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import app.backseat.protocol.secure.Channel as SessionChannel
 
 /**
  * The player's side of the Bluetooth link (see `app.backseat.protocol.Ble.kt`), over a [BlePort].
  * No android.* here, so it runs in plain JVM tests.
  *
- * **Who may do anything.** A write to "to player" or a subscription to "from player" is served only
- * when the phone is bonded with this one *and* on the allow-list ([remotes]), which only a parent adds
- * to, by opening pairing mode ([openPairing]): for [pairingWindow], or until one phone has been added,
- * the first bonded phone that writes or subscribes is added. Anything else is answered with an
- * authorization failure, sent nothing, and nothing is kept for that phone: a pairing dialog accepted on
- * the player by mistake gives a stranger a bond, never control.
+ * **Who may do anything.** Any phone may connect, and every write it makes is answered with success:
+ * what a phone may do is decided by what it says, never by the system's bond. Only remotes paired with
+ * a code (the [registry]) get a session, and only a session is sent the state or takes a command.
+ * Before it has one, a phone is sent nothing but pairing answers (an exchange of the [desk]), Welcome
+ * or NotPaired; a Ready that does not open, or a sealed message that does not, ends its connection
+ * unanswered. A phone whose remote leaves the [registry], or is paired again with a new key, is
+ * disconnected at once. Limits against a stranger: five refused handshakes on one connection, and four
+ * phones connected without a session (a fifth pushes out the oldest).
  *
- * **Sessions.** Each subscribed phone has its own coroutine that sends the full state at once, then the
- * newest state whenever it changes, and the current one after [heartbeat] without anything sent: a
- * slow link skips states in between and never builds a backlog (as `RemoteServer` does over Wi-Fi).
- * Replies (the library, errors) go before the next state. Each message goes out whole, one fragment at
- * a time, each only once the last one was sent; a fragment that cannot be sent is tried again a few
- * times, and then, or after [sentTimeout] without word, the phone is disconnected (the framing cannot
- * give up on a message part-way). Commands go to [CarController.handle] as [Source.Remote], so Wi-Fi
+ * **Sending.** Nothing goes to a phone before it subscribes, and what it writes before then is
+ * dropped. Each subscribed phone has its own coroutine that sends its messages one at a time, each one
+ * whole, one fragment at a time, each only once the last one was sent; a fragment that cannot be sent
+ * is tried again a few times, and then, or after [sentTimeout] without word, the phone is disconnected
+ * (the framing cannot give up on a message part-way). With a session it sends the full state at once,
+ * then the newest state whenever it changes, and the current one after [heartbeat] without anything
+ * sent: a slow link skips states in between and never builds a backlog. Replies (the library, errors)
+ * go before the next state. A message is sealed only when it is its turn to go out, so one that is
+ * dropped or replaced never takes a number, and a retry sends the same sealed bytes again: the two
+ * sides count the same messages. Commands go to [CarController.handle] as [Source.Remote], so Wi-Fi
  * and Bluetooth remotes are equals and the last command wins.
  *
- * A Bluetooth remote has no camera picture: subscribing neither brings the camera back during Sleep
- * (as a Wi-Fi remote connecting does, [CarController.onRemoteConnected]) nor counts as a camera watcher.
+ * A Bluetooth remote has no camera picture: a session neither brings the camera back during Sleep (as
+ * a Wi-Fi remote connecting does, [CarController.onRemoteConnected]) nor counts as a camera watcher.
  *
  * Everything runs in [scope], which must run one coroutine at a time (one thread, or
- * `limitedParallelism(1)`): the maps below are only touched there. The public calls and the port's
+ * `limitedParallelism(1)`): the phones below are only touched there. The public calls and the port's
  * events only queue work, and may come from any thread.
  */
 class BleLink(
     private val port: BlePort,
     private val controller: CarController,
-    private val store: StateStore,
+    private val registry: RemoteRegistry,
+    private val desk: PairingDesk,
     private val scope: CoroutineScope,
-    /** A monotonic clock in ms, for [pairingEndsAt] (the UI compares it with the same clock). */
-    private val clock: () -> Long,
-    /** The time of day in ms since the epoch, for [BluetoothRemote.addedAtMs]. */
-    private val wallClock: () -> Long = System::currentTimeMillis,
     private val heartbeat: Duration = 2.seconds,
-    private val pairingWindow: Duration = 2.minutes,
     private val sentTimeout: Duration = 5.seconds,
     private val log: (String) -> Unit = {},
 ) {
-    private val _remotes = MutableStateFlow(store.bluetoothRemotes)
-
-    /** The allow-list, as stored; changes made through this class show here. */
-    val remotes: StateFlow<List<BluetoothRemote>> = _remotes.asStateFlow()
-
-    private val _pairingEndsAt = MutableStateFlow<Long?>(null)
-
-    /** While pairing mode is open, when it closes on [clock]; null while closed. */
-    val pairingEndsAt: StateFlow<Long?> = _pairingEndsAt.asStateFlow()
-
     private sealed interface Input {
         data class Event(val event: BleEvent) : Input
-        data object OpenPairing : Input
-        data object ClosePairing : Input
-        data object Forget : Input
         data object Stop : Input
     }
 
@@ -91,63 +88,46 @@ class BleLink(
     private var processor: Job? = null
 
     // Owned by the processing coroutine (see the class comment).
-    /** Messages being put together, per allowed phone. */
-    private val assemblers = mutableMapOf<String, BleFraming.Assembler>()
-    private val sessions = mutableMapOf<String, Session>()
-    private var pairingTimer: Job? = null
+    private val phones = mutableMapOf<String, Phone>()
+
+    /** Counts connections, to tell which phone came first. */
+    private var connections = 0L
 
     /** Starts the port and serving. Call once. */
     fun start() {
         check(processor == null) { "already started" }
-        publishInfo()
+        publishInfo(desk.mode.value)
         processor = scope.launch {
+            // Children of this one: they end with it.
+            launch { desk.mode.collect { publishInfo(it) } }
+            launch { registry.remotes.collect { dropRemoved(it) } }
             for (input in inbox) {
                 try {
                     process(input)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log("ble: ${e.javaClass.simpleName} on $input: ${e.message}")
+                    // Its kind only: a message could carry what a phone sent.
+                    log("ble: ${e.javaClass.simpleName} on $input")
                 }
             }
         }
         port.start { inbox.trySend(Input.Event(it)) }
     }
 
-    /** Stops the port and every session. */
+    /** Stops the port and every phone's session and pairing exchange. */
     fun stop() {
         port.stop()
         inbox.trySend(Input.Stop)
     }
 
-    /** Opens pairing mode for [pairingWindow] from now (again, if it was open). */
-    fun openPairing() {
-        inbox.trySend(Input.OpenPairing)
-    }
-
-    fun closePairing() {
-        inbox.trySend(Input.ClosePairing)
-    }
-
-    /**
-     * Empties the allow-list. A subscribed remote is sent `not_paired` and disconnected; the bond stays
-     * (Android lets no app remove it), so the phone can be added again without a new pairing prompt.
-     */
-    fun forgetRemotes() {
-        inbox.trySend(Input.Forget)
-    }
-
     // ---------------------------------------------------------------------------------------------
-    // Everything below runs only in the processing coroutine, or in sessions (also in [scope]).
+    // Everything below runs only in [scope]: the processing coroutine, the senders and the timers.
 
     private fun process(input: Input) {
         when (input) {
             is Input.Event -> onEvent(input.event)
-            Input.OpenPairing -> openPairingNow()
-            Input.ClosePairing -> closePairingNow()
-            Input.Forget -> forgetNow()
             Input.Stop -> {
-                closePairingNow()
                 dropAll()
                 processor?.cancel()
             }
@@ -156,189 +136,289 @@ class BleLink(
 
     private fun onEvent(event: BleEvent) {
         when (event) {
-            is BleEvent.Connected -> drop(event.device) // nothing left over from a connection we missed the end of
-            is BleEvent.Disconnected -> drop(event.device)
+            is BleEvent.Connected -> {
+                forget(event.device) // nothing left over from a connection we missed the end of
+                phoneOf(event.device)
+            }
+            is BleEvent.Disconnected -> forget(event.device)
             is BleEvent.Written -> onWritten(event)
             is BleEvent.Subscribed -> onSubscribed(event)
-            is BleEvent.NotificationSent -> sessions[event.device]?.sent?.trySend(event.ok)
+            is BleEvent.NotificationSent -> phones[event.device]?.sent?.trySend(event.ok)
             is BleEvent.FragmentSizeChanged -> Unit // read from the port for every message
             BleEvent.Stopped -> dropAll()
         }
     }
 
-    private fun onWritten(event: BleEvent.Written) {
-        val device = event.device
-        if (!authorize(device)) {
-            event.requestId?.let { port.answer(device, it, false) }
-            return
-        }
-        event.requestId?.let { port.answer(device, it, true) }
-        val assembler = assemblers.getOrPut(device) { BleFraming.Assembler() }
-        val message = assembler.accept(event.fragment)
-        if (message == null) {
-            if (assembler.droppedTooLarge) reply(device, Outgoing.Reply(BleReply.Error(BleReply.Error.TOO_LARGE)))
-            return
-        }
-        when (val request = BleCodec.decodeRequest(message)) {
-            null -> reply(device, Outgoing.Reply(BleReply.Error(BleReply.Error.BAD_MESSAGE)))
-            is BleRequest.Cmd -> controller.handle(request.command, Source.Remote)
-            BleRequest.GetLibrary -> reply(device, Outgoing.Library)
-        }
+    private fun publishInfo(mode: PairingMode) {
+        port.setInfo(BleCodec.encode(BleInfo(pairing = mode is PairingMode.Open, player = registry.playerId)))
+    }
+
+    private fun phoneOf(device: String): Phone = phones[device] ?: Phone(device, connections++).also {
+        phones[device] = it
+        makeRoom()
+    }
+
+    /** Keeps at most [MAX_WITHOUT_SESSION] phones without a session: the oldest beyond that are disconnected. */
+    private fun makeRoom() {
+        val waiting = phones.values.filter { it.session == null }.sortedBy { it.order }
+        waiting.dropLast(MAX_WITHOUT_SESSION).forEach { disconnect(it, "too many phones without a session") }
     }
 
     private fun onSubscribed(event: BleEvent.Subscribed) {
-        val device = event.device
-        if (!event.on) {
-            event.requestId?.let { port.answer(device, it, true) }
-            sessions.remove(device)?.job?.cancel()
-            return
+        event.requestId?.let { port.answer(event.device, it, true) }
+        val phone = phoneOf(event.device)
+        if (event.on) {
+            phone.subscribe()
+        } else {
+            phone.unsubscribe()
+            makeRoom()
         }
-        if (!authorize(device)) {
-            event.requestId?.let { port.answer(device, it, false) }
-            return
-        }
-        event.requestId?.let { port.answer(device, it, true) }
-        sessions.remove(device)?.job?.cancel()
-        val session = Session(device)
-        sessions[device] = session
-        session.job = scope.launch { session.run() }
-        // Not controller.onRemoteConnected(): that gives a remote its camera picture back during Sleep,
-        // and a Bluetooth remote cannot show one.
     }
 
-    /** Queues [outgoing] for [device]'s session; without one (not subscribed) there is nobody to tell. */
-    private fun reply(device: String, outgoing: Outgoing) {
-        sessions[device]?.outbox?.trySend(outgoing)
+    private fun onWritten(event: BleEvent.Written) {
+        event.requestId?.let { port.answer(event.device, it, true) }
+        val phone = phoneOf(event.device)
+        if (!phone.subscribed) return // it could not be answered
+        val message = phone.assembler.accept(event.fragment)
+        if (message == null) {
+            // The remote sealed it, and the player can never open it: the two would be out of step.
+            if (phone.assembler.droppedTooLarge && phone.session != null) disconnect(phone, "a message over the limit")
+            return
+        }
+        val session = phone.session
+        val handshake = phone.handshake
+        when {
+            session != null -> onSealed(phone, session, message)
+            handshake != null -> onReady(phone, handshake, message)
+            HandshakeWire.isHandshake(message) -> onHello(phone, message)
+            PairingWire.isPairing(message) -> onPairing(phone, message)
+            else -> Unit // anything else is ignored before a session
+        }
     }
 
-    /**
-     * Bonded and on the allow-list; or bonded while pairing mode is open, and then it is added and
-     * pairing mode ends.
-     */
-    private fun authorize(device: String): Boolean {
-        if (!port.isBonded(device)) return false
-        val known = store.bluetoothRemotes // the store is the truth; SharedPreferences reads are from memory
-        if (known.any { it.address == device }) return true
-        if (_pairingEndsAt.value == null) return false
-        val added = known + BluetoothRemote(device, port.nameOf(device), wallClock())
-        store.bluetoothRemotes = added
-        _remotes.value = added
-        log("ble: added $device")
-        closePairingNow()
+    /** RemoteKey starts an exchange of the desk (ending this phone's last one); the rest go to the one running. */
+    private fun onPairing(phone: Phone, message: ByteArray) {
+        if (message[0].toInt() == PairingWire.REMOTE_KEY) {
+            phone.endExchange()
+            val begun = desk.begin()
+            if (begun == null) {
+                val reason = if (desk.mode.value is PairingMode.Open) PairingFailure.Busy else PairingFailure.Closed
+                phone.queue(Outgoing.Plain(PairingWire.failed(reason)))
+                return
+            }
+            phone.exchange = begun
+            log("ble: ${phone.device} is pairing")
+        }
+        val exchange = phone.exchange ?: return
+        exchange.receive(message).forEach { phone.queue(Outgoing.Plain(it)) }
+        if (exchange.over) phone.endExchange()
+    }
+
+    private fun onHello(phone: Phone, message: ByteArray) {
+        // The key the session would be made from, kept to notice when the registry no longer holds it.
+        var key: ByteArray? = null
+        val machine = PlayerHandshake(SessionChannel.Ble, { id -> registry.keyOf(id).also { key = it } })
+        when (val answer = machine.receiveHello(message)) {
+            is PlayerHandshake.Answer.Welcome -> {
+                val handshake = Handshake(machine, checkNotNull(key))
+                phone.handshake = handshake
+                handshake.timer = scope.launch {
+                    delay(HANDSHAKE_TIMEOUT)
+                    if (phone.handshake === handshake) {
+                        phone.handshake = null
+                        refused(phone, "a handshake left unfinished")
+                    }
+                }
+                phone.queue(Outgoing.Plain(answer.message))
+            }
+            is PlayerHandshake.Answer.NotPaired -> {
+                if (!refused(phone, "not paired")) phone.queue(Outgoing.Plain(answer.message))
+            }
+            PlayerHandshake.Answer.Bad -> refused(phone, "a Hello it cannot read")
+        }
+    }
+
+    /** Counts a refused handshake; true when it was one too many and [phone] is disconnected. */
+    private fun refused(phone: Phone, why: String): Boolean {
+        log("ble: ${phone.device}: $why")
+        phone.refusals++
+        if (phone.refusals < MAX_REFUSALS) return false
+        disconnect(phone, "$MAX_REFUSALS refused handshakes")
         return true
     }
 
-    private fun openPairingNow() {
-        pairingTimer?.cancel()
-        _pairingEndsAt.value = clock() + pairingWindow.inWholeMilliseconds
-        pairingTimer = scope.launch {
-            delay(pairingWindow)
-            inbox.trySend(Input.ClosePairing)
+    /** The message after Welcome, whatever it is, is taken as Ready. */
+    private fun onReady(phone: Phone, handshake: Handshake, message: ByteArray) {
+        phone.handshake = null
+        handshake.timer?.cancel()
+        val secure = handshake.machine.receiveReady(message) ?: return disconnect(phone, "a wrong Ready")
+        val session = Session(secure, checkNotNull(handshake.machine.remoteId), handshake.key)
+        // Removed, or paired again with a new key, while its handshake ran: no session, not even for a moment.
+        if (!session.isPairedIn(registry.remotes.value)) return disconnect(phone, "its remote was removed")
+        phone.session = session
+        log("ble: ${phone.device} is remote ${session.remoteId}")
+        phone.queue(Outgoing.Began)
+    }
+
+    /** A request in a session: opened and handled as over Wi-Fi, but no camera and no pictures. */
+    private fun onSealed(phone: Phone, session: Session, message: ByteArray) {
+        val plain = session.secure.open(message) ?: return disconnect(phone, "a message that does not open")
+        when (val request = Codec.decodeRequest(plain)) {
+            null -> phone.queue(Outgoing.Sealed(Reply.Error(Reply.Error.BAD_MESSAGE)))
+            is Request.Cmd -> controller.handle(request.command, Source.Remote)
+            Request.GetLibrary -> phone.queue(Outgoing.Library)
+            is Request.GetThumb -> phone.queue(Outgoing.Sealed(thumbReply(request.videoId, null)))
         }
-        publishInfo()
     }
 
-    private fun closePairingNow() {
-        pairingTimer?.cancel()
-        pairingTimer = null
-        if (_pairingEndsAt.value == null) return
-        _pairingEndsAt.value = null
-        publishInfo()
+    private fun dropRemoved(remotes: List<PairedRemote>) {
+        phones.values.filter { it.session?.isPairedIn(remotes) == false }
+            .forEach { disconnect(it, "its remote ${it.session?.remoteId} was removed") }
     }
 
-    private fun publishInfo() {
-        port.setInfo(BleCodec.encode(BleInfo(pairing = _pairingEndsAt.value != null, player = "")))
+    private fun disconnect(phone: Phone, why: String) {
+        if (phones[phone.device] !== phone) return // already gone; the address may be a new connection's now
+        log("ble: disconnecting ${phone.device}: $why")
+        forget(phone.device)
+        port.disconnect(phone.device)
     }
 
-    private fun forgetNow() {
-        store.bluetoothRemotes = emptyList()
-        _remotes.value = emptyList()
-        assemblers.clear()
-        sessions.values.toList().forEach { it.sayGoodbye() }
-    }
-
-    /** Forgets everything about [device]: its half message and its session. */
-    private fun drop(device: String) {
-        assemblers.remove(device)
-        sessions.remove(device)?.job?.cancel()
+    /** Forgets everything about [device]: its half message, its exchange, its handshake and its session. */
+    private fun forget(device: String) {
+        phones.remove(device)?.unsubscribe()
     }
 
     private fun dropAll() {
-        assemblers.clear()
-        sessions.values.forEach { it.job?.cancel() }
-        sessions.clear()
+        phones.values.forEach { it.unsubscribe() }
+        phones.clear()
     }
 
     private sealed interface Outgoing {
-        data class Reply(val reply: BleReply) : Outgoing
-        /** The library, read when it is its turn, so it is as fresh as can be. */
+        /** Goes out as it is: a pairing answer, Welcome or NotPaired. */
+        class Plain(val bytes: ByteArray) : Outgoing
+
+        /** Sealed when it is its turn. */
+        data class Sealed(val reply: Reply) : Outgoing
+
+        /** The library, read and sealed when it is its turn, so it is as fresh as can be. */
         data object Library : Outgoing
+
+        /** A session has begun: the sender goes on to the state at once. */
+        data object Began : Outgoing
     }
 
-    /** One subscribed phone. */
-    private inner class Session(val device: String) {
-        var job: Job? = null
+    /** A handshake answered with Welcome, waiting for Ready; made from [key]. */
+    private class Handshake(val machine: PlayerHandshake, val key: ByteArray) {
+        var timer: Job? = null
+    }
 
-        /** Saying goodbye: the session stays listed until that is done, for its notifications' outcomes. */
-        private var leaving = false
+    /** A session of [remoteId], made from [key]. */
+    private class Session(val secure: SecureSession, val remoteId: String, private val key: ByteArray) {
+        /** True while [remotes] holds this remote with the key the session was made from. */
+        fun isPairedIn(remotes: List<PairedRemote>): Boolean =
+            remotes.any { it.id == remoteId && constantTimeEquals(it.key, key) }
+    }
+
+    /** One connected phone; [order] tells which came first. */
+    private inner class Phone(val device: String, val order: Long) {
+        var subscribed = false
+            private set
+        var assembler = BleFraming.Assembler()
+            private set
+        var exchange: PairingDesk.Exchange? = null
+        var handshake: Handshake? = null
+        var session: Session? = null
+
+        /** Refused handshakes on this connection; subscribing again does not undo them. */
+        var refusals = 0
 
         /** The outcome of each notification, as the port reports it. */
         val sent = Channel<Boolean>(Channel.CONFLATED)
 
-        /** Replies waiting for their turn; a phone asking for more than this at once loses the extra ones. */
-        val outbox = Channel<Outgoing>(OUTBOX)
+        /** Messages waiting for their turn; a phone asking for more than this at once loses the extra ones. */
+        private var outbox = Channel<Outgoing>(OUTBOX)
+        private var sender: Job? = null
+
+        fun subscribe() {
+            if (subscribed) return
+            subscribed = true
+            assembler = BleFraming.Assembler()
+            outbox = Channel(OUTBOX)
+            sender = scope.launch { send() }
+        }
+
+        /** Ends everything on the connection but the connection itself: it starts over when it subscribes again. */
+        fun unsubscribe() {
+            subscribed = false
+            endExchange()
+            handshake?.timer?.cancel()
+            handshake = null
+            session = null
+            sender?.cancel()
+            sender = null
+        }
+
+        fun endExchange() {
+            exchange?.end()
+            exchange = null
+        }
+
+        fun queue(outgoing: Outgoing) {
+            if (subscribed) outbox.trySend(outgoing)
+        }
 
         /** The only sender of this phone, for as long as it is subscribed. */
         @OptIn(ExperimentalCoroutinesApi::class)
-        suspend fun run() {
+        private suspend fun send() {
             val states = Channel<PlayerState>(Channel.CONFLATED)
             val listener = scope.launch { controller.state.collect { states.send(it) } }
             try {
                 while (true) {
-                    val next = select {
-                        outbox.onReceive { it }
-                        states.onReceive { Outgoing.Reply(BleReply.State(it)) }
-                        onTimeout(heartbeat) { Outgoing.Reply(BleReply.State(controller.state.value)) }
+                    val next = if (session == null) {
+                        outbox.receive()
+                    } else {
+                        select {
+                            outbox.onReceive { it }
+                            states.onReceive { Outgoing.Sealed(Reply.State(it)) }
+                            onTimeout(heartbeat) { Outgoing.Sealed(Reply.State(controller.state.value)) }
+                        }
                     }
-                    if (!send(next)) {
-                        log("ble: cannot send to $device, disconnecting")
-                        port.disconnect(device)
+                    val message = commit(next) ?: continue
+                    if (!sendWhole(message)) {
+                        disconnect(this, "cannot send to it")
                         return
                     }
                 }
             } finally {
                 listener.cancel()
-                if (!leaving && sessions[device] === this) sessions.remove(device)
             }
         }
 
-        /** Replaces the session: sends `not_paired`, then disconnects. */
-        fun sayGoodbye() {
-            leaving = true
-            job?.cancel()
-            job = scope.launch {
-                try {
-                    send(Outgoing.Reply(BleReply.Error(BleReply.Error.NOT_PAIRED)))
-                    port.disconnect(device)
-                } finally {
-                    if (sessions[device] === this@Session) sessions.remove(device)
-                }
+        /**
+         * The bytes of [outgoing], sealed now if it is for the session: from here on it goes out whole,
+         * or the phone is disconnected. Null when there is nothing to send.
+         */
+        private fun commit(outgoing: Outgoing): ByteArray? = when (outgoing) {
+            is Outgoing.Plain -> outgoing.bytes
+            is Outgoing.Sealed -> seal(outgoing.reply)
+            Outgoing.Library -> seal(Reply.Library(controller.library()))
+            Outgoing.Began -> null
+        }
+
+        private fun seal(reply: Reply): ByteArray? {
+            val session = session ?: return null
+            var plain = Codec.encode(reply)
+            if (plain.size + SEAL_TAG_BYTES > BLE_MAX_MESSAGE_BYTES) {
+                log("ble: a ${plain.size}-byte ${reply::class.simpleName} is over the limit; sending too_large")
+                plain = Codec.encode(Reply.Error(Reply.Error.TOO_LARGE))
             }
+            return session.secure.seal(plain)
         }
 
         /** Sends one message, whole; false if a fragment could not be sent. */
-        private suspend fun send(outgoing: Outgoing): Boolean {
-            val reply = when (outgoing) {
-                is Outgoing.Reply -> outgoing.reply
-                Outgoing.Library -> BleReply.Library(controller.library())
-            }
-            var bytes = BleCodec.encode(reply)
-            if (bytes.size > BLE_MAX_MESSAGE_BYTES) {
-                log("ble: a ${bytes.size}-byte ${reply::class.simpleName} is over the limit; sending too_large")
-                bytes = BleCodec.encode(BleReply.Error(BleReply.Error.TOO_LARGE))
-            }
+        private suspend fun sendWhole(message: ByteArray): Boolean {
             val size = port.fragmentSize(device).coerceIn(MIN_FRAGMENT, MAX_FRAGMENT)
-            return BleFraming.split(bytes, size).all { sendFragment(it) }
+            return BleFraming.split(message, size).all { sendFragment(it) }
         }
 
         /** Sends [fragment] and waits until it is out: tried [ATTEMPTS] times; false if it never went. */
@@ -364,5 +444,14 @@ class BleLink(
         val RETRY_DELAY = 100.milliseconds
         const val MIN_FRAGMENT = 20
         const val MAX_FRAGMENT = 512
+
+        /** A handshake not finished this long after its Hello is forgotten (and counts as refused). */
+        val HANDSHAKE_TIMEOUT = 5.seconds
+
+        /** NotPaired answers and failed handshakes one connection may have; the last one disconnects. */
+        const val MAX_REFUSALS = 5
+
+        /** Phones that may be connected without a session at once. */
+        const val MAX_WITHOUT_SESSION = 4
     }
 }

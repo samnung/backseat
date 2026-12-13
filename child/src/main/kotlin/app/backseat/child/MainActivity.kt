@@ -336,7 +336,7 @@ class MainActivity : ComponentActivity() {
                 onSideInsetDp = ::changeSideInset,
                 remotes = service.remotes,
                 pairing = service.pairing,
-                hasBluetooth = service.bluetooth != null,
+                hasBluetooth = service.hasBluetooth,
                 bluetoothAllowed = status?.bluetoothPermission == true,
                 bluetoothOn = bluetoothOn,
                 attempts = pinAttempts,

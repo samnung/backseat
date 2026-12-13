@@ -6,47 +6,82 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /*
- * The Bluetooth LE link: the player is the GATT server (peripheral), a remote is the client (central).
+ * The Bluetooth LE link, version 2: the player is the GATT server (peripheral), a remote is the client
+ * (central).
  *
- * The player advertises [BLE_SERVICE_UUID], connectable. The service holds three characteristics:
+ * The player advertises [BLE_SERVICE_UUID], connectable. The service holds three characteristics. None
+ * of them, nor the notify descriptor, needs an encrypted link, so the system never asks to pair; a bond
+ * left from version 1 does no harm and is not used. Who may do what is settled by the messages below.
  *
- * - [BLE_INFO_UUID]: read, no encryption needed. UTF-8 JSON [BleInfo], e.g.
- *   `{"link":2,"protocol":3,"pairing":false,"player":"00112233445566ff"}`. A remote reads it first: `link` must be [BLE_LINK_VERSION];
- *   `pairing` says whether the player accepts a new remote right now.
- * - [BLE_TO_PLAYER_UUID]: write with response, encrypted link required. Fragments of [BleRequest] messages.
- * - [BLE_FROM_PLAYER_UUID]: notify, encrypted link required (its client configuration descriptor too).
- *   Fragments of [BleReply] messages.
+ * - [BLE_INFO_UUID]: read. UTF-8 JSON [BleInfo], e.g.
+ *   `{"link":2,"protocol":3,"pairing":false,"player":"00112233445566ff"}`. A remote reads it first: `link`
+ *   must be [BLE_LINK_VERSION]; `player` is the player's id, by which a remote knows its own player among
+ *   several; `pairing` says whether pairing mode is open (a code is shown on the player).
+ * - [BLE_TO_PLAYER_UUID]: write with response. Fragments of the remote's messages.
+ * - [BLE_FROM_PLAYER_UUID]: notify. Fragments of the player's messages.
  *
- * Messages are UTF-8 JSON, framed by [BleFraming]: one write or one notification is one fragment.
- * A fragment is at most ATT_MTU - 3 bytes (and never more than 512), header byte included; the player
- * does not take prepared (long) writes, so a remote must keep each write within that size (on iOS:
- * `maximumWriteValueLength(for: .withoutResponse)`, also for writes with response).
+ * Messages are framed by [BleFraming]: one write or one notification is one fragment. A fragment is at
+ * most ATT_MTU - 3 bytes (and never more than 512), header byte included; the player does not take
+ * prepared (long) writes, so a remote must keep each write within that size (on iOS:
+ * `maximumWriteValueLength(for: .withoutResponse)`, also for writes with response). Every write is
+ * answered with success, whatever it held: the answer tells a remote nothing.
  *
- * Because the data characteristics need an encrypted link, the first write or subscription of a phone
- * that is not bonded makes the system's pairing prompt appear on both phones. Being bonded is not
- * enough: the player also keeps a list of the remotes a parent added. A write from a phone that is not
- * on it is answered with ATT error 0x08 (Insufficient Authorization), and the phone is sent nothing.
+ * A remote subscribes to "from player" first, and writes only once the subscription is confirmed: the
+ * player sends nothing to a phone that has not subscribed, and drops what it writes before then.
+ * Unsubscribing ends whatever ran on the connection (a pairing exchange, a handshake, a session); the
+ * remote starts over when it subscribes again.
  *
- * After subscribing, a remote is sent a [BleReply.State] at once, then whenever the state changes, and
- * at least every 2 s (a heartbeat). [BleRequest.GetLibrary] is answered with one [BleReply.Library].
+ * The messages are those of the Wi-Fi link, from `app.backseat.protocol.secure`, told apart by their
+ * first byte:
+ *
+ * - Pairing (types 0x01 to 0x08). A RemoteKey starts an exchange, and each message is answered as over
+ *   `/v3/pair`. The player runs one exchange at a time over both links: a RemoteKey is answered with
+ *   Failed (closed) while pairing mode is closed, and Failed (busy) while another exchange runs. A
+ *   RemoteKey from a phone whose own exchange runs ends that one (it costs the code once the player has
+ *   revealed) and starts anew. An exchange with no message for 5 s is over, and its next message is
+ *   answered with Failed (closed). The connection stays when an exchange ends, whichever way: after
+ *   PlayerClosing and RemoteClosing the remote goes on to the handshake on the same connection.
+ * - The session handshake, on channel `ble`: Hello is answered with Welcome, or with NotPaired when the
+ *   player does not know the remote (the connection stays, but the remote has to pair again). The next
+ *   message after Welcome, whatever it is, is taken as Ready: one that does not open ends the connection.
+ *   A handshake not finished 5 s after its Hello is forgotten, and a new Hello may start another. After
+ *   5 NotPaired, unreadable Hellos or forgotten handshakes on one connection the player disconnects,
+ *   without answering the last.
+ * - A session: every message either way is sealed and has no type byte. The plain text is the UTF-8
+ *   JSON of a [Request] (remote -> player) or a [Reply] (player -> remote). The player sends a
+ *   [Reply.State] at once, then whenever the state changes, and at least every 2 s (a heartbeat).
+ *   [Request.GetLibrary] is answered with one [Reply.Library]; [Request.GetThumb] with a [Reply.Thumb]
+ *   without a picture (there are none over Bluetooth); a request that opens but is not a [Request]
+ *   with [Reply.Error] `bad_message`. A message that does not open ends the connection, unanswered.
+ *
+ * Before a session, anything else a phone writes is ignored, and it is sent nothing but the answers
+ * above: never a state, a reply or an error. A phone whose remote is removed from the player, or paired
+ * again with a new key, is disconnected at once. At most 4 phones may be connected without a session:
+ * a fifth makes the player disconnect the oldest of them.
+ *
+ * Limits: a message is at most [BLE_MAX_MESSAGE_BYTES], sealed. A reply that would be larger goes as
+ * [Reply.Error] `too_large` instead. A larger message from a remote is dropped before a session, and
+ * ends the connection in one (the two sides could no longer count the same messages).
+ *
+ * [BleRequest] and [BleReply] are the messages of version 1; the player no longer takes or sends them.
  */
 
 /** The GATT service the player offers and advertises. */
 const val BLE_SERVICE_UUID = "83c7cd39-7479-4c3c-8ecb-6078dbac7b74"
 
-/** Read: [BleInfo] as UTF-8 JSON. No encryption needed. */
+/** Read: [BleInfo] as UTF-8 JSON. */
 const val BLE_INFO_UUID = "83c7cd4a-7479-4c3c-8ecb-6078dbac7b74"
 
-/** Write with response: fragments of [BleRequest]s. Encrypted link required. */
+/** Write with response: fragments of the remote's messages. */
 const val BLE_TO_PLAYER_UUID = "83c7cd4b-7479-4c3c-8ecb-6078dbac7b74"
 
-/** Notify: fragments of [BleReply]s. Encrypted link required, for its client configuration descriptor too. */
+/** Notify: fragments of the player's messages. */
 const val BLE_FROM_PLAYER_UUID = "83c7cd4c-7479-4c3c-8ecb-6078dbac7b74"
 
 /** The version of this link (characteristics, framing, messages). Separate from [PROTOCOL_VERSION]. */
 const val BLE_LINK_VERSION = 2
 
-/** The largest message, in bytes of UTF-8 JSON, either way. A larger one is dropped by its receiver. */
+/** The largest message either way, in bytes; in a session, as sealed. */
 const val BLE_MAX_MESSAGE_BYTES = 128 * 1024
 
 /** The info characteristic's value. */
@@ -54,7 +89,7 @@ const val BLE_MAX_MESSAGE_BYTES = 128 * 1024
 data class BleInfo(
     @Required val link: Int = BLE_LINK_VERSION,
     @Required val protocol: Int = PROTOCOL_VERSION,
-    /** The player accepts a new remote right now: a parent opened "Add a Bluetooth remote". */
+    /** Pairing mode is open: the player shows a code, and takes a new remote. */
     val pairing: Boolean,
     /** The player's id: 16 lowercase hex characters. */
     val player: String,
