@@ -139,8 +139,8 @@ class BleLinkTest {
     @Test fun infoSaysWhetherPairingIsOpen() = runTest {
         val link = link()
         assertFalse(port.pairingInfo())
-        assertEquals(1, port.infoValue()?.link)
-        assertEquals(2, port.infoValue()?.protocol)
+        assertEquals(2, port.infoValue()?.link)
+        assertEquals(3, port.infoValue()?.protocol)
         link.openPairing()
         runCurrent()
         assertTrue(port.pairingInfo())

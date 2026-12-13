@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.transformWhile
 
 /** A player as a central sees it: what it advertises and how it answers. */
 class FakePlayer(val id: String) {
-    var info: BleInfo = BleInfo(pairing = false)
+    var info: BleInfo = BleInfo(pairing = false, player = "00112233445566ff")
 
     /** Overrides [info] with raw bytes when set. */
     var infoBytes: ByteArray? = null

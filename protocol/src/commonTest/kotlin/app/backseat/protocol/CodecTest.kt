@@ -36,9 +36,9 @@ class CodecTest {
         assertEquals(PROTOCOL_VERSION, decoded.state.protocolVersion)
     }
 
-    @Test fun versionIsTwo() {
-        // 2 since SetSleep and SetCamera came in; bump it with every new command or state field.
-        assertEquals(2, PROTOCOL_VERSION)
+    @Test fun versionIsThree() {
+        // 3 since the pairing and the encrypted link; bump it with every new command or state field.
+        assertEquals(3, PROTOCOL_VERSION)
     }
 
     @Test fun cameraFramesAreAtMost64Kb() {

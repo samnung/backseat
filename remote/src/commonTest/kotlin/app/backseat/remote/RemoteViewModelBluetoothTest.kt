@@ -45,7 +45,7 @@ class RemoteViewModelBluetoothTest {
         }
         val store = FakeHostStore(pairedPlayer = if (paired) PLAYER else null)
         val central = FakeBleCentral()
-        val player = central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = pairing) }, inReach)
+        val player = central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = pairing, player = "00112233445566ff") }, inReach)
         val vm = RemoteViewModel(connector, Discovery(connector), store, scope.backgroundScope, bluetooth = BluetoothFinder(central, store))
         val ui get() = vm.ui.value
         val ble: FakeBleConnection get() = central.connection
@@ -346,7 +346,7 @@ class RemoteViewModelBluetoothTest {
         val h = harness(wifi = true, paired = false)
         h.start()
         h.wifiState(PlayerState())
-        h.player.info = BleInfo(pairing = true) // a parent opened "Add a Bluetooth remote"
+        h.player.info = BleInfo(pairing = true, player = "00112233445566ff") // a parent opened "Add a Bluetooth remote"
         advanceTimeBy(1_100)
         h.wifiState(PlayerState())
         assertEquals(PLAYER, h.store.pairedPlayer)
@@ -360,7 +360,7 @@ class RemoteViewModelBluetoothTest {
 
     @Test fun anotherVersionOverBluetoothIsAMismatchUnlessWiFiSaysOtherwise() = runTest {
         val h = harness()
-        h.player.info = BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = false)
+        h.player.info = BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = false, player = "00112233445566ff")
         h.start()
         assertEquals(ConnectionStatus.VersionMismatch, h.ui.status)
         assertEquals(0, h.player.subscribes)

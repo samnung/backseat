@@ -11,7 +11,7 @@ import kotlinx.serialization.json.Json
  * The player advertises [BLE_SERVICE_UUID], connectable. The service holds three characteristics:
  *
  * - [BLE_INFO_UUID]: read, no encryption needed. UTF-8 JSON [BleInfo], e.g.
- *   `{"link":1,"protocol":2,"pairing":false}`. A remote reads it first: `link` must be [BLE_LINK_VERSION];
+ *   `{"link":2,"protocol":3,"pairing":false,"player":"00112233445566ff"}`. A remote reads it first: `link` must be [BLE_LINK_VERSION];
  *   `pairing` says whether the player accepts a new remote right now.
  * - [BLE_TO_PLAYER_UUID]: write with response, encrypted link required. Fragments of [BleRequest] messages.
  * - [BLE_FROM_PLAYER_UUID]: notify, encrypted link required (its client configuration descriptor too).
@@ -35,16 +35,16 @@ import kotlinx.serialization.json.Json
 const val BLE_SERVICE_UUID = "83c7cd39-7479-4c3c-8ecb-6078dbac7b74"
 
 /** Read: [BleInfo] as UTF-8 JSON. No encryption needed. */
-const val BLE_INFO_UUID = "83c7cd3a-7479-4c3c-8ecb-6078dbac7b74"
+const val BLE_INFO_UUID = "83c7cd4a-7479-4c3c-8ecb-6078dbac7b74"
 
 /** Write with response: fragments of [BleRequest]s. Encrypted link required. */
-const val BLE_TO_PLAYER_UUID = "83c7cd3b-7479-4c3c-8ecb-6078dbac7b74"
+const val BLE_TO_PLAYER_UUID = "83c7cd4b-7479-4c3c-8ecb-6078dbac7b74"
 
 /** Notify: fragments of [BleReply]s. Encrypted link required, for its client configuration descriptor too. */
-const val BLE_FROM_PLAYER_UUID = "83c7cd3c-7479-4c3c-8ecb-6078dbac7b74"
+const val BLE_FROM_PLAYER_UUID = "83c7cd4c-7479-4c3c-8ecb-6078dbac7b74"
 
 /** The version of this link (characteristics, framing, messages). Separate from [PROTOCOL_VERSION]. */
-const val BLE_LINK_VERSION = 1
+const val BLE_LINK_VERSION = 2
 
 /** The largest message, in bytes of UTF-8 JSON, either way. A larger one is dropped by its receiver. */
 const val BLE_MAX_MESSAGE_BYTES = 128 * 1024
@@ -56,6 +56,8 @@ data class BleInfo(
     @Required val protocol: Int = PROTOCOL_VERSION,
     /** The player accepts a new remote right now: a parent opened "Add a Bluetooth remote". */
     val pairing: Boolean,
+    /** The player's id: 16 lowercase hex characters. */
+    val player: String,
 )
 
 /** Remote -> player. The JSON "type" is the simple name of each case. */

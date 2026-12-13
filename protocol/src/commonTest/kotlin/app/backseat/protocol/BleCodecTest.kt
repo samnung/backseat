@@ -10,15 +10,17 @@ import kotlin.test.assertNull
  */
 class BleCodecTest {
 
+    private val PLAYER = "00112233445566ff"
+
     private fun ByteArray.text() = decodeToString()
 
     // --- Constants ---
 
     @Test fun uuidsAreAsAgreed() {
         assertEquals("83c7cd39-7479-4c3c-8ecb-6078dbac7b74", BLE_SERVICE_UUID)
-        assertEquals("83c7cd3a-7479-4c3c-8ecb-6078dbac7b74", BLE_INFO_UUID)
-        assertEquals("83c7cd3b-7479-4c3c-8ecb-6078dbac7b74", BLE_TO_PLAYER_UUID)
-        assertEquals("83c7cd3c-7479-4c3c-8ecb-6078dbac7b74", BLE_FROM_PLAYER_UUID)
+        assertEquals("83c7cd4a-7479-4c3c-8ecb-6078dbac7b74", BLE_INFO_UUID)
+        assertEquals("83c7cd4b-7479-4c3c-8ecb-6078dbac7b74", BLE_TO_PLAYER_UUID)
+        assertEquals("83c7cd4c-7479-4c3c-8ecb-6078dbac7b74", BLE_FROM_PLAYER_UUID)
     }
 
     @Test fun errorCodesAreAsAgreed() {
@@ -30,8 +32,14 @@ class BleCodecTest {
     // --- Exact shapes ---
 
     @Test fun infoShape() {
-        assertEquals("""{"link":1,"protocol":2,"pairing":true}""", BleCodec.encode(BleInfo(pairing = true)).text())
-        assertEquals("""{"link":1,"protocol":2,"pairing":false}""", BleCodec.encode(BleInfo(pairing = false)).text())
+        assertEquals(
+            """{"link":2,"protocol":3,"pairing":false,"player":"00112233445566ff"}""",
+            BleCodec.encode(BleInfo(pairing = false, player = PLAYER)).text(),
+        )
+        assertEquals(
+            """{"link":2,"protocol":3,"pairing":true,"player":"00112233445566ff"}""",
+            BleCodec.encode(BleInfo(pairing = true, player = PLAYER)).text(),
+        )
     }
 
     @Test fun cmdShape() {
@@ -49,7 +57,7 @@ class BleCodecTest {
     @Test fun stateShape() {
         val state = PlayerState(videoId = "a", title = "Cars", playing = true, positionMs = 5_000, durationMs = 60_000, volume = 7, volumeMax = 15)
         assertEquals(
-            """{"type":"State","state":{"protocolVersion":2,"videoId":"a","title":"Cars","playing":true,""" +
+            """{"type":"State","state":{"protocolVersion":3,"videoId":"a","title":"Cars","playing":true,""" +
                 """"positionMs":5000,"durationMs":60000,"volume":7,"volumeMax":15,"brightness":10,"locked":false,""" +
                 """"sleeping":false,"cameraOn":false,"libraryRevision":0}}""",
             BleCodec.encode(BleReply.State(state)).text(),
@@ -58,7 +66,7 @@ class BleCodecTest {
 
     @Test fun stateWithNothingLoadedShowsTheNulls() {
         assertEquals(
-            """{"type":"State","state":{"protocolVersion":2,"videoId":null,"title":null,"playing":false,""" +
+            """{"type":"State","state":{"protocolVersion":3,"videoId":null,"title":null,"playing":false,""" +
                 """"positionMs":0,"durationMs":0,"volume":0,"volumeMax":0,"brightness":10,"locked":false,""" +
                 """"sleeping":false,"cameraOn":false,"libraryRevision":0}}""",
             BleCodec.encode(BleReply.State(PlayerState())).text(),
@@ -103,7 +111,7 @@ class BleCodecTest {
     }
 
     @Test fun infoRoundTrips() {
-        assertEquals(BleInfo(pairing = true), BleCodec.decodeInfo(BleCodec.encode(BleInfo(pairing = true))))
+        assertEquals(BleInfo(pairing = true, player = PLAYER), BleCodec.decodeInfo(BleCodec.encode(BleInfo(pairing = true, player = PLAYER))))
     }
 
     @Test fun unknownKeysAreIgnored() {
@@ -112,8 +120,8 @@ class BleCodecTest {
             BleCodec.decodeRequest("""{"type":"Cmd","command":{"type":"Next","x":1},"future":[1,2]}""".encodeToByteArray()),
         )
         assertEquals(
-            BleInfo(link = 1, protocol = 3, pairing = false),
-            BleCodec.decodeInfo("""{"link":1,"protocol":3,"pairing":false,"name":"x"}""".encodeToByteArray()),
+            BleInfo(link = 1, protocol = 3, pairing = false, player = PLAYER),
+            BleCodec.decodeInfo("""{"link":1,"protocol":3,"pairing":false,"player":"00112233445566ff","name":"x"}""".encodeToByteArray()),
         )
     }
 
@@ -141,7 +149,7 @@ class BleCodecTest {
     }
 
     @Test fun malformedInfoIsNull() {
-        listOf("", "[]", "{}", """{"link":"x","protocol":2,"pairing":true}""", """{"link":1,"protocol":2}""")
+        listOf("", "[]", "{}", """{"link":"x","protocol":3,"pairing":true,"player":"p"}""", """{"link":2,"protocol":3,"pairing":true}""")
             .forEach { assertNull(BleCodec.decodeInfo(it.encodeToByteArray()), it) }
     }
 

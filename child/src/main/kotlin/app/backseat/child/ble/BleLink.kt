@@ -247,7 +247,7 @@ class BleLink(
     }
 
     private fun publishInfo() {
-        port.setInfo(BleCodec.encode(BleInfo(pairing = _pairingEndsAt.value != null)))
+        port.setInfo(BleCodec.encode(BleInfo(pairing = _pairingEndsAt.value != null, player = "")))
     }
 
     private fun forgetNow() {

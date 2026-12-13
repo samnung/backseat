@@ -1,5 +1,6 @@
 package app.backseat.remote.ble
 
+import app.backseat.protocol.BLE_LINK_VERSION
 import app.backseat.protocol.BleInfo
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.remote.FakeHostStore
@@ -29,7 +30,7 @@ class BluetoothFinderTest {
 
     private fun TestScope.rig(paired: String? = null, pairing: Boolean = false, inReach: Boolean = true): Rig {
         val rig = Rig(this, paired)
-        rig.central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = pairing) }, inReach)
+        rig.central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = pairing, player = "00112233445566ff") }, inReach)
         return rig
     }
 
@@ -37,7 +38,7 @@ class BluetoothFinderTest {
         for (radio in listOf(BleRadio.Unknown, BleRadio.Off, BleRadio.Unauthorized, BleRadio.Unsupported)) {
             val r = Rig(this)
             r.central.radio.value = radio
-            r.central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = true) })
+            r.central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = true, player = "00112233445566ff") })
             advanceTimeBy(30_000)
             assertEquals(1, r.central.starts)
             assertEquals(0, r.central.scans, "$radio")
@@ -63,7 +64,7 @@ class BluetoothFinderTest {
     @Test fun pairingModeOpeningPairsAndTheLinkIsRemembered() = runTest {
         val r = rig()
         advanceTimeBy(5_000)
-        r.player.info = BleInfo(pairing = true)
+        r.player.info = BleInfo(pairing = true, player = "00112233445566ff")
         advanceTimeBy(1_100)
         runCurrent()
         assertTrue(r.link.isCompleted)
@@ -96,8 +97,8 @@ class BluetoothFinderTest {
 
     @Test fun anotherVersionIsAMismatchAndIsNeverSubscribedTo() = runTest {
         val infos = listOf(
-            BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = true),
-            BleInfo(link = 2, pairing = true),
+            BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = true, player = "00112233445566ff"),
+            BleInfo(link = BLE_LINK_VERSION + 1, pairing = true, player = "00112233445566ff"),
         )
         for (info in infos) {
             val r = rig(paired = PLAYER)
@@ -149,7 +150,7 @@ class BluetoothFinderTest {
         assertNull(r.store.pairedPlayer)
         assertEquals(listOf<BluetoothHint?>(BluetoothHint.PairThisPhone), r.hints)
         assertEquals(1, r.player.subscribes) // and nothing more until pairing mode opens
-        r.player.info = BleInfo(pairing = true)
+        r.player.info = BleInfo(pairing = true, player = "00112233445566ff")
         advanceTimeBy(1_100)
         assertTrue(r.link.isCompleted)
         assertEquals(PLAYER, r.store.pairedPlayer)
