@@ -45,6 +45,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.experimental.xor
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -125,7 +126,9 @@ class RemoteServerTest {
         scope.cancel()
     }
 
-    private fun run(block: suspend ApplicationTestBuilder.(TestRemote) -> Unit) = testApplication {
+    private fun run(block: suspend ApplicationTestBuilder.(TestRemote) -> Unit) = runOn(server, block)
+
+    private fun runOn(server: RemoteServer, block: suspend ApplicationTestBuilder.(TestRemote) -> Unit) = testApplication {
         application { with(server) { routes() } }
         block(TestRemote(createClient { install(WebSockets) }))
     }
@@ -163,7 +166,7 @@ class RemoteServerTest {
         assertEquals(PingInfo(PROTOCOL_VERSION, registry.playerId, pairing = false), Codec.decodePing(closed.bodyAsText()))
         desk.open()
         val open = Codec.decodePing(client.get(Paths.PING).bodyAsText())
-        assertEquals(PingInfo(PROTOCOL_VERSION, "a1b2c3d4e5f60718", pairing = true), open)
+        assertEquals(PingInfo(PROTOCOL_VERSION, registry.playerId, pairing = true), open)
     }
 
     @Test fun oldPathsAreNotFound() = run { remote ->
@@ -245,6 +248,42 @@ class RemoteServerTest {
         checkNotNull(twice.nextBinary())
         twice.sendBinary(hello)
         twice.awaitClosed()
+        assertNoRemoteConnected(starts)
+    }
+
+    @Test fun aGarbageFirstFrameClosesTheSocket() = run { remote ->
+        val starts = asleepWithTheCameraOff()
+        for (path in listOf(Paths.CONTROL, Paths.CAMERA)) {
+            // Neither Hello nor Ready: random bytes, then a Hello's type byte with a wrong length, then text.
+            val random = remote.socket(path)
+            random.sendBinary(SystemCrypto.random(49))
+            random.awaitClosed()
+            val short = remote.socket(path)
+            short.sendBinary(byteArrayOf(HandshakeWire.HELLO.toByte()) + pairing.remoteId.encodeToByteArray())
+            short.awaitClosed()
+            val text = remote.socket(path)
+            text.send(Frame.Text("hello"))
+            text.awaitClosed()
+        }
+        assertEquals(0, controller.cameraWatchers.count)
+        assertNoRemoteConnected(starts)
+    }
+
+    @Test fun aRemoteRemovedDuringItsHandshakeGetsNoSession() = run { remote ->
+        val starts = asleepWithTheCameraOff()
+        val sockets = listOf(Paths.CONTROL to Channel.Control, Paths.CAMERA to Channel.Camera).map { (path, channel) ->
+            val socket = remote.socket(path)
+            val handshake = RemoteHandshake(pairing, channel)
+            socket.sendBinary(handshake.hello())
+            socket to handshake.receive(checkNotNull(socket.nextBinary())) as RemoteHandshake.Result.Established
+        }
+        // Welcomed, then removed before its Ready arrives: the Ready is genuine, but too late.
+        registry.remove(pairing.remoteId)
+        for ((socket, established) in sockets) {
+            socket.sendBinary(established.ready)
+            socket.awaitClosed()
+        }
+        assertEquals(0, controller.cameraWatchers.count)
         assertNoRemoteConnected(starts)
     }
 
@@ -471,7 +510,10 @@ class RemoteServerTest {
 
     // --- Cut off ------------------------------------------------------------------------------
 
-    @Test fun aRemovedRemoteIsCutOffAtOnce() = run { remote ->
+    /** No heartbeat and no state change: after the first state, a socket is sent nothing unless asked. */
+    private val quiet = server(heartbeat = 1.hours)
+
+    @Test fun aRemovedRemoteIsCutOffAtOnce() = runOn(quiet) { remote ->
         val other = registry.pairByHand("B")
         val control = remote.control(pairing)
         val camera = remote.camera(pairing)
@@ -479,9 +521,16 @@ class RemoteServerTest {
         control.nextState()
         stays.nextState()
         eventually("A watches the camera") { controller.cameraWatchers.count == 1 }
+        delay(QUIET)
+        assertNull("nothing in flight", control.states.tryReceive().getOrNull())
         registry.remove(pairing.remoteId)
         control.awaitClosed(within = 1.seconds)
         camera.awaitClosed(within = 1.seconds)
+        // Nothing reached it after the removal.
+        assertNull(control.states.tryReceive().getOrNull())
+        assertNull(control.replies.tryReceive().getOrNull())
+        assertEquals(0, control.unopened)
+        assertNull(camera.frames.tryReceive().getOrNull())
         eventually("A's camera socket left") { controller.cameraWatchers.count == 0 }
         stays.send(Request.Cmd(Command.VolumeStep(1)))
         stays.awaitVolume(6)
@@ -503,6 +552,28 @@ class RemoteServerTest {
         b.awaitClosed(within = 1.seconds)
         camera.awaitClosed(within = 1.seconds)
         eventually("no control socket left") { server.controlSockets == 0 }
+    }
+
+    @Test fun aRemotePairedAgainWithANewKeyIsCutOff() = runOn(quiet) { remote ->
+        val control = remote.control(pairing)
+        val camera = remote.camera(pairing)
+        control.nextState()
+        eventually("it watches the camera") { controller.cameraWatchers.count == 1 }
+        // The same id with a new key: sessions made from the old key end.
+        val newKey = SystemCrypto.random(32)
+        registry.add(pairing.remoteId, "A", newKey)
+        control.awaitClosed(within = 1.seconds)
+        camera.awaitClosed(within = 1.seconds)
+        assertNull(control.states.tryReceive().getOrNull())
+        eventually("its camera socket left") { controller.cameraWatchers.count == 0 }
+        // The new pairing works, the old one does not.
+        assertEquals(5, remote.control(Pairing(pairing.playerId, pairing.remoteId, newKey)).nextState().volume)
+        val old = remote.socket(Paths.CONTROL)
+        val handshake = RemoteHandshake(pairing, Channel.Control)
+        old.sendBinary(handshake.hello())
+        val established = handshake.receive(checkNotNull(old.nextBinary())) as RemoteHandshake.Result.Established
+        old.sendBinary(established.ready)
+        old.awaitClosed()
     }
 
     // --- Sockets come and go ------------------------------------------------------------------

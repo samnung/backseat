@@ -42,9 +42,12 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
@@ -55,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -73,7 +77,7 @@ import app.backseat.protocol.secure.Channel as SessionChannel
  * pairing exchange of the [desk]. `/v3/control` and `/v3/camera` start with the session handshake
  * ([SessionDoor]): until Ready verifies, a socket is sent nothing but Welcome or NotPaired, and after
  * it every message is sealed. A message that does not open ends the socket unanswered, and a socket
- * whose remote leaves the [registry] is closed at once.
+ * whose remote leaves the [registry], or is paired again with a new key, is closed at once.
  *
  * Every `/v3/control` socket has its own coroutine that sends the newest state, and its own worker that
  * answers library and thumbnail requests in turn; a socket that does not read only delays itself.
@@ -109,7 +113,7 @@ class RemoteServer(
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val sockets = AtomicInteger()
-    private val door = SessionDoor(registry::keyOf, handshakeTimeout, maxHandshakes)
+    private val door = SessionDoor(registry, handshakeTimeout, maxHandshakes)
 
     /** Refused peer addresses already logged; bounded, so a flood cannot grow it. */
     private val refusedLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -210,7 +214,7 @@ class RemoteServer(
             val answering = Mutex()
             try {
                 untilOneEnds(
-                    {
+                    first = {
                         for (frame in incoming) {
                             if (frame !is Frame.Binary) break
                             val message = frame.readBytes()
@@ -218,6 +222,7 @@ class RemoteServer(
                             if (exchange.over) break
                         }
                     },
+                    onStart = {},
                     {
                         // The desk can end it with no message from this socket: silence, or pairing mode closing.
                         while (!exchange.over) delay(OVER_POLL)
@@ -239,12 +244,12 @@ class RemoteServer(
             val link = door.open(this, SessionChannel.Control) ?: return@webSocket end()
             val lastSent = LastSent()
             val requests = Channel<Request>(REQUEST_QUEUE)
-            controller.onRemoteConnected()
-            untilOneEnds(
+            runSession(
+                link,
+                onStart = { controller.onRemoteConnected() },
                 { sendStates(link, lastSent) },
                 { answerRequests(link, requests, lastSent) },
                 { readRequests(link, requests, lastSent) },
-                { untilRemoved(link.remoteId) },
             )
             end()
         }
@@ -258,15 +263,19 @@ class RemoteServer(
     private fun Route.camera() {
         webSocket(Paths.CAMERA) {
             val link = door.open(this, SessionChannel.Camera) ?: return@webSocket end()
-            watchers.joined()
+            var watching = false
             try {
-                untilOneEnds(
+                runSession(
+                    link,
+                    onStart = {
+                        watchers.joined()
+                        watching = true
+                    },
                     { sendFrames(link) },
                     { readUntilTheEnd(link) },
-                    { untilRemoved(link.remoteId) },
                 )
             } finally {
-                watchers.left()
+                if (watching) watchers.left()
             }
             end()
         }
@@ -282,32 +291,50 @@ class RemoteServer(
     }
 
     /**
-     * Runs [parts] side by side until the first one ends, however it ends, then cancels the others and
-     * waits for them. A part that fails (a send to a remote that is gone) ends this socket only.
+     * Runs a session's [parts] until the first one ends, next to a watch that ends the session once the
+     * registry no longer holds its remote with the key the session was made from (removed, forgotten
+     * with all the others, or paired again). The watch looks before anything else starts, so a remote
+     * removed since its handshake is sent nothing, and [onStart] is not called for it.
      */
-    private suspend fun untilOneEnds(vararg parts: suspend () -> Unit) = coroutineScope {
+    private suspend fun runSession(link: SealedSocket, onStart: () -> Unit, vararg parts: suspend () -> Unit) =
+        untilOneEnds(first = { registry.remotes.first { !link.isPairedIn(it) } }, onStart = onStart, *parts)
+
+    /**
+     * Runs [first], then (unless it ended at once) [onStart] and the [rest], side by side until the first
+     * of them ends, however it ends; then cancels the others and waits for them. [first] runs in this
+     * thread up to its first suspension, before anything else starts. A part that fails (a send to a
+     * remote that is gone) ends this socket only.
+     */
+    private suspend fun untilOneEnds(
+        first: suspend () -> Unit,
+        onStart: () -> Unit = {},
+        vararg rest: suspend () -> Unit,
+    ) = coroutineScope {
         val ended = CompletableDeferred<Unit>()
-        for (part in parts) {
-            launch {
-                try {
-                    part()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The remote is gone, or its socket broke; the socket ends either way.
-                } finally {
-                    ended.complete(Unit)
-                }
+        fun run(part: suspend () -> Unit, start: CoroutineStart) = launch(start = start) {
+            try {
+                part()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A remote that went away ends its socket quietly; anything else is worth a line, with
+                // its kind only: a message could carry what the remote sent.
+                if (!e.isConnectionEnd()) log("server: a socket ended on ${e::class.java.name}")
+            } finally {
+                ended.complete(Unit)
             }
+        }
+        run(first, CoroutineStart.UNDISPATCHED)
+        if (!ended.isCompleted) {
+            onStart()
+            rest.forEach { run(it, CoroutineStart.DEFAULT) }
         }
         ended.await()
         coroutineContext.cancelChildren()
     }
 
-    /** Returns once [remoteId] is no longer paired, removed alone or with all the others. */
-    private suspend fun untilRemoved(remoteId: String) {
-        registry.remotes.first { remotes -> remotes.none { it.id == remoteId } }
-    }
+    private fun Exception.isConnectionEnd(): Boolean =
+        this is IOException || this is ClosedReceiveChannelException || this is ClosedSendChannelException
 
     /**
      * The socket's one read loop. A command goes to the controller; library and thumbnail requests wait
