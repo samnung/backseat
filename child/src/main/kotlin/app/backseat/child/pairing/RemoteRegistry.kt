@@ -15,6 +15,8 @@ class RemoteRegistry(private val store: StateStore, private val wallClock: () ->
 
     private val lock = Any()
     private val _remotes = MutableStateFlow(store.remotes)
+
+    /** The paired remotes, in the order added. Their `key` arrays are the registry's own: never change them ([keyOf] gives a copy). */
     val remotes: StateFlow<List<PairedRemote>> = _remotes.asStateFlow()
 
     /** The pairing key of [remoteId], or null when no such remote is paired. */

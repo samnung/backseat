@@ -256,6 +256,25 @@ class PairingDeskTest {
         assertNull(desk.begin())
     }
 
+    @Test fun theClockClosesTheWindowEvenIfItsTimerRunsLate() = runTest {
+        // A clock of its own, moved without the scheduler: the window's timer never gets to run.
+        var now = 0L
+        val desk = PairingDesk(registry, backgroundScope, clock = { now }, random = counting)
+        desk.open()
+        now = 120_000
+        assertNull(desk.begin())
+        assertEquals(PairingMode.Closed, desk.mode.value)
+
+        desk.open()
+        val exchange = checkNotNull(desk.begin())
+        val remote = RemotePairing(desk.open.code, NAME)
+        val commit = (remote.receive(exchange.receive(remote.start()).single()) as RemotePairing.Step.Send).messages.single()
+        now = 240_000
+        assertArrayEquals(PairingWire.failed(PairingFailure.Closed), exchange.receive(commit).single())
+        assertEquals(PairingMode.Closed, desk.mode.value)
+        assertTrue(exchange.over)
+    }
+
     @Test fun closingEndsARunningExchange() = runTest {
         val desk = desk()
         desk.open()

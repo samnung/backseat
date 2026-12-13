@@ -34,6 +34,10 @@ sealed interface PairingMode {
  * not end paired costs the code: a new one is shown, and after [maxFailures] pairing mode closes.
  * [clock] is monotonic ms, the one the screen compares [PairingMode.Open.endsAt] with; the timers run
  * in [scope]. [random] draws the codes.
+ *
+ * Locks are taken in one order only: desk, registry, store, vault; none of them calls back up. So
+ * `registry.add` runs under the desk's lock on purpose: the remote is kept, and pairing mode closed,
+ * in one step that no other exchange or button can come between.
  */
 class PairingDesk(
     private val registry: RemoteRegistry,
@@ -93,6 +97,7 @@ class PairingDesk(
     /** A new exchange, or null while pairing mode is closed or another exchange is not over. */
     fun begin(): Exchange? {
         synchronized(lock) {
+            closeIfTimeIsUpLocked()
             val mode = _mode.value as? PairingMode.Open ?: return null
             if (current?.overLocked() == false) return null
             val exchange = Running(codeNumber, PlayerPairing(mode.code, registry.playerId, PairingWire.newId()))
@@ -100,6 +105,12 @@ class PairingDesk(
             exchange.heard()
             return exchange
         }
+    }
+
+    // The window's timer may run late (a busy or paused scope); the clock decides whether a code still pairs.
+    private fun closeIfTimeIsUpLocked() {
+        val mode = _mode.value as? PairingMode.Open ?: return
+        if (clock() >= mode.endsAt) closeLocked()
     }
 
     private fun closeLocked() {
@@ -142,6 +153,7 @@ class PairingDesk(
 
         override fun receive(message: ByteArray): List<ByteArray> {
             synchronized(lock) {
+                closeIfTimeIsUpLocked()
                 if (overLocked()) {
                     finish()
                     return listOf(PairingWire.failed(PairingFailure.Closed))
@@ -167,6 +179,7 @@ class PairingDesk(
 
         override fun end() {
             synchronized(lock) {
+                closeIfTimeIsUpLocked()
                 // One that is already over (paired, failed, or its code gone) has nothing left to cost.
                 val costsTheCode = !overLocked() && pairing.revealed
                 finish()
