@@ -16,6 +16,8 @@ import app.backseat.child.server.pairByHand
 import app.backseat.protocol.Command
 import app.backseat.protocol.PingInfo
 import app.backseat.protocol.secure.Pairing
+import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.SystemCrypto
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.HostStore
 import app.backseat.remote.PairingHint
@@ -43,6 +45,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -187,6 +190,25 @@ class BluetoothEndToEndTest {
             assertNotSame(old, r.pairings.pairing)
             assertEquals(r.pairings.pairing!!.remoteId, r.registry.remotes.value.single().id)
             assertEquals(connections, r.central.connections.size)
+        }
+    }
+
+    @Test fun aRemoteThePlayerDoesNotKnowStaysConnectedAndOffered() = runTest {
+        each { r ->
+            r.pairings.pairing = Pairing(r.registry.playerId, PairingWire.newId(), SystemCrypto.random(32))
+            r.vm.start()
+            r.until("asked to pair") { it.pairing == PairingHint.PairThisPhone }
+            val since = testScheduler.currentTime
+            withTimeoutOrNull(70_000) { r.vm.ui.first { it.pairing != PairingHint.PairThisPhone } }
+                ?.let { throw AssertionError("the offer went at ${testScheduler.currentTime - since} ms: $it") }
+            assertTrue("the player disconnected it: ${r.port.disconnects}", r.port.disconnects.isEmpty())
+            assertEquals(1, r.central.connections.size)
+            // And the code still pairs on that connection.
+            r.desk.open()
+            r.until("the code entry") { it.pairing == PairingHint.EnterCode }
+            r.vm.submitCode(r.code)
+            r.until("connected") { it.status == ConnectionStatus.Connected }
+            assertEquals(1, r.central.connections.size)
         }
     }
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -211,6 +212,59 @@ class BluetoothFinderTest {
         assertEquals(3, r.player().hellos.size)
         assertNull(r.offer)
         assertSame(stored, r.pairings.pairing)
+    }
+
+    @Test fun aRefusedPairingIsTriedAtMostFourTimesOnOneConnection() = runTest {
+        // The player disconnects a phone on its fifth refusal: the remote's own retries never get it there.
+        val r = rig(knows = false, pairing = true)
+        advanceTimeBy(200)
+        assertEquals(1, r.player().hellos.size) // at 0 s
+        for ((at, tries) in listOf(10_500L to 2, 20_500L to 3, 30_500L to 4)) {
+            advanceTimeBy(at - currentTime)
+            assertEquals(tries, r.player().hellos.size, "at $at ms")
+        }
+        advanceTimeBy(60_000 - currentTime)
+        assertEquals(4, r.player().hellos.size) // not at 40 s nor after, while the connection stays
+        assertEquals(1, r.central.connects.size)
+        val offer = assertNotNull(r.offer) // unpaired with it: the offer stays, the info still followed
+        assertTrue(offer.open)
+        val reads = r.player().reads
+        advanceTimeBy(3_000)
+        assertTrue(r.player().reads >= reads + 2)
+        // A code typed now pairs, and the same connection becomes the link.
+        val outcome = r.pair(this)
+        advanceTimeBy(1_000)
+        assertIs<PairOutcome.Paired>(outcome.await())
+        assertTrue(r.handle.isCompleted)
+        assertEquals(1, r.central.connects.size)
+        assertEquals(5, r.player().hellos.size)
+    }
+
+    @Test fun aNewConnectionTriesTheRefusedPairingAgain() = runTest {
+        val r = rig(knows = false)
+        advanceTimeBy(40_000)
+        assertEquals(4, r.player().hellos.size)
+        r.player().connection.drop()
+        advanceTimeBy(3_000) // the read fails within a second, the next connection 2 s later
+        assertEquals(2, r.central.connects.size)
+        assertEquals(5, r.player().hellos.size)
+        assertEquals(1, r.player().connection.hellos.size)
+        advanceTimeBy(60_000)
+        assertEquals(4, r.player().connection.hellos.size)
+    }
+
+    @Test fun aPairingStoredAfterFourRefusalsIsStillTriedOnce() = runTest {
+        // One the four tries never used, made over Wi-Fi say: tried once on this connection, at once.
+        val r = rig(knows = false)
+        advanceTimeBy(40_000)
+        assertEquals(4, r.player().hellos.size)
+        val made = pairingWith(PLAYER_ID, remote = "fedcba9876543210", key = 5)
+        r.player().knows(made)
+        r.pairings.pairing = made
+        advanceTimeBy(200)
+        assertTrue(r.handle.isCompleted)
+        assertEquals(listOf("fedcba9876543210"), r.player().hellos.drop(4))
+        assertEquals(1, r.central.connects.size)
     }
 
     @Test fun aNewPairingAfterNotPairedIsTriedAtOnce() = runTest {

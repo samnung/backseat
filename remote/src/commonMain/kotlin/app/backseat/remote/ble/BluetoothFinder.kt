@@ -52,7 +52,11 @@ class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
  * 4. With a pairing for this player: the handshake, on channel `ble`; a session is the link. When the
  *    player does not know this remote, the pairing is kept (the answer is not authenticated, anyone could
  *    fake it), but this phone counts as unpaired with that player: it is offered, as in 5, and the
- *    handshake is tried again every 10 s.
+ *    handshake is tried again 10 s later, and so on, but at most [MAX_TRIES_PER_CONNECTION] times on one
+ *    connection: the player disconnects a phone on its fifth refusal, which would take the offer (and a
+ *    code being typed) away. After that the phone stays on the connection as unpaired; a new connection
+ *    counts afresh. A pairing not tried on this connection yet (one a code just made here, or one made
+ *    over Wi-Fi meanwhile) is tried once whatever the count; it counts too, so retries stay within it.
  * 5. Unpaired: an offer ([PairingOffer]) that follows the info, read every second. Its [PairingOffer.pair]
  *    runs the exchange on this connection, between info reads. Once a pairing for this player is stored
  *    (the view model keeps the one a code made), the offer goes and the handshake follows at once, on
@@ -251,6 +255,10 @@ class BluetoothFinder(
             /** A code paired on this connection: it goes on to the handshake, wherever else a player is seen. */
             private var pairedHere = false
 
+            /** Handshakes on this connection, and the pairings they were with (see the class comment). */
+            private var tries = 0
+            private val tried = mutableListOf<Pairing>()
+
             suspend fun run(stay: Boolean): Outcome = coroutineScope {
                 // Staying with another player: this remote's own one, or any not known yet, ends that.
                 var elsewhere = false
@@ -299,7 +307,10 @@ class BluetoothFinder(
                         subscribed = true
                     }
                     val mine = stored?.takeIf { it.playerId == player }
-                    if (mine != null && (mine !== refused || mayRetry?.isCompleted == true)) {
+                    val due = mine !== refused || mayRetry?.isCompleted == true
+                    if (mine != null && due && (tried.none { it === mine } || tries < MAX_TRIES_PER_CONNECTION)) {
+                        tried += mine
+                        tries++
                         if (mine !== refused) offer(null) // paired with it: nothing left to offer
                         when (val shake = handshake(mine)) {
                             is Shake.Up -> return Outcome.Up(shake.handle)
@@ -309,9 +320,10 @@ class BluetoothFinder(
                     }
                     val shown = offer
                     if (shown == null || shown.talk !== this || shown.open != current.pairing) offer(Offer(this, current.pairing))
-                    // The info again in a second; a pairing for this player stored meanwhile, at once.
+                    // The info again in a second; another pairing for this player stored meanwhile, at once.
+                    // Only a change wakes it: one that is there already was dealt with above.
                     straight = withTimeoutOrNull(INFO_POLL_MS) {
-                        pairings.current.first { it != null && it.playerId == player && it !== refused }
+                        pairings.current.first { it != null && it.playerId == player && it !== stored }
                     } != null
                 }
             }
@@ -384,6 +396,9 @@ class BluetoothFinder(
 
         /** How often a pairing the player said it does not know is tried again. */
         const val RETRY_REFUSED_MS = 10_000L
+
+        /** Handshakes on one connection: the player disconnects a phone on its fifth refusal. */
+        const val MAX_TRIES_PER_CONNECTION = 4
 
         /** How long a player is known to be another one. */
         const val OTHER_PLAYER_MS = 60_000L

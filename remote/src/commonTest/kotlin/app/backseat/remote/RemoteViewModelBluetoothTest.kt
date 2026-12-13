@@ -7,7 +7,7 @@ import app.backseat.protocol.PlayerState
 import app.backseat.protocol.Reply
 import app.backseat.protocol.Request
 import app.backseat.protocol.secure.Pairing
-import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.HandshakeWire
 import app.backseat.remote.ble.BleRadio
 import app.backseat.remote.ble.BluetoothFinder
 import app.backseat.remote.ble.FakeBleCentral
@@ -397,7 +397,8 @@ class RemoteViewModelBluetoothTest {
         h.wifiLink.close()
         runCurrent()
         assertEquals(Transport.Bluetooth, h.ui.transport)
-        assertTrue(h.player.connection.received.none { PairingWire.isPairing(it) }, "the code went over Bluetooth too")
+        // The first message over Bluetooth was the Hello: no exchange before it. (Sealed ones after it start with any byte.)
+        assertEquals(HandshakeWire.HELLO, h.player.connection.received.first()[0].toInt(), "the code went over Bluetooth too")
     }
 
     @Test fun aWrongCodeOverBluetoothShowsNoMatchAndTheEntryAgain() = runTest {
