@@ -30,8 +30,8 @@ interface BlePort {
      */
     fun notify(device: String, fragment: ByteArray): Boolean
 
-    /** Answers write request [requestId] of [device]: success, or "insufficient authorization". */
-    fun answer(device: String, requestId: Int, ok: Boolean)
+    /** Answers write request [requestId] of [device] with success: whatever it held, the answer tells nothing. */
+    fun answer(device: String, requestId: Int)
 
     /** The largest fragment [device] can be sent now, in bytes: its ATT MTU less 3, at most 512, at least 20. */
     fun fragmentSize(device: String): Int

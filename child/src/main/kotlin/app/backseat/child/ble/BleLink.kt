@@ -48,7 +48,9 @@ import app.backseat.protocol.secure.Channel as SessionChannel
  * or NotPaired; a Ready that does not open, or a sealed message that does not, ends its connection
  * unanswered. A phone whose remote leaves the [registry], or is paired again with a new key, is
  * disconnected at once. Limits against a stranger: five refused handshakes on one connection, and four
- * phones connected without a session (a fifth pushes out the oldest).
+ * phones connected without a session (a fifth pushes out the oldest idle one, see [makeRoom]). Only a
+ * connection the port reported is served: what a phone writes after this link disconnected it is
+ * dropped.
  *
  * **Sending.** Nothing goes to a phone before it subscribes, and what it writes before then is
  * dropped. Each subscribed phone has its own coroutine that sends its messages one at a time, each one
@@ -138,7 +140,8 @@ class BleLink(
         when (event) {
             is BleEvent.Connected -> {
                 forget(event.device) // nothing left over from a connection we missed the end of
-                phoneOf(event.device)
+                phones[event.device] = Phone(event.device, connections++)
+                makeRoom()
             }
             is BleEvent.Disconnected -> forget(event.device)
             is BleEvent.Written -> onWritten(event)
@@ -153,20 +156,25 @@ class BleLink(
         port.setInfo(BleCodec.encode(BleInfo(pairing = mode is PairingMode.Open, player = registry.playerId)))
     }
 
-    private fun phoneOf(device: String): Phone = phones[device] ?: Phone(device, connections++).also {
-        phones[device] = it
-        makeRoom()
-    }
-
-    /** Keeps at most [MAX_WITHOUT_SESSION] phones without a session: the oldest beyond that are disconnected. */
+    /**
+     * Keeps at most [MAX_WITHOUT_SESSION] phones without a session. The oldest idle ones go first; one
+     * that is pairing or in its handshake only when no idle one is left, so a stranger's connections
+     * cannot push a parent's phone out of its exchange (which would cost the code). Only one exchange
+     * runs at a time, and only a paired remote gets a handshake that waits, so this shelters no stranger.
+     */
     private fun makeRoom() {
-        val waiting = phones.values.filter { it.session == null }.sortedBy { it.order }
-        waiting.dropLast(MAX_WITHOUT_SESSION).forEach { disconnect(it, "too many phones without a session") }
+        val waiting = phones.values.filter { it.session == null }
+        val over = waiting.size - MAX_WITHOUT_SESSION
+        if (over <= 0) return
+        waiting.sortedWith(compareBy<Phone> { it.isBusy }.thenBy { it.order }).take(over)
+            .forEach { disconnect(it, "too many phones without a session") }
     }
 
     private fun onSubscribed(event: BleEvent.Subscribed) {
-        event.requestId?.let { port.answer(event.device, it, true) }
-        val phone = phoneOf(event.device)
+        event.requestId?.let { port.answer(event.device, it) }
+        // Only a connection the port reported: the rest of one this link ended, or one it never saw
+        // begin, which the port could not answer or notify anyway.
+        val phone = phones[event.device] ?: return
         if (event.on) {
             phone.subscribe()
         } else {
@@ -176,8 +184,8 @@ class BleLink(
     }
 
     private fun onWritten(event: BleEvent.Written) {
-        event.requestId?.let { port.answer(event.device, it, true) }
-        val phone = phoneOf(event.device)
+        event.requestId?.let { port.answer(event.device, it) }
+        val phone = phones[event.device] ?: return // as for a subscription
         if (!phone.subscribed) return // it could not be answered
         val message = phone.assembler.accept(event.fragment)
         if (message == null) {
@@ -257,7 +265,7 @@ class BleLink(
         if (!session.isPairedIn(registry.remotes.value)) return disconnect(phone, "its remote was removed")
         phone.session = session
         log("ble: ${phone.device} is remote ${session.remoteId}")
-        phone.queue(Outgoing.Began)
+        phone.began()
     }
 
     /** A request in a session: opened and handled as over Wi-Fi, but no camera and no pictures. */
@@ -302,9 +310,6 @@ class BleLink(
 
         /** The library, read and sealed when it is its turn, so it is as fresh as can be. */
         data object Library : Outgoing
-
-        /** A session has begun: the sender goes on to the state at once. */
-        data object Began : Outgoing
     }
 
     /** A handshake answered with Welcome, waiting for Ready; made from [key]. */
@@ -332,11 +337,17 @@ class BleLink(
         /** Refused handshakes on this connection; subscribing again does not undo them. */
         var refusals = 0
 
+        /** In a pairing exchange that still runs, or waiting for its Ready. */
+        val isBusy: Boolean get() = handshake != null || exchange?.over == false
+
         /** The outcome of each notification, as the port reports it. */
         val sent = Channel<Boolean>(Channel.CONFLATED)
 
         /** Messages waiting for their turn; a phone asking for more than this at once loses the extra ones. */
         private var outbox = Channel<Outgoing>(OUTBOX)
+
+        /** Wakes the sender when the session begins; apart from [outbox], so a full one cannot lose it. */
+        private var wake = Channel<Unit>(Channel.CONFLATED)
         private var sender: Job? = null
 
         fun subscribe() {
@@ -344,6 +355,7 @@ class BleLink(
             subscribed = true
             assembler = BleFraming.Assembler()
             outbox = Channel(OUTBOX)
+            wake = Channel(Channel.CONFLATED)
             sender = scope.launch { send() }
         }
 
@@ -367,6 +379,11 @@ class BleLink(
             if (subscribed) outbox.trySend(outgoing)
         }
 
+        /** The session has begun: the sender goes on to the state at once. */
+        fun began() {
+            wake.trySend(Unit)
+        }
+
         /** The only sender of this phone, for as long as it is subscribed. */
         @OptIn(ExperimentalCoroutinesApi::class)
         private suspend fun send() {
@@ -375,7 +392,10 @@ class BleLink(
             try {
                 while (true) {
                     val next = if (session == null) {
-                        outbox.receive()
+                        select<Outgoing?> {
+                            outbox.onReceive { it }
+                            wake.onReceive { null }
+                        }
                     } else {
                         select {
                             outbox.onReceive { it }
@@ -383,7 +403,7 @@ class BleLink(
                             onTimeout(heartbeat) { Outgoing.Sealed(Reply.State(controller.state.value)) }
                         }
                     }
-                    val message = commit(next) ?: continue
+                    val message = next?.let(::commit) ?: continue
                     if (!sendWhole(message)) {
                         disconnect(this, "cannot send to it")
                         return
@@ -402,7 +422,6 @@ class BleLink(
             is Outgoing.Plain -> outgoing.bytes
             is Outgoing.Sealed -> seal(outgoing.reply)
             Outgoing.Library -> seal(Reply.Library(controller.library()))
-            Outgoing.Began -> null
         }
 
         private fun seal(reply: Reply): ByteArray? {

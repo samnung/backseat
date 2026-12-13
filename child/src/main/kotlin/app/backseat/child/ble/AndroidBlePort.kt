@@ -281,8 +281,8 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         }
     }
 
-    override fun answer(device: String, requestId: Int, ok: Boolean) {
-        respond(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else INSUFFICIENT_AUTHORIZATION)
+    override fun answer(device: String, requestId: Int) {
+        respond(device, requestId, BluetoothGatt.GATT_SUCCESS)
     }
 
     override fun fragmentSize(device: String): Int =
@@ -436,8 +436,6 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         val NOTIFY_ON = byteArrayOf(0x01, 0x00)
         val NOTIFY_OFF = byteArrayOf(0x00, 0x00)
 
-        /** ATT error 0x08, BluetoothGatt.GATT_INSUFFICIENT_AUTHORIZATION (named in the SDK only from API 33). */
-        const val INSUFFICIENT_AUTHORIZATION = 0x08
         const val DEFAULT_MTU = 23
         const val ATT_HEADER = 3
         const val MAX_ATTRIBUTE = 512

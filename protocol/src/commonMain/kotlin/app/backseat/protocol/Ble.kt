@@ -56,8 +56,11 @@ import kotlinx.serialization.json.Json
  *
  * Before a session, anything else a phone writes is ignored, and it is sent nothing but the answers
  * above: never a state, a reply or an error. A phone whose remote is removed from the player, or paired
- * again with a new key, is disconnected at once. At most 4 phones may be connected without a session:
- * a fifth makes the player disconnect the oldest of them.
+ * again with a new key, is disconnected at once. Once the player has disconnected a phone, what it
+ * still writes on that connection is ignored. At most 4 phones may be connected without a session: a
+ * fifth makes the player disconnect the oldest idle one. A phone in a pairing exchange that still runs,
+ * or waiting for its Ready after a Welcome, goes only when no idle one is left, so a remote that is
+ * pairing or starting its session is not pushed out by others connecting.
  *
  * Limits: a message is at most [BLE_MAX_MESSAGE_BYTES], sealed. A reply that would be larger goes as
  * [Reply.Error] `too_large` instead. A larger message from a remote is dropped before a session, and

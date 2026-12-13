@@ -88,8 +88,9 @@ class BleLinkTest {
     private fun sentTo(address: String) = port.sent[address].orEmpty().size
 
     /**
-     * One phone, playing the remote. Plain messages from the player wait in order until taken; once it
-     * has a [session], every message is opened as it comes (one that does not open fails the test).
+     * One phone, playing the remote; it connects when made, as the port reports a connection first.
+     * Plain messages from the player wait in order until taken; once it has a [session], every message
+     * is opened as it comes (one that does not open fails the test).
      */
     private inner class Phone(val address: String, private val size: Int = 20) {
         init {
@@ -104,6 +105,10 @@ class BleLinkTest {
         private val replies = mutableListOf<Reply>()
         private val plain = ArrayDeque<ByteArray>()
         private var taken = 0
+
+        init {
+            connect()
+        }
 
         fun connect(): Phone = apply {
             port.emit(BleEvent.Connected(address))
@@ -158,6 +163,11 @@ class BleLinkTest {
         fun pair(code: String, name: String = "Phone"): RemotePairing.Step {
             val remote = RemotePairing(code, name)
             write(remote.start())
+            return finish(remote)
+        }
+
+        /** Takes the player's answers and goes on with [remote] to the end of its exchange; the step it ended on. */
+        fun finish(remote: RemotePairing): RemotePairing.Step {
             repeat(MAX_PAIRING_MESSAGES) {
                 when (val step = remote.receive(next())) {
                     is RemotePairing.Step.Send -> step.messages.forEach { write(it) }
@@ -224,13 +234,13 @@ class BleLinkTest {
     @Test fun aPhoneWithoutASessionIsSentNoState() = runTest {
         link()
         registry.pairByHand()
-        val phone = Phone(DAD).connect()
+        val phone = Phone(DAD)
         val ids = listOf(phone.subscribe()) +
             phone.write(Codec.encode(Request.Cmd(Command.VolumeStep(1)))) +
             phone.write(Codec.encode(Request.GetLibrary)) +
             phone.write(byteArrayOf(0x7F, 1, 2, 3))
         // Every write is taken, and none of them does anything.
-        ids.forEach { assertEquals(true, port.answerTo(it)) }
+        ids.forEach { assertTrue(port.answered(it)) }
         advance(10_000)
         assertEquals(0, sentTo(DAD))
         assertEquals(5, controller.state.value.volume)
@@ -243,7 +253,7 @@ class BleLinkTest {
         desk.open()
         val phone = Phone(DAD)
         val ids = phone.write(RemoteHandshake(pairing, Channel.Ble).hello()) + phone.write(RemotePairing(code, "Phone").start())
-        ids.forEach { assertEquals(true, port.answerTo(it)) }
+        ids.forEach { assertTrue(port.answered(it)) }
         advance(1_000)
         assertEquals(0, sentTo(DAD))
         // What it wrote before was dropped: nothing half begun is left behind.
@@ -314,7 +324,7 @@ class BleLinkTest {
     @Test fun commandsWork() = runTest {
         link()
         val phone = Phone(DAD, size = 180).inSession(registry.pairByHand())
-        phone.send(Request.Cmd(Command.VolumeStep(2))).forEach { assertEquals(true, port.answerTo(it)) }
+        phone.send(Request.Cmd(Command.VolumeStep(2))).forEach { assertTrue(port.answered(it)) }
         assertEquals(7, controller.state.value.volume)
         phone.send(Request.Cmd(Command.PlayVideo("b")))
         assertEquals("b", controller.state.value.videoId)
@@ -362,9 +372,12 @@ class BleLinkTest {
 
     @Test fun aMessageOverTheLimitEndsASession() = runTest {
         link()
-        Phone(DAD, size = 512).inSession(registry.pairByHand())
-            .write(ByteArray(BLE_MAX_MESSAGE_BYTES + 1))
+        val phone = Phone(DAD, size = 512).inSession(registry.pairByHand())
+        val sentBefore = sentTo(DAD)
+        phone.write(ByteArray(BLE_MAX_MESSAGE_BYTES + 1))
         assertEquals(listOf(DAD), port.disconnects)
+        advance(10_000)
+        assertEquals(sentBefore, sentTo(DAD))
     }
 
     @Test fun severalRemotesSeeTheSameStateAndTheLastCommandWins() = runTest {
@@ -439,6 +452,10 @@ class BleLinkTest {
         phone.write(RemotePairing("123456", "Phone").start())
         assertArrayEquals(PairingWire.failed(PairingFailure.Closed), phone.next())
         assertTrue(registry.remotes.value.isEmpty())
+        // The connection stays: a paired remote goes on to its session on it.
+        assertTrue(port.disconnects.isEmpty())
+        phone.ready(phone.welcome(registry.pairByHand()))
+        assertEquals(1, phone.states.size)
     }
 
     @Test fun pairingIsRefusedAsBusyWhileAnotherPhonePairs() = runTest {
@@ -504,7 +521,7 @@ class BleLinkTest {
         other.hello()
         val forged = other.receive(byteArrayOf(HandshakeWire.WELCOME.toByte()) + ByteArray(32)) as RemoteHandshake.Result.Established
         val sentBefore = sentTo(DAD)
-        phone.write(forged.ready).forEach { assertEquals(true, port.answerTo(it)) }
+        phone.write(forged.ready).forEach { assertTrue(port.answered(it)) }
         assertEquals(listOf(DAD), port.disconnects)
         advance(10_000)
         assertEquals(sentBefore, sentTo(DAD))
@@ -532,6 +549,79 @@ class BleLinkTest {
         advance(5_000)
         phone.ready(phone.welcome(pairing))
         assertEquals(listOf(controller.state.value), phone.states)
+        assertTrue(port.disconnects.isEmpty())
+    }
+
+    @Test fun aSecondHelloIsTakenAsAWrongReady() = runTest {
+        // The message after Welcome is Ready, whatever it is: a second Hello does not start over.
+        link()
+        val pairing = registry.pairByHand()
+        val phone = Phone(DAD)
+        phone.subscribe()
+        val first = phone.welcome(pairing)
+        val sentBefore = sentTo(DAD)
+        phone.write(RemoteHandshake(pairing, Channel.Ble).hello())
+        assertEquals(listOf(DAD), port.disconnects)
+        // The first handshake's Ready makes nothing either.
+        phone.write(first.ready)
+        advance(10_000)
+        assertEquals(sentBefore, sentTo(DAD))
+    }
+
+    @Test fun aRemoteKeyDuringAHandshakeIsTakenAsAWrongReady() = runTest {
+        link()
+        desk.open()
+        val phone = Phone(DAD)
+        phone.subscribe()
+        phone.welcome(registry.pairByHand())
+        val sentBefore = sentTo(DAD)
+        phone.write(RemotePairing(code, "Phone").start())
+        assertEquals(listOf(DAD), port.disconnects)
+        advance(1_000)
+        assertEquals(sentBefore, sentTo(DAD))
+        assertNotNull("no exchange was begun", desk.begin())
+    }
+
+    @Test fun aSealedLookingMessageWithoutAHelloIsIgnored() = runTest {
+        link()
+        val phone = Phone(DAD)
+        phone.subscribe()
+        // Neither a pairing nor a handshake type: ignored, and not counted as a refusal.
+        repeat(6) { phone.write(byteArrayOf(0x20) + SystemCrypto.random(40)) }
+        advance(10_000)
+        assertEquals(0, sentTo(DAD))
+        assertTrue(port.disconnects.isEmpty())
+        repeat(4) { assertEquals(RemoteHandshake.Result.NotPaired, phone.hello(unknown())) }
+        assertTrue(port.disconnects.isEmpty())
+    }
+
+    @Test fun aReplayedMessageDisconnects() = runTest {
+        link()
+        val phone = Phone(DAD).inSession(registry.pairByHand())
+        val sealed = phone.session!!.seal(Codec.encode(Request.Cmd(Command.VolumeStep(1))))
+        phone.write(sealed)
+        assertEquals(6, controller.state.value.volume)
+        val sentBefore = sentTo(DAD)
+        phone.write(sealed)
+        assertEquals(listOf(DAD), port.disconnects)
+        assertEquals(6, controller.state.value.volume)
+        advance(10_000)
+        assertEquals(sentBefore, sentTo(DAD))
+    }
+
+    @Test fun aReadyAfterItsHandshakeWasForgottenMakesNoSession() = runTest {
+        link()
+        val pairing = registry.pairByHand()
+        val phone = Phone(DAD)
+        phone.subscribe()
+        val late = phone.welcome(pairing)
+        advance(5_000)
+        val sentBefore = sentTo(DAD)
+        phone.write(late.ready)
+        advance(10_000)
+        // Taken by its first byte, as any message before a session: at most a pairing answer, never a state.
+        assertTrue(port.messages(DAD).drop(1).all { PairingWire.isPairing(it) })
+        assertTrue(sentTo(DAD) - sentBefore <= 1)
         assertTrue(port.disconnects.isEmpty())
     }
 
@@ -581,16 +671,92 @@ class BleLinkTest {
 
     @Test fun aFifthPhoneWithoutASessionPushesOutTheOldest() = runTest {
         link()
-        val paired = Phone(MUM).connect().inSession(registry.pairByHand()) // has a session: not counted
-        val phones = (1..5).map { Phone("CC:CC:CC:CC:CC:0$it").connect() }
+        val paired = Phone(MUM).inSession(registry.pairByHand()) // has a session: not counted
+        val phones = (1..5).map { Phone("CC:CC:CC:CC:CC:0$it") }
         assertEquals(listOf(phones[0].address), port.disconnects)
-        Phone("CC:CC:CC:CC:CC:06").connect()
+        Phone("CC:CC:CC:CC:CC:06")
         assertEquals(listOf(phones[0].address, phones[1].address), port.disconnects)
         paired.send(Request.Cmd(Command.VolumeStep(1)))
         assertEquals(6, paired.states.last().volume)
     }
 
+    @Test fun makingRoomKeepsAPhoneThatIsPairing() = runTest {
+        link()
+        desk.open()
+        val code = code
+        val dad = Phone(DAD) // the oldest phone without a session
+        dad.subscribe()
+        val remote = RemotePairing(code, "Dad")
+        dad.write(remote.start())
+        (remote.receive(dad.next()) as RemotePairing.Step.Send).messages.forEach { dad.write(it) }
+        // The player has revealed: losing the exchange now would cost the code.
+        // A stranger that sent a Hello with a made-up id got NotPaired, and waits for nothing.
+        val strangers = mutableListOf(Phone("CC:CC:CC:CC:CC:01"))
+        strangers[0].subscribe()
+        assertEquals(RemoteHandshake.Result.NotPaired, strangers[0].hello(unknown()))
+        strangers += (2..5).map { Phone("CC:CC:CC:CC:CC:0$it") }
+        assertEquals(listOf(strangers[0].address, strangers[1].address), port.disconnects)
+        assertEquals(code, this@BleLinkTest.code)
+        assertTrue(dad.finish(remote) is RemotePairing.Step.Paired)
+    }
+
+    @Test fun makingRoomKeepsAPhoneInItsHandshake() = runTest {
+        link()
+        val dad = Phone(DAD) // the oldest phone without a session
+        dad.subscribe()
+        val established = dad.welcome(registry.pairByHand())
+        val strangers = (1..4).map { Phone("CC:CC:CC:CC:CC:0$it") }
+        assertEquals(listOf(strangers[0].address), port.disconnects)
+        dad.ready(established)
+        assertEquals(listOf(controller.state.value), dad.states)
+    }
+
+    @Test fun whatADisconnectedPhoneStillWritesMakesNoRoom() = runTest {
+        link()
+        val pairing = registry.pairByHand()
+        val dad = Phone(DAD).inSession(pairing)
+        (1..4).forEach { Phone("CC:CC:CC:CC:CC:0$it") } // as many waiting phones as there may be
+        registry.remove(pairing.remoteId)
+        runCurrent()
+        assertEquals(listOf(DAD), port.disconnects)
+        val sentBefore = sentTo(DAD)
+        // What it sends before the connection is really gone is answered, and makes no new phone.
+        val ids = listOf(dad.subscribe()) + dad.write(RemoteHandshake(pairing, Channel.Ble).hello())
+        ids.forEach { assertTrue(port.answered(it)) }
+        // Likewise for an address the port never reported connected.
+        port.subscribe(STRANGER)
+        port.writeBytes(STRANGER, RemoteHandshake(unknown(), Channel.Ble).hello())
+        advance(1_000)
+        assertEquals(listOf(DAD), port.disconnects)
+        assertEquals(sentBefore, sentTo(DAD))
+        assertEquals(0, sentTo(STRANGER))
+    }
+
     // --- Sending ---
+
+    @Test fun theFirstStateComesAfterAQueueOfPairingAnswers() = runTest {
+        link()
+        val phone = Phone(DAD, size = 64) // Welcome is one fragment, seen as soon as it is handed over
+        phone.subscribe()
+        port.autoAck = false
+        // Eight pairing answers wait (pairing mode is closed): one under way, seven queued, then Welcome.
+        repeat(8) { phone.write(RemotePairing("123456", "Phone").start()) }
+        val handshake = RemoteHandshake(registry.pairByHand(), Channel.Ble)
+        phone.write(handshake.hello())
+        repeat(MAX_FRAGMENTS) {
+            if (port.messages(DAD).size < 9) {
+                port.ack(DAD)
+                runCurrent()
+            }
+        }
+        repeat(8) { assertArrayEquals(PairingWire.failed(PairingFailure.Closed), phone.next()) }
+        // Ready goes while Welcome's notification is still unconfirmed.
+        phone.ready(handshake.receive(phone.next()) as RemoteHandshake.Result.Established)
+        port.autoAck = true
+        port.ack(DAD)
+        runCurrent()
+        assertEquals(listOf(controller.state.value), phone.states)
+    }
 
     @Test fun eachFragmentWaitsForTheLastOneToBeSent() = runTest {
         link()
@@ -750,7 +916,7 @@ class BleLinkTest {
         link()
         val pairing = registry.pairByHand()
         val phone = Phone(DAD).inSession(pairing)
-        assertEquals(true, port.answerTo(phone.subscribe(on = false)))
+        assertTrue(port.answered(phone.subscribe(on = false)))
         val before = sentTo(DAD)
         phone.send(Request.Cmd(Command.VolumeStep(1)))
         advance(10_000)
@@ -824,6 +990,7 @@ class BleLinkTest {
     private companion object {
         const val DAD = "AA:AA:AA:AA:AA:01"
         const val MUM = "AA:AA:AA:AA:AA:02"
+        const val STRANGER = "BB:BB:BB:BB:BB:BB"
         const val WALL = 1_700_000_000_000L
 
         /** More than a whole exchange takes: a bound on the loop, not a limit of the protocol. */
