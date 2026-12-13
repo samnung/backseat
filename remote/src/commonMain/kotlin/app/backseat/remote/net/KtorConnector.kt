@@ -5,6 +5,7 @@ import app.backseat.protocol.Codec
 import app.backseat.protocol.Command
 import app.backseat.protocol.DEFAULT_PORT
 import app.backseat.protocol.LibraryResponse
+import app.backseat.protocol.Reply
 import app.backseat.protocol.ServerMessage
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
@@ -180,12 +181,12 @@ internal fun authority(host: String, port: Int = DEFAULT_PORT): String {
 
 private class KtorLink(private val session: DefaultClientWebSocketSession) : Link {
 
-    override val messages: Flow<ServerMessage> = flow {
+    override val messages: Flow<Reply> = flow {
         try {
             // A close, with or without an error, ends the loop; only cancellation throws.
             while (true) {
                 val frame = session.incoming.receiveCatching().getOrNull() ?: break
-                if (frame is Frame.Text) Codec.decodeServerMessage(frame.readText())?.let { emit(it) }
+                if (frame is Frame.Text) Codec.decodeServerMessage(frame.readText())?.let { emit(it.toReply()) }
             }
         } finally {
             withContext(NonCancellable) {
@@ -204,6 +205,16 @@ private class KtorLink(private val session: DefaultClientWebSocketSession) : Lin
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
         }
+    }
+
+    // Version 2 fetches these over HTTP, through the connector.
+    override suspend fun library(): LibraryResponse? = null
+
+    override suspend fun thumb(videoId: String): ByteArray? = null
+
+    private fun ServerMessage.toReply(): Reply = when (this) {
+        is ServerMessage.State -> Reply.State(state)
+        is ServerMessage.Error -> Reply.Error(code)
     }
 
     private companion object {

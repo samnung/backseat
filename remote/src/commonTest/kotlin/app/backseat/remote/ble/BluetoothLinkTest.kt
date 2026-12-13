@@ -6,7 +6,7 @@ import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
 import app.backseat.protocol.LibrarySection
 import app.backseat.protocol.PlayerState
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.protocol.VideoItem
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -26,7 +26,7 @@ class BluetoothLinkTest {
         val connection = FakeBleConnection(player)
         var forgotten = 0
         val link = BluetoothLink(connection, onForgotten = { forgotten++ })
-        val received = mutableListOf<ServerMessage>()
+        val received = mutableListOf<Reply>()
         var ended = false
 
         init {
@@ -54,9 +54,9 @@ class BluetoothLinkTest {
         r.connection.state(PlayerState(volume = 4))
         runCurrent()
         assertEquals(
-            listOf<ServerMessage>(
-                ServerMessage.State(PlayerState(volume = 3, title = "A title long enough to need several fragments")),
-                ServerMessage.State(PlayerState(volume = 4)),
+            listOf<Reply>(
+                Reply.State(PlayerState(volume = 3, title = "A title long enough to need several fragments")),
+                Reply.State(PlayerState(volume = 4)),
             ),
             r.received,
         )
@@ -92,7 +92,7 @@ class BluetoothLinkTest {
         r.connection.reply(BleReply.Library(bigLibrary(300)), fragmentSize = 182)
         runCurrent()
         assertEquals(bigLibrary(300), library.await())
-        assertEquals(listOf<ServerMessage>(ServerMessage.State(PlayerState(volume = 2))), r.received)
+        assertEquals(listOf<Reply>(Reply.State(PlayerState(volume = 2))), r.received)
     }
 
     @Test fun aLibraryTooLargeForBluetoothIsNull() = runTest {
@@ -147,7 +147,7 @@ class BluetoothLinkTest {
         r.connection.fragments(byteArrayOf(0x80.toByte()) + """{"type":"Future","x":1}""".encodeToByteArray())
         r.connection.state(PlayerState(volume = 5))
         runCurrent()
-        assertEquals(listOf(ServerMessage.Error("bad_message"), ServerMessage.State(PlayerState(volume = 5))), r.received)
+        assertEquals(listOf(Reply.Error("bad_message"), Reply.State(PlayerState(volume = 5))), r.received)
         assertFalse(r.ended)
         assertEquals(0, r.forgotten)
     }

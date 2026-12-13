@@ -3,7 +3,7 @@ package app.backseat.remote
 import app.backseat.protocol.Command
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.PlayerState
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.remote.net.Discovery
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -245,7 +245,7 @@ class RemoteViewModelTest {
     @Test fun errorFramesAreIgnored() = runTest {
         val h = harness()
         h.connect(PlayerState(volume = 4))
-        h.link.push(ServerMessage.Error("bad_message"))
+        h.link.push(Reply.Error("bad_message"))
         runCurrent()
         assertEquals(ConnectionStatus.Connected, h.ui.status)
         assertEquals(4, h.ui.player?.volume)
@@ -595,7 +595,7 @@ class RemoteViewModelTest {
         h.connect(PlayerState(protocolVersion = PROTOCOL_VERSION + 1))
         repeat(10) {
             advanceTimeBy(4_000)
-            h.link.push(if (it % 2 == 0) ServerMessage.Error("bad_message") else ServerMessage.State(PlayerState(protocolVersion = PROTOCOL_VERSION + 1)))
+            h.link.push(if (it % 2 == 0) Reply.Error("bad_message") else Reply.State(PlayerState(protocolVersion = PROTOCOL_VERSION + 1)))
             runCurrent()
         }
         assertEquals(ConnectionStatus.VersionMismatch, h.ui.status)

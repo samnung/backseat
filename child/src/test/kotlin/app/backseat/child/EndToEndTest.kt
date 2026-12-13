@@ -10,7 +10,7 @@ import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.server.RemoteServer
 import app.backseat.protocol.Command
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.HostStore
 import app.backseat.remote.RemoteViewModel
@@ -91,7 +91,7 @@ class EndToEndTest {
             coroutineScope {
                 val volumes = Channel<Int>(Channel.UNLIMITED)
                 val reader = launch {
-                    link.messages.filterIsInstance<ServerMessage.State>().collect { volumes.trySend(it.state.volume) }
+                    link.messages.filterIsInstance<Reply.State>().collect { volumes.trySend(it.state.volume) }
                 }
                 assertEquals(5, volumes.receive()) // the first frame is the full State
                 link.send(Command.VolumeStep(1))

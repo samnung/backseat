@@ -4,7 +4,7 @@ import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.PlayerState
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.remote.ble.BluetoothFinder
 import app.backseat.remote.ble.BluetoothHint
 import app.backseat.remote.net.Connector
@@ -347,7 +347,7 @@ class RemoteViewModel(
                 reader = launch(start = CoroutineStart.ATOMIC) {
                     link.messages.collect { message ->
                         arm()
-                        if (message !is ServerMessage.State) return@collect
+                        if (message !is Reply.State) return@collect
                         val state = message.state
                         if (state.protocolVersion != PROTOCOL_VERSION) {
                             slot.player = null

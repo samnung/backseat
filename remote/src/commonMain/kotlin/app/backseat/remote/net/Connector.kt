@@ -2,7 +2,7 @@ package app.backseat.remote.net
 
 import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -10,10 +10,17 @@ import kotlinx.coroutines.flow.Flow
  * closes for any reason, and cancelling the collector closes the socket.
  */
 interface Link {
-    val messages: Flow<ServerMessage>
+    /** The player's states and errors; answers to [library] and [thumb] are not among them. */
+    val messages: Flow<Reply>
 
     /** Does nothing when the socket is closed. */
     suspend fun send(command: Command)
+
+    /** The library, asked for on this link; null when it cannot be had. */
+    suspend fun library(): LibraryResponse?
+
+    /** The picture of [videoId], asked for on this link; null when there is none or it cannot be had. */
+    suspend fun thumb(videoId: String): ByteArray?
 }
 
 interface Connector {

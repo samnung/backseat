@@ -6,7 +6,7 @@ import app.backseat.protocol.BleReply
 import app.backseat.protocol.BleRequest
 import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.remote.net.Link
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -54,7 +54,7 @@ class BluetoothLink internal constructor(
     /** One item per fragment received (conflated). */
     val activity: Flow<Unit> = _activity.asSharedFlow()
 
-    override val messages: Flow<ServerMessage> = flow {
+    override val messages: Flow<Reply> = flow {
         val assembler = BleFraming.Assembler()
         try {
             for (fragment in connection.notifications) {
@@ -62,7 +62,7 @@ class BluetoothLink internal constructor(
                 val bytes = assembler.accept(fragment) ?: continue
                 when (val reply = BleCodec.decodeReply(bytes)) {
                     null -> Unit // not for this version of the remote: ignored, as unknown frames are over Wi-Fi
-                    is BleReply.State -> emit(ServerMessage.State(reply.state))
+                    is BleReply.State -> emit(Reply.State(reply.state))
                     is BleReply.Library -> pendingLibrary?.complete(reply.library)
                     is BleReply.Error -> when (reply.code) {
                         BleReply.Error.NOT_PAIRED -> {
@@ -72,9 +72,9 @@ class BluetoothLink internal constructor(
                         BleReply.Error.TOO_LARGE -> {
                             // Our requests are tiny: this is the library, too large for Bluetooth.
                             pendingLibrary?.complete(null)
-                            emit(ServerMessage.Error(reply.code))
+                            emit(Reply.Error(reply.code))
                         }
-                        else -> emit(ServerMessage.Error(reply.code))
+                        else -> emit(Reply.Error(reply.code))
                     }
                 }
             }
@@ -93,7 +93,7 @@ class BluetoothLink internal constructor(
      * `too_large`, or no answer came within [libraryTimeoutMs]. One request at a time. Only answered
      * while [messages] is being collected.
      */
-    suspend fun library(): LibraryResponse? = asking.withLock {
+    override suspend fun library(): LibraryResponse? = asking.withLock {
         val reply = CompletableDeferred<LibraryResponse?>()
         pendingLibrary = reply
         try {
@@ -103,6 +103,9 @@ class BluetoothLink internal constructor(
             if (pendingLibrary === reply) pendingLibrary = null
         }
     }
+
+    /** No pictures over Bluetooth. */
+    override suspend fun thumb(videoId: String): ByteArray? = null
 
     /** Ends the connection (and with it [messages]). */
     fun close() {

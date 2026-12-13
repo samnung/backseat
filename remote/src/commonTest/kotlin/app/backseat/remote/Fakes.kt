@@ -3,7 +3,7 @@ package app.backseat.remote
 import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
 import app.backseat.protocol.PlayerState
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.Link
 import app.backseat.remote.net.ServiceBrowser
@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
 class FakeLink : Link {
-    private val incoming = Channel<ServerMessage>(Channel.UNLIMITED)
+    private val incoming = Channel<Reply>(Channel.UNLIMITED)
     val sent = mutableListOf<Command>()
 
     /** True while someone collects [messages]; false once the collector went away or the link ended. */
@@ -26,7 +26,7 @@ class FakeLink : Link {
     var closed = false
         private set
 
-    override val messages: Flow<ServerMessage> = flow {
+    override val messages: Flow<Reply> = flow {
         collecting = true
         try {
             for (m in incoming) emit(m)
@@ -40,11 +40,15 @@ class FakeLink : Link {
         if (!closed) sent += command
     }
 
-    fun push(message: ServerMessage) {
+    override suspend fun library(): LibraryResponse? = null
+
+    override suspend fun thumb(videoId: String): ByteArray? = null
+
+    fun push(message: Reply) {
         incoming.trySend(message)
     }
 
-    fun push(state: PlayerState) = push(ServerMessage.State(state))
+    fun push(state: PlayerState) = push(Reply.State(state))
 
     /** The remote end closes the socket. */
     fun close() {
