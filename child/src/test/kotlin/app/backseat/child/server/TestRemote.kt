@@ -19,12 +19,18 @@ import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -95,6 +101,33 @@ class TestRemote(private val client: HttpClient, private val base: String = "") 
     }
 
     class Opened(val socket: DefaultClientWebSocketSession, val session: SecureSession)
+
+    /**
+     * Opens [path] and sends [first] on a socket the player refuses before reading it. The refusal
+     * shows wherever the race puts it: the socket fails to open, the send fails on a socket already
+     * gone, or the socket closes after it. Any of these passes; a frame from the player fails.
+     */
+    suspend fun expectRefused(path: String, first: ByteArray, within: Duration = 1.seconds) {
+        val socket = try {
+            socket(path)
+        } catch (e: Exception) {
+            if (!e.isGone()) throw e
+            currentCoroutineContext().ensureActive() // the test itself was not cancelled
+            return
+        }
+        try {
+            socket.sendBinary(first)
+        } catch (e: Exception) {
+            if (!e.isGone()) throw e
+            currentCoroutineContext().ensureActive()
+        }
+        socket.awaitClosed(within)
+    }
+
+    // What a socket the other side ended throws: its channels were cancelled or closed, or the connection went.
+    private fun Exception.isGone(): Boolean =
+        this is CancellationException || this is ClosedSendChannelException ||
+            this is ClosedReceiveChannelException || this is IOException
 
     suspend fun control(pairing: Pairing): TestLink = open(Paths.CONTROL, pairing).let { TestLink(it.socket, it.session) }
 

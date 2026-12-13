@@ -290,11 +290,14 @@ class RemoteServerTest {
     @Test fun aNinthSocketInHandshakeIsRefused() = run { remote ->
         val waiting = List(8) { remote.socket(Paths.CONTROL) }
         eventually("eight sockets in their handshake") { server.controlSockets == 8 }
-        // The limit is for both paths together; the ninth is closed before it can say Hello.
-        val ninth = remote.socket(Paths.CAMERA)
-        ninth.sendBinary(RemoteHandshake(pairing, Channel.Camera).hello())
-        ninth.awaitClosed(within = 1.seconds)
+        // The limit is for both paths together; the ninth, a paired remote, is closed before it is read:
+        // no Welcome, no watcher.
+        remote.expectRefused(Paths.CAMERA, RemoteHandshake(pairing, Channel.Camera).hello())
         assertEquals(0, controller.cameraWatchers.count)
+        // The eight keep their places.
+        delay(QUIET)
+        assertEquals(8, server.controlSockets)
+        assertTrue(waiting.first().staysQuiet())
         // One of the eight leaves: there is room for one again.
         waiting.first().close()
         eventually("the first handshake ended") { server.controlSockets == 7 }
