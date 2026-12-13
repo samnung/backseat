@@ -251,7 +251,7 @@ class RemoteViewModel(
     /** Ends everything this run started, a code being tried included. */
     fun stop() {
         val running = job ?: return
-        if (run?.pairingJob != null) codeTries++
+        if (run?.pairingJob != null || run?.paired == true) codeTries++
         job = null
         run = null
         running.cancel()
@@ -284,6 +284,7 @@ class RemoteViewModel(
         }
         run.note = null
         run.pairingJob = run.scope.launch {
+            var madePairing = false
             try {
                 val outcome = try {
                     offer.pair(code)
@@ -296,6 +297,7 @@ class RemoteViewModel(
                     is PairOutcome.Paired -> {
                         pairings.pairing = outcome.pairing // replaces any other; the offer then connects with it
                         run.paired = true
+                        madePairing = true // the entry stays as it is until the connect after it ends
                     }
                     PairOutcome.WrongCode -> run.note = CodeNote.NoMatch
                     PairOutcome.Failed -> run.note = CodeNote.NotFinished
@@ -303,7 +305,7 @@ class RemoteViewModel(
                 }
             } finally {
                 run.pairingJob = null
-                if (run === this@RemoteViewModel.run) codeTries++
+                if (!madePairing && run === this@RemoteViewModel.run) codeTries++
                 publish(run)
             }
         }
@@ -429,7 +431,7 @@ class RemoteViewModel(
             } catch (e: Exception) {
                 false // whatever went wrong, it is one more failed attempt, never the end of retrying
             } finally {
-                run.paired = false
+                clearPaired(run)
                 endOffer(run)
             }
             if (gotState) {
@@ -524,8 +526,15 @@ class RemoteViewModel(
     /** The link a code just made is no longer being opened: "Pairing…" goes. */
     private fun connectEnded(run: Run) {
         if (!run.paired) return
-        run.paired = false
+        clearPaired(run)
         publish(run)
+    }
+
+    /** The one place the "paired, connecting" flag goes: the try that made it is only now finished with. */
+    private fun clearPaired(run: Run) {
+        if (!run.paired) return
+        run.paired = false
+        if (run === this.run) codeTries++
     }
 
     private fun showOffer(run: Run, offer: PairingOffer) {
@@ -604,7 +613,7 @@ class RemoteViewModel(
                         }
                         if (!gotState && slot.transport == Transport.WiFi) {
                             run.fetchedRevision = null // a new Wi-Fi link fetches the library afresh
-                            run.paired = false
+                            clearPaired(run)
                         }
                         gotState = true
                         slot.mismatch = false

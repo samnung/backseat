@@ -491,11 +491,51 @@ class RemoteViewModelPairingTest {
             runCurrent()
             assertEquals(i + 1, h.ui.codeTries, outcome.toString())
         }
-        // A right code counts as well.
+    }
+
+    @Test fun aRightCodeCountsOnlyWhenTheConnectAfterItIsOver() = runTest {
+        val h = harness()
+        h.connector.pairingOpen = true
         h.connector.pairOutcome = PairOutcome.Paired(pairingWith(PLAYER_ID, key = 7))
-        h.connector.pairLatencyMs = 0
+        h.start()
         h.submit()
-        assertEquals(4, h.ui.codeTries)
+        // Paired, the link being opened: still "Pairing…", and the entry has not been told to empty.
+        assertEquals(PairingHint.Pairing, h.ui.pairing)
+        assertEquals(0, h.ui.codeTries)
+        h.link.push(PlayerState(volume = 4))
+        runCurrent()
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
+        assertEquals(1, h.ui.codeTries)
+        // Nothing raises it again as the link goes on or drops.
+        h.link.close()
+        runCurrent()
+        assertEquals(1, h.ui.codeTries)
+    }
+
+    @Test fun aRightCodeWhoseConnectIsRefusedCountsOnceWhenTheEntryShowsAgain() = runTest {
+        val h = harness()
+        h.connector.pairingOpen = true
+        h.connector.pairOutcome = PairOutcome.Paired(pairingWith(PLAYER_ID, key = 7))
+        h.connector.openError = NotPairedException()
+        h.start()
+        h.submit()
+        assertEquals(PairingHint.EnterCode, h.ui.pairing)
+        assertEquals(1, h.ui.codeTries)
+        advanceTimeBy(10_001) // the retry is refused again: no second count
+        assertEquals(1, h.ui.codeTries)
+    }
+
+    @Test fun stoppingWhileTheConnectAfterACodeRunsCountsOnce() = runTest {
+        val h = harness()
+        h.connector.pairingOpen = true
+        h.connector.pairOutcome = PairOutcome.Paired(pairingWith(PLAYER_ID, key = 7))
+        h.connector.openHangs = true
+        h.start()
+        h.submit()
+        assertEquals(0, h.ui.codeTries)
+        h.vm.stop()
+        runCurrent()
+        assertEquals(1, h.ui.codeTries)
     }
 
     @Test fun anIgnoredCodeRaisesTheCounterOnlyWhenNothingIsUnderWay() = runTest {
