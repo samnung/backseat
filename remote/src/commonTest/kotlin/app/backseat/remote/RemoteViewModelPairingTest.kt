@@ -476,6 +476,67 @@ class RemoteViewModelPairingTest {
         assertEquals(listOf(CODE), h.connector.pairCalls.map { it.second })
     }
 
+    @Test fun theCodeTriesCounterRisesOncePerFinishedTry() = runTest {
+        val h = harness()
+        h.connector.pairingOpen = true
+        h.start()
+        assertEquals(0, h.ui.codeTries)
+        for ((i, outcome) in listOf(PairOutcome.WrongCode, PairOutcome.Failed, PairOutcome.Closed).withIndex()) {
+            h.connector.pairOutcome = outcome
+            h.connector.pairLatencyMs = 300
+            h.submit()
+            assertEquals(PairingHint.Pairing, h.ui.pairing)
+            assertEquals(i, h.ui.codeTries, "unchanged while the try is under way")
+            advanceTimeBy(300)
+            runCurrent()
+            assertEquals(i + 1, h.ui.codeTries, outcome.toString())
+        }
+        // A right code counts as well.
+        h.connector.pairOutcome = PairOutcome.Paired(pairingWith(PLAYER_ID, key = 7))
+        h.connector.pairLatencyMs = 0
+        h.submit()
+        assertEquals(4, h.ui.codeTries)
+    }
+
+    @Test fun anIgnoredCodeRaisesTheCounterOnlyWhenNothingIsUnderWay() = runTest {
+        val h = harness()
+        h.connector.pairingOpen = true
+        h.connector.pairLatencyMs = 1_000
+        h.connector.pairOutcome = PairOutcome.WrongCode
+        h.start()
+        // Not six digits: no code at all.
+        h.submit("12345")
+        assertEquals(0, h.ui.codeTries)
+        // A second code while one is tried: the running try owns the entry.
+        h.submit()
+        h.submit("654321")
+        assertEquals(0, h.ui.codeTries)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1, h.ui.codeTries)
+        // Six digits with no offer open: the entry starts again at once.
+        h.connector.pairingOpen = false
+        advanceTimeBy(1_001)
+        assertEquals(PairingHint.PairThisPhone, h.ui.pairing)
+        h.submit()
+        assertEquals(2, h.ui.codeTries)
+    }
+
+    @Test fun stoppingATryRaisesTheCounterAndItSurvivesTheRestart() = runTest {
+        val h = harness()
+        h.connector.pairingOpen = true
+        h.connector.pairHangs = true
+        h.start()
+        h.submit()
+        assertEquals(0, h.ui.codeTries)
+        h.vm.stop()
+        runCurrent()
+        assertEquals(1, h.ui.codeTries)
+        h.start()
+        advanceTimeBy(1_000)
+        assertEquals(1, h.ui.codeTries)
+    }
+
     @Test fun theOfferEndsAfterThreeMissedPingsAndTheSearchStartsOver() = runTest {
         val h = harness()
         h.connector.pairingOpen = true

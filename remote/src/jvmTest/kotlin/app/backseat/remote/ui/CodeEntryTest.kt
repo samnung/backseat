@@ -72,13 +72,23 @@ class CodeEntryTest {
         val codes = mutableListOf<String>()
         var busy by mutableStateOf(false)
         setContent { Box(size) { CodeEntry(null, busy, onCode = { codes += it }) } }
-        tap("123456")
+        tap("123")
         busy = true
         waitForIdle()
         onNodeWithTag("code_headline").assertTextEquals(PAIRING_HEADLINE)
+        tap("4567")
+        onNodeWithTag("key_delete").performClick()
+        places("Code, 3 of 6 digits entered: 1 2 3") // digits and delete alike leave it as it was
+        assertEquals(emptyList(), codes)
+        // With six in, too: the sixth digit already went.
+        busy = false
+        waitForIdle()
+        tap("123456")
+        busy = true
+        waitForIdle()
         tap("7")
         onNodeWithTag("key_delete").performClick()
-        places("Code, 6 of 6 digits entered: 1 2 3 4 5 6") // still filled, as the player is being asked
+        places("Code, 6 of 6 digits entered: 1 2 3 4 5 6")
         assertEquals(listOf("123456"), codes)
     }
 

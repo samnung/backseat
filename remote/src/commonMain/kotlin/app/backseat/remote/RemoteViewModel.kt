@@ -84,6 +84,12 @@ data class RemoteUiState(
     val pairing: PairingHint? = null,
     /** Only with [pairing]: the outcome of the last code tried, until the next one or until there is nothing to pair with. */
     val codeNote: CodeNote? = null,
+    /**
+     * Raised by one each time a six-digit code has been dealt with: every outcome of a try, a try ended by
+     * [RemoteViewModel.stop], and a code that was ignored because no offer is open. The code entry starts
+     * empty with each new value, so it never depends on seeing the state between two tries.
+     */
+    val codeTries: Int = 0,
 )
 
 /**
@@ -152,6 +158,9 @@ class RemoteViewModel(
 
     /** What one start() .. stop() knows; coroutines of an older run hold their own and change nothing. */
     private var run: Run? = null
+
+    /** Counted into [RemoteUiState.codeTries]; kept across runs so the count never goes back. */
+    private var codeTries = 0
 
     /** One link's part: set while its link is being served. */
     private class Slot(val transport: Transport) {
@@ -232,7 +241,7 @@ class RemoteViewModel(
         val runJob = Job(scope.coroutineContext[Job])
         val run = Run(CoroutineScope(scope.coroutineContext + runJob)).also { this.run = it }
         job = runJob
-        _ui.update { RemoteUiState(library = it.library) }
+        _ui.update { RemoteUiState(library = it.library, codeTries = codeTries) }
         run.scope.launch { wifiLoop(run) }
         bluetooth?.let { finder -> run.scope.launch { bluetoothLoop(run, finder) } }
         // A job of its own, beside the control loop: nothing on the camera's path can end or delay that.
@@ -242,6 +251,7 @@ class RemoteViewModel(
     /** Ends everything this run started, a code being tried included. */
     fun stop() {
         val running = job ?: return
+        if (run?.pairingJob != null) codeTries++
         job = null
         run = null
         running.cancel()
@@ -249,7 +259,7 @@ class RemoteViewModel(
         cameraJob = null
         camera.clear()
         _wifi.value = null
-        _ui.update { RemoteUiState(library = it.library) }
+        _ui.update { RemoteUiState(library = it.library, codeTries = codeTries) }
     }
 
     /** Does nothing unless [ConnectionStatus.Connected]; goes over the link in use. */
@@ -265,8 +275,13 @@ class RemoteViewModel(
      */
     fun submitCode(code: String) {
         val run = run ?: return
-        if (!PairingWire.isCode(code) || run.pairingJob != null) return
-        val offer = run.offers().firstOrNull { it.open } ?: return
+        if (!PairingWire.isCode(code) || run.pairingJob != null) return // a try under way owns the entry
+        val offer = run.offers().firstOrNull { it.open }
+        if (offer == null) {
+            codeTries++ // nothing to try it with: the entry must not keep the digits
+            publish(run)
+            return
+        }
         run.note = null
         run.pairingJob = run.scope.launch {
             try {
@@ -288,6 +303,7 @@ class RemoteViewModel(
                 }
             } finally {
                 run.pairingJob = null
+                if (run === this@RemoteViewModel.run) codeTries++
                 publish(run)
             }
         }
@@ -332,9 +348,9 @@ class RemoteViewModel(
         _wifi.value = if (use === run.wifi) CameraTarget(run.wifi.host!!, run.wifi.pairing!!) else null
         _ui.update { old ->
             when {
-                use != null -> RemoteUiState(ConnectionStatus.Connected, use.player, old.library, use.transport)
+                use != null -> RemoteUiState(ConnectionStatus.Connected, use.player, old.library, use.transport, codeTries = codeTries)
                 run.wifiMismatch || run.wifi.mismatch || run.ble.mismatch || run.hint == BluetoothHint.VersionMismatch ->
-                    RemoteUiState(ConnectionStatus.VersionMismatch, null, old.library)
+                    RemoteUiState(ConnectionStatus.VersionMismatch, null, old.library, codeTries = codeTries)
                 else -> {
                     val pairing = pairingHint(run)
                     RemoteUiState(
@@ -342,6 +358,7 @@ class RemoteViewModel(
                         library = old.library,
                         pairing = pairing,
                         codeNote = run.note.takeIf { pairing != null },
+                        codeTries = codeTries,
                     )
                 }
             }

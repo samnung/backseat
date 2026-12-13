@@ -13,6 +13,8 @@ import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.net.ServiceBrowser
 import app.backseat.remote.pairing.MemorySecretStore
 import app.backseat.remote.pairing.PairingStore
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -21,6 +23,33 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
+
+/**
+ * A list the fakes write to from one thread (the code under test) while a test reads it from another:
+ * every change swaps in a new array, so a reader never sees one half done and never gets a
+ * ConcurrentModificationException.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+class RecordList<T> : AbstractMutableList<T>() {
+    private val items = AtomicReference<List<T>>(emptyList())
+
+    private inline fun change(edit: (MutableList<T>) -> Unit) {
+        while (true) {
+            val old = items.load()
+            val next = old.toMutableList().also(edit)
+            if (items.compareAndSet(old, next)) return
+        }
+    }
+
+    override val size: Int get() = items.load().size
+    override fun get(index: Int): T = items.load()[index]
+    override fun add(index: Int, element: T) = change { it.add(index, element) }
+    override fun removeAt(index: Int): T { var gone: T? = null; change { gone = it.removeAt(index) }; @Suppress("UNCHECKED_CAST") return gone as T }
+    override fun set(index: Int, element: T): T { var old: T? = null; change { old = it.set(index, element) }; @Suppress("UNCHECKED_CAST") return old as T }
+    override fun iterator(): MutableIterator<T> = items.load().toMutableList().iterator()
+}
+
+fun <T> recordList() = RecordList<T>()
 
 /** The id the fake players report unless a test says otherwise. */
 const val PLAYER_ID = "00112233445566aa"
@@ -35,7 +64,7 @@ fun pairingStore(pairing: Pairing? = null) = PairingStore(MemorySecretStore()).a
 /** One control link of [host]; its library and thumbnails are what [connector] is set to give. */
 class FakeLink(private val host: String = "", private val connector: FakeConnector? = null) : Link {
     private val incoming = Channel<Reply>(Channel.UNLIMITED)
-    val sent = mutableListOf<Command>()
+    val sent = recordList<Command>()
 
     /** True while someone collects [messages]; false once the collector went away or the link ended. */
     var collecting = false
@@ -97,7 +126,7 @@ class FakeConnector : Connector {
 
     /** Set to make every ping hang until cancelled. */
     var pingsHang = false
-    val pinged = mutableListOf<String>()
+    val pinged = recordList<String>()
 
     /** Set to make [open] throw. */
     var openError: Exception? = null
@@ -113,13 +142,13 @@ class FakeConnector : Connector {
 
     /** Set to make [ping] throw, which a real connector never does. */
     var pingError: Exception? = null
-    val opened = mutableListOf<String>()
+    val opened = recordList<String>()
 
     /** Each [open]: the host, the pairing it was given, and the id that host reported at that moment. */
     class Open(val host: String, val pairing: Pairing, val hostPlayer: String)
-    val opens = mutableListOf<Open>()
-    val links = mutableListOf<FakeLink>()
-    val openTimes = mutableListOf<Long>()
+    val opens = recordList<Open>()
+    val links = recordList<FakeLink>()
+    val openTimes = recordList<Long>()
     var clock: () -> Long = { 0L }
 
     var libraryResult: LibraryResponse? = null
@@ -127,11 +156,11 @@ class FakeConnector : Connector {
     var libraryCalls = 0
     var thumbResult: ByteArray? = null
     var thumbDelayMs = 0L
-    val thumbCalls = mutableListOf<Pair<String, String>>()
+    val thumbCalls = recordList<Pair<String, String>>()
 
     /** Each [pair]: the host and the code. */
-    val pairCalls = mutableListOf<Pair<String, String>>()
-    val pairNames = mutableListOf<String>()
+    val pairCalls = recordList<Pair<String, String>>()
+    val pairNames = recordList<String>()
     var pairOutcome: PairOutcome = PairOutcome.Failed
     var pairLatencyMs = 0L
 
@@ -190,10 +219,10 @@ class FakeConnector : Connector {
     }
 
     /** One per collection of [camera], in order. */
-    val cameras = mutableListOf<FakeCamera>()
-    val cameraHosts = mutableListOf<String>()
-    val cameraPairings = mutableListOf<Pairing>()
-    val cameraOpenTimes = mutableListOf<Long>()
+    val cameras = recordList<FakeCamera>()
+    val cameraHosts = recordList<String>()
+    val cameraPairings = recordList<Pairing>()
+    val cameraOpenTimes = recordList<Long>()
 
     /** Set to make the next collections of [camera] throw, as a socket that cannot be opened does. */
     var cameraError: Exception? = null
@@ -255,7 +284,7 @@ class FakeServiceBrowser(
 ) : ServiceBrowser {
     enum class End { Complete, Hang, Throw }
 
-    val collectedAt = mutableListOf<Long>()
+    val collectedAt = recordList<Long>()
     var collecting = false
         private set
     var cancellations = 0

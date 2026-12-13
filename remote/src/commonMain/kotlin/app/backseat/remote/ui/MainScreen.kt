@@ -56,6 +56,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -154,20 +155,27 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
 @Composable private fun titleStyle() = textStyle(21f, FontWeight.Bold)
 @Composable private fun timeStyle() = textStyle(16f, FontWeight.Medium, colors.muted)
 @Composable private fun cardLabelStyle() = textStyle(16f, FontWeight.SemiBold)
-@Composable internal fun headlineStyle() = textStyle(24f, FontWeight.Bold, align = TextAlign.Center)
-@Composable internal fun detailStyle() = textStyle(17f, FontWeight.Medium, colors.muted, TextAlign.Center)
+@Composable private fun headlineStyle() = textStyle(24f, FontWeight.Bold, align = TextAlign.Center)
+@Composable private fun detailStyle() = textStyle(17f, FontWeight.Medium, colors.muted, TextAlign.Center)
 
 /**
  * Height of [text] laid out in [width] (unbounded without), in this platform's font and text size, so
  * the layout arithmetic counts what the text really needs and nothing can be clipped.
  */
 @Composable
-internal fun rememberTextHeight(text: String, style: TextStyle, width: Dp? = null, maxLines: Int = Int.MAX_VALUE): Dp {
+internal fun rememberTextHeight(
+    text: String,
+    style: TextStyle,
+    width: Dp? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    atNormalFontScale: Boolean = false,
+): Dp {
     val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
+    val system = LocalDensity.current
+    val density = if (atNormalFontScale) Density(system.density, 1f) else system
     return remember(text, style, width, maxLines, density, measurer) {
         val constraints = if (width == null) Constraints() else Constraints(maxWidth = with(density) { width.roundToPx() }.coerceAtLeast(1))
-        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints)
+        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints, density = density)
         with(density) { laidOut.size.height.toDp() }
     }
 }
@@ -248,7 +256,10 @@ fun MainScreen(
         if (codeEntry) {
             Column(Modifier.fillMaxSize().padding(horizontal = H_PAD, vertical = V_PAD), verticalArrangement = Arrangement.spacedBy(GAP)) {
                 header()
-                CodeEntry(ui.codeNote, busy = ui.pairing == PairingHint.Pairing, onCode = onCode, modifier = Modifier.weight(1f).fillMaxWidth())
+                // Every finished try is a new entry: empty, whatever states were or were not seen in between.
+                key(ui.codeTries) {
+                    CodeEntry(ui.codeNote, busy = ui.pairing == PairingHint.Pairing, onCode = onCode, modifier = Modifier.weight(1f).fillMaxWidth())
+                }
             }
         } else if (landscape) {
             // Picture, title and Videos on the left; the control rows have a column of their own on the

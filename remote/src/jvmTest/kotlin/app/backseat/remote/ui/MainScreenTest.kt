@@ -121,14 +121,52 @@ class MainScreenTest {
 
     @Test fun theCodeEntryFitsEveryIphoneSize() = runComposeUiTest {
         for ((w, h) in listOf(393 to 759, 734 to 372, 375 to 647, 667 to 375, 320 to 568)) {
-            val ui = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.EnterCode, codeNote = CodeNote.NotFinished)
-            setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
-            val root = onNodeWithTag("root").getBoundsInRoot()
-            for (tag in listOf("code_places") + "0123456789".map { "key_$it" } + "key_delete") {
-                val b = onNodeWithTag(tag).getBoundsInRoot()
-                assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at ${w}x$h")
+            for (note in listOf(null, CodeNote.NoMatch, CodeNote.NotFinished)) {
+                val ui = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.EnterCode, codeNote = note)
+                setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
+                val root = onNodeWithTag("root").getBoundsInRoot()
+                val tags = listOf("code_headline", "code_places") + "0123456789".map { "key_$it" } + "key_delete" +
+                    if (note != null) listOf("code_note_headline", "code_note_detail") else emptyList()
+                for (tag in tags) {
+                    val b = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+                    assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at ${w}x$h $note")
+                }
+                // Both lines of the note are in view, not scrolled out of their area, and end above the pad.
+                if (note != null) {
+                    onNodeWithTag("code_note_headline", useUnmergedTree = true).assertIsDisplayed()
+                    onNodeWithTag("code_note_detail", useUnmergedTree = true).assertIsDisplayed()
+                    if (h > w) {
+                        val pad = onNodeWithTag("key_1").getBoundsInRoot()
+                        val detail = onNodeWithTag("code_note_detail", useUnmergedTree = true).getBoundsInRoot()
+                        assertTrue(detail.bottom <= pad.top, "the note runs into the pad at ${w}x$h $note")
+                    }
+                }
+                for (key in "0123456789".map { "key_$it" } + "key_delete") onNodeWithTag(key).assertHeightIsAtLeast(BUTTON_MIN_HEIGHT)
             }
         }
+    }
+
+    @Test fun everyFinishedTryEmptiesThePlacesEvenIfBusyNeverFlipped() = runComposeUiTest {
+        fun state(pairing: PairingHint, tries: Int, note: CodeNote? = null) =
+            RemoteUiState(ConnectionStatus.NotConnected, pairing = pairing, codeNote = note, codeTries = tries)
+        var ui by mutableStateOf(state(PairingHint.EnterCode, 0))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        for (d in "481926") onNodeWithTag("key_$d").performClick()
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 6 of 6 digits entered: 4 8 1 9 2 6")
+        // Being tried: the same count, busy: the places stay filled.
+        ui = state(PairingHint.Pairing, 0)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 6 of 6 digits entered: 4 8 1 9 2 6")
+        // The outcome: a new count.
+        ui = state(PairingHint.EnterCode, 1, CodeNote.NoMatch)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 0 of 6 digits entered")
+        for (d in "111111") onNodeWithTag("key_$d").performClick()
+        // The conflated case: busy never seen true, the note the same, only the count is new.
+        ui = state(PairingHint.EnterCode, 2, CodeNote.NoMatch)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 0 of 6 digits entered")
+        // The same count and another note: nothing typed is lost.
+        for (d in "12") onNodeWithTag("key_$d").performClick()
+        ui = state(PairingHint.EnterCode, 2, CodeNote.NotFinished)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 2 of 6 digits entered: 1 2")
     }
 
     @Test fun overBluetoothEveryKeyWorksButThereIsNoPicture() = runComposeUiTest {

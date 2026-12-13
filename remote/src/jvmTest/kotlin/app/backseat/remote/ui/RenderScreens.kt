@@ -131,6 +131,7 @@ class RenderScreens {
         render("main-pair-this-phone-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
         render("main-pair-this-phone-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
         render("main-enter-code-light-320x568", 320, 568) { BackseatTheme(false) { MainScreen(noMatch, null, {}, {}) } }
+        render("main-enter-code-dark-320x568", 320, 568) { BackseatTheme(true) { MainScreen(enter.copy(codeNote = CodeNote.NotFinished), null, {}, {}) } }
         render("main-enter-code-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(noMatch, null, {}, {}) } }
         render("videos-bluetooth-light", 393, 759) {
             BackseatTheme(false) { VideosScreen(videosState().copy(transport = Transport.Bluetooth), { null }, {}, {}) }
