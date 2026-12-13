@@ -24,6 +24,9 @@ import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIViewController
 
+/** How this remote introduces itself when it pairs. */
+private const val REMOTE_NAME = "iPhone"
+
 /**
  * One view model for the life of this view controller, confined to the main thread. It runs only
  * while the app is active: every time the app comes to the front it connects afresh, over Wi-Fi and
@@ -37,14 +40,16 @@ fun MainViewController(secrets: SecretStore): UIViewController {
     val browser = if (override.isNullOrBlank()) BonjourBrowser() else NoServiceBrowser // the override is the only host
     val discovery = Discovery(connector, discoveryHosts(override), browser)
     val store = UserDefaultsHostStore()
+    // One pairing for both links: a code entered over either is used by both.
+    val pairings = PairingStore(secrets)
     // The central manager itself is created when the view model first starts (that is when iOS asks
     // for Bluetooth, once). With the host override (the simulator against an emulator) there is none.
     val bluetooth = if (override.isNullOrBlank()) {
-        BluetoothFinder(CoreBluetoothCentral(), store, log = { iosLog("backseat: $it") })
+        BluetoothFinder(CoreBluetoothCentral(), pairings, REMOTE_NAME, log = { iosLog("backseat: $it") })
     } else {
         null
     }
-    val vm = RemoteViewModel(connector, discovery, store, PairingStore(secrets), name = "iPhone", scope, bluetooth = bluetooth)
+    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth)
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 

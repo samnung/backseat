@@ -2,10 +2,23 @@ package app.backseat.remote.ble
 
 import app.backseat.protocol.BLE_LINK_VERSION
 import app.backseat.protocol.BleInfo
+import app.backseat.protocol.Command
 import app.backseat.protocol.PROTOCOL_VERSION
-import app.backseat.remote.FakeHostStore
+import app.backseat.protocol.PlayerState
+import app.backseat.protocol.Reply
+import app.backseat.protocol.Request
+import app.backseat.protocol.secure.Pairing
+import app.backseat.remote.OTHER_PLAYER_ID
+import app.backseat.remote.PLAYER_ID
+import app.backseat.remote.net.PairOutcome
+import app.backseat.remote.pairing.PairingOffer
+import app.backseat.remote.pairing.PairingStore
+import app.backseat.remote.pairingStore
+import app.backseat.remote.pairingWith
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -13,187 +26,366 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-private const val PLAYER = "player-1"
+private const val MINE = "peripheral-mine"
+private const val STRANGER = "peripheral-stranger"
+private const val CODE = "123456"
 
 class BluetoothFinderTest {
-    private class Rig(scope: TestScope, paired: String? = null) {
+    private class Rig(scope: TestScope, stored: Pairing?) {
         val central = FakeBleCentral()
-        val store = FakeHostStore(pairedPlayer = paired)
-        val finder = BluetoothFinder(central, store)
+        val pairings: PairingStore = pairingStore(stored)
+        val finder = BluetoothFinder(central, pairings, "Test phone")
         val hints = mutableListOf<BluetoothHint?>()
-        val link: Deferred<BluetoothLink> = scope.backgroundScope.async { finder.open { hints += it } }
-        val player get() = central.players.getValue(PLAYER)
-    }
+        val offers = mutableListOf<PairingOffer?>()
+        val handle: Deferred<BluetoothLinkHandle> =
+            scope.backgroundScope.async { finder.open(onHint = { hints += it }, onOffer = { offers += it }) }
 
-    private fun TestScope.rig(paired: String? = null, pairing: Boolean = false, inReach: Boolean = true): Rig {
-        val rig = Rig(this, paired)
-        rig.central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = pairing, player = "00112233445566ff") }, inReach)
-        return rig
-    }
+        fun player(id: String = MINE) = central.players.getValue(id)
 
-    @Test fun startsTheCentralAndWaitsQuietlyWhileTheRadioIsNotOn() = runTest {
-        for (radio in listOf(BleRadio.Unknown, BleRadio.Off, BleRadio.Unauthorized, BleRadio.Unsupported)) {
-            val r = Rig(this)
-            r.central.radio.value = radio
-            r.central.add(FakePlayer(PLAYER).apply { info = BleInfo(pairing = true, player = "00112233445566ff") })
-            advanceTimeBy(30_000)
-            assertEquals(1, r.central.starts)
-            assertEquals(0, r.central.scans, "$radio")
-            assertTrue(r.hints.isEmpty(), "$radio: ${r.hints}")
-            r.central.radio.value = BleRadio.On
-            advanceTimeBy(1_000)
-            assertEquals(1, r.central.scans)
-            r.link.cancel()
+        /** The offer shown now, if any. */
+        val offer: PairingOffer? get() = offers.lastOrNull()
+
+        /** Tries [code] with the offer shown, keeping a pairing it makes at once, as the view model does. */
+        fun pair(scope: TestScope, code: String = CODE, offer: PairingOffer = this.offer!!): Deferred<PairOutcome> =
+            scope.async { offer.pair(code).also { if (it is PairOutcome.Paired) pairings.pairing = it.pairing } }
+
+        /** No Hello ever went to a player whose id is not the stored pairing's. */
+        fun assertNoHelloToAnotherPlayer() {
+            for (player in central.players.values) {
+                val mine = player.playerId == pairings.pairing?.playerId
+                assertTrue(mine || player.hellos.isEmpty(), "a Hello to ${player.id}: ${player.hellos}")
+            }
+        }
+
+        /** The remote's order, as the player needs it: never a write before the subscription. */
+        fun assertSubscribedBeforeWriting() {
+            assertTrue(central.players.values.all { it.writesBeforeSubscription == 0 }, "a write before the subscription")
+            assertFalse(central.overlapped, "two GATT operations at once")
         }
     }
 
-    @Test fun aPlayerThisPhoneNeverPairedWithAndPairingClosedOnlyGetsItsInfoRead() = runTest {
-        val r = rig()
-        advanceTimeBy(30_000)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.PairThisPhone), r.hints)
-        assertEquals(0, r.player.subscribes) // never anything that could bring up a pairing prompt
-        assertEquals(0, r.central.connection.written.size)
-        assertTrue(r.player.reads >= 25, "the info is watched: ${r.player.reads} reads")
-        assertEquals(1, r.central.connects.size) // on one connection
-        assertFalse(r.link.isCompleted)
+    /** A rig with [stored] and, in reach, this remote's player: [knows] whether it knows the stored pairing. */
+    private fun TestScope.rig(
+        stored: Pairing? = pairingWith(PLAYER_ID),
+        pairing: Boolean = false,
+        knows: Boolean = true,
+        inReach: Boolean = true,
+    ): Rig {
+        val rig = Rig(this, stored)
+        val player = FakePlayer(MINE, PLAYER_ID).apply {
+            info = BleInfo(pairing = pairing, player = PLAYER_ID)
+            if (knows && stored != null) knows(stored)
+        }
+        rig.central.add(player, inReach)
+        return rig
     }
 
-    @Test fun pairingModeOpeningPairsAndTheLinkIsRemembered() = runTest {
-        val r = rig()
-        advanceTimeBy(5_000)
-        r.player.info = BleInfo(pairing = true, player = "00112233445566ff")
-        advanceTimeBy(1_100)
-        runCurrent()
-        assertTrue(r.link.isCompleted)
-        assertEquals(PLAYER, r.link.await().peripheral)
-        assertEquals(listOf(BluetoothHint.PairThisPhone, BluetoothHint.Pairing, null), r.hints)
-        assertEquals(PLAYER, r.store.pairedPlayer)
-        assertTrue(r.central.connection.subscribed)
-        assertFalse(r.central.connection.disconnected)
+    private fun TestScope.stranger(rig: Rig, pairing: Boolean = false, first: Boolean = true): FakePlayer {
+        val other = FakePlayer(STRANGER, OTHER_PLAYER_ID).apply { info = BleInfo(pairing = pairing, player = OTHER_PLAYER_ID) }
+        rig.central.players[STRANGER] = other
+        rig.central.visible.value = if (first) listOf(STRANGER) + rig.central.visible.value else rig.central.visible.value + STRANGER
+        return other
     }
 
-    @Test fun aPairedPlayerIsSubscribedAtOnceWithNothingShown() = runTest {
-        val r = rig(paired = PLAYER)
-        advanceTimeBy(100)
-        assertTrue(r.link.isCompleted)
+    @Test fun aPairedPlayerGivesALinkWithoutAnyHint() = runTest {
+        val r = rig()
+        advanceTimeBy(200)
+        assertTrue(r.handle.isCompleted)
         assertTrue(r.hints.isEmpty(), "${r.hints}")
-        assertEquals(1, r.player.reads) // the info is still read first: the versions
+        assertTrue(r.offers.isEmpty(), "${r.offers}")
+        assertEquals(1, r.player().reads) // the info is still read first: the versions and the id
+        assertEquals(listOf("0123456789abcdef"), r.player().hellos)
+        r.assertSubscribedBeforeWriting()
+        // The link is a session on that connection: states come in, commands go out.
+        val link = r.handle.await().link
+        val states = Channel<PlayerState>(Channel.UNLIMITED)
+        backgroundScope.launch { link.messages.collect { if (it is Reply.State) states.send(it.state) } }
+        runCurrent()
+        assertEquals(PlayerState(), states.receive()) // the player's first state, at once
+        r.player().connection.state(PlayerState(volume = 9))
+        assertEquals(9, states.receive().volume)
+        link.send(Command.Play)
+        runCurrent()
+        assertEquals(listOf<Request>(Request.Cmd(Command.Play)), r.player().connection.requests)
+        assertEquals(1, r.central.connects.size)
     }
 
-    @Test fun pairingShowsPairingWhileThePromptIsUp() = runTest {
-        val r = rig(pairing = true)
-        r.player.subscribeHangs = true
-        advanceTimeBy(30_000)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.Pairing), r.hints)
-        assertNull(r.store.pairedPlayer)
-        // Nobody answers the prompt: after a minute the attempt is given up and started over.
-        advanceTimeBy(31_000)
-        assertEquals(listOf(BluetoothHint.Pairing, null), r.hints)
-        assertTrue(r.central.connection.disconnected)
+    @Test fun anUnpairedPlayerOffersClosedThenOpenAsItsInfoChanges() = runTest {
+        val r = rig(stored = null)
+        advanceTimeBy(100)
+        assertEquals(1, r.offers.size)
+        assertFalse(r.offer!!.open)
+        assertTrue(r.hints.isEmpty())
+        advanceTimeBy(5_000)
+        assertEquals(1, r.offers.size) // the same, as long as nothing changes
+        assertTrue(r.player().reads >= 5, "the info is watched every second: ${r.player().reads}")
+        r.player().info = BleInfo(pairing = true, player = PLAYER_ID)
+        advanceTimeBy(1_100)
+        assertEquals(2, r.offers.size)
+        assertTrue(r.offer!!.open)
+        r.player().info = BleInfo(pairing = false, player = PLAYER_ID)
+        advanceTimeBy(1_100)
+        assertFalse(r.offer!!.open)
+        assertTrue(r.player().hellos.isEmpty())
+        assertEquals(1, r.central.connects.size) // all on one connection
+        assertFalse(r.handle.isCompleted)
+        r.assertSubscribedBeforeWriting()
     }
 
-    @Test fun anotherVersionIsAMismatchAndIsNeverSubscribedTo() = runTest {
+    @Test fun pairingThroughTheOfferThenTheSameConnectionBecomesTheLink() = runTest {
+        val r = rig(stored = null, pairing = true)
+        advanceTimeBy(1_025) // an info read is under way: the exchange waits for it, never runs beside it
+        val offer = assertNotNull(r.offer)
+        assertTrue(offer.open)
+        val outcome = r.pair(this, offer = offer)
+        advanceTimeBy(2_000)
+        val paired = assertIs<PairOutcome.Paired>(outcome.await())
+        assertEquals("Test phone", r.player().names[paired.pairing.remoteId])
+        assertEquals(PLAYER_ID, paired.pairing.playerId)
+        // Then the handshake, on the same connection: nothing left to offer, a link.
+        assertTrue(r.handle.isCompleted)
+        assertEquals(listOf(offer, null), r.offers)
+        assertEquals(1, r.central.connects.size)
+        assertEquals(listOf(paired.pairing.remoteId), r.player().hellos)
+        assertTrue(r.player().connection.inSession)
+        r.assertSubscribedBeforeWriting()
+    }
+
+    @Test fun aWrongCodeLeavesTheOfferInPlace() = runTest {
+        val r = rig(stored = null, pairing = true)
+        advanceTimeBy(100)
+        val offer = assertNotNull(r.offer)
+        val outcome = r.pair(this, "654321")
+        advanceTimeBy(2_000)
+        assertEquals(PairOutcome.WrongCode, outcome.await())
+        assertSame(offer, r.offer)
+        assertEquals(1, r.offers.size)
+        assertTrue(r.player().remotes.isEmpty())
+        assertTrue(r.player().hellos.isEmpty())
+        // The same offer takes the right code next.
+        val again = r.pair(this, offer = offer)
+        advanceTimeBy(2_000)
+        assertIs<PairOutcome.Paired>(again.await())
+        assertTrue(r.handle.isCompleted)
+        r.assertSubscribedBeforeWriting()
+    }
+
+    @Test fun aPairingRefusedWhileClosedLeavesTheOfferAsItIs() = runTest {
+        val r = rig(stored = null, pairing = true)
+        advanceTimeBy(100)
+        val offer = assertNotNull(r.offer)
+        r.player().info = BleInfo(pairing = false, player = PLAYER_ID) // closed before the info says so
+        val outcome = r.pair(this)
+        advanceTimeBy(500)
+        assertEquals(PairOutcome.Closed, outcome.await())
+        advanceTimeBy(1_000)
+        assertFalse(r.offer!!.open) // and the next read says so
+        assertFalse(r.handle.isCompleted)
+    }
+
+    @Test fun aPlayerThatSaysNotPairedIsOfferedAndTheStoredPairingIsKeptAndTriedAgain() = runTest {
+        val stored = pairingWith(PLAYER_ID)
+        val r = rig(stored = stored, knows = false)
+        advanceTimeBy(200)
+        assertEquals(1, r.player().hellos.size)
+        assertFalse(r.offer!!.open) // as unpaired: Pair this phone
+        assertSame(stored, r.pairings.pairing) // kept: the answer is not authenticated
+        assertFalse(r.handle.isCompleted)
+        // Tried again every 10 s, on the same connection, and the offer stays meanwhile.
+        advanceTimeBy(9_000)
+        assertEquals(1, r.player().hellos.size)
+        advanceTimeBy(2_000)
+        assertEquals(2, r.player().hellos.size)
+        assertEquals(1, r.offers.size)
+        assertEquals(1, r.central.connects.size)
+        // The player knows it again (a backup came back, say): the next try is a link, with the same pairing.
+        r.player().knows(stored)
+        advanceTimeBy(11_000)
+        assertTrue(r.handle.isCompleted)
+        assertEquals(3, r.player().hellos.size)
+        assertNull(r.offer)
+        assertSame(stored, r.pairings.pairing)
+    }
+
+    @Test fun aNewPairingAfterNotPairedIsTriedAtOnce() = runTest {
+        val r = rig(knows = false, pairing = true)
+        advanceTimeBy(200)
+        val offer = assertNotNull(r.offer)
+        assertTrue(offer.open)
+        val outcome = r.pair(this)
+        advanceTimeBy(1_000) // not after the 10 s of the refused one
+        assertIs<PairOutcome.Paired>(outcome.await())
+        assertTrue(r.handle.isCompleted)
+        assertEquals(2, r.player().hellos.size)
+    }
+
+    @Test fun anotherPlayerIsSkippedForMine() = runTest {
+        val r = rig()
+        stranger(r, first = true)
+        advanceTimeBy(300)
+        assertEquals(listOf(STRANGER, MINE), r.central.connects) // read, found to be another, left at once
+        assertTrue(r.central.connections.first().disconnected)
+        assertTrue(r.handle.isCompleted)
+        assertTrue(r.offers.all { it == null }, "the other player was offered: ${r.offers}")
+        r.assertNoHelloToAnotherPlayer()
+        assertEquals(0, r.player(STRANGER).subscribes)
+    }
+
+    @Test fun anotherPlayerIsRememberedForAMinute() = runTest {
+        val r = rig(inReach = false)
+        stranger(r)
+        advanceTimeBy(3_000)
+        assertEquals(listOf(STRANGER, STRANGER), r.central.connects) // found to be another, then stayed with
+        // Its connection drops within the minute: it is still known to be another, so straight back to it.
+        r.player(STRANGER).connection.drop()
+        advanceTimeBy(5_000)
+        assertEquals(3, r.central.connects.size)
+        assertNotNull(r.offer)
+        // After the minute it is read again first, found to be another again, and stayed with again.
+        advanceTimeBy(60_000)
+        r.player(STRANGER).connection.drop()
+        advanceTimeBy(5_000)
+        assertEquals(5, r.central.connects.size)
+        assertNotNull(r.offer)
+        r.assertNoHelloToAnotherPlayer()
+    }
+
+    @Test fun onlyAnotherPlayerInReachIsOffered() = runTest {
+        val stored = pairingWith(PLAYER_ID)
+        val r = rig(stored = stored, inReach = false)
+        stranger(r, pairing = true)
+        advanceTimeBy(3_000)
+        // Found to be another, left, nothing else seen within a second: back to it, to stay.
+        assertEquals(listOf(STRANGER, STRANGER), r.central.connects)
+        assertTrue(r.offer!!.open)
+        advanceTimeBy(120_000)
+        assertEquals(2, r.central.connects.size)
+        assertSame(stored, r.pairings.pairing)
+        assertTrue(r.player(STRANGER).hellos.isEmpty())
+        // A code pairs with it: it is this phone's player from then on.
+        val outcome = r.pair(this)
+        advanceTimeBy(1_000)
+        assertIs<PairOutcome.Paired>(outcome.await())
+        assertTrue(r.handle.isCompleted)
+        assertEquals(1, r.player(STRANGER).hellos.size)
+        r.assertSubscribedBeforeWriting()
+    }
+
+    @Test fun myPlayerTurningUpLaterWinsOverTheOneOffered() = runTest {
+        val r = rig(inReach = false)
+        stranger(r)
+        advanceTimeBy(3_000)
+        assertNotNull(r.offer)
+        r.central.visible.value = r.central.visible.value + MINE
+        advanceTimeBy(1_500)
+        assertTrue(r.handle.isCompleted)
+        assertEquals(MINE, r.central.connects.last())
+        assertNull(r.offers.last())
+        r.assertNoHelloToAnotherPlayer()
+    }
+
+    @Test fun noHelloGoesToAPlayerWithAnotherId() = runTest {
+        // Mine is not in reach; the other one is, with pairing mode open, for long enough to be tried again and again.
+        val r = rig(inReach = false)
+        val other = stranger(r, pairing = true)
+        advanceTimeBy(200_000)
+        r.assertNoHelloToAnotherPlayer()
+        assertTrue(other.connections.size >= 2)
+        // A pairing for the one it is offering is stored meanwhile through the other link... for another player.
+        r.pairings.pairing = pairingWith(PLAYER_ID, key = 9)
+        advanceTimeBy(60_000)
+        r.assertNoHelloToAnotherPlayer()
+        // And a player whose info changes its id under the same identifier is read again before any Hello.
+        val shifty = FakePlayer(MINE, OTHER_PLAYER_ID).apply { info = BleInfo(pairing = true, player = OTHER_PLAYER_ID) }
+        r.central.add(shifty)
+        advanceTimeBy(60_000)
+        r.assertNoHelloToAnotherPlayer()
+        assertFalse(r.handle.isCompleted)
+    }
+
+    @Test fun anotherLinkVersionIsAMismatch() = runTest {
         val infos = listOf(
-            BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = true, player = "00112233445566ff"),
-            BleInfo(link = BLE_LINK_VERSION + 1, pairing = true, player = "00112233445566ff"),
+            BleInfo(link = BLE_LINK_VERSION + 1, pairing = true, player = PLAYER_ID),
+            BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = true, player = PLAYER_ID),
         )
         for (info in infos) {
-            val r = rig(paired = PLAYER)
-            r.player.info = info
+            val r = rig()
+            r.player().info = info
             advanceTimeBy(20_000)
             assertEquals(listOf<BluetoothHint?>(BluetoothHint.VersionMismatch), r.hints, "$info")
-            assertEquals(0, r.player.subscribes)
-            assertTrue(r.player.reads in 4..5, "watched every 5 s: ${r.player.reads}")
-            r.link.cancel()
+            assertTrue(r.offers.isEmpty())
+            assertEquals(0, r.player().subscribes)
+            assertTrue(r.player().reads in 4..5, "watched every 5 s: ${r.player().reads}")
+            r.handle.cancel()
         }
     }
 
     @Test fun infoThisRemoteCannotReadIsAMismatchToo() = runTest {
-        val r = rig(paired = PLAYER)
-        r.player.infoBytes = """{"link":2,"something":"else"}""".encodeToByteArray()
+        val r = rig()
+        r.player().infoBytes = """{"link":2,"something":"else"}""".encodeToByteArray()
         advanceTimeBy(1_000)
         assertEquals(listOf<BluetoothHint?>(BluetoothHint.VersionMismatch), r.hints)
-        assertEquals(0, r.player.subscribes)
+        assertEquals(0, r.player().subscribes)
     }
 
-    @Test fun refusalsJustAfterPairingAreTriedAgainASecondApart() = runTest {
-        val r = rig(pairing = true)
-        r.player.subscribeOutcomes += listOf(BleFailure.NotAuthorized, BleFailure.NotAuthorized)
-        advanceTimeBy(1_500)
-        assertEquals(2, r.player.subscribes)
-        assertFalse(r.link.isCompleted)
-        advanceTimeBy(1_000)
-        assertTrue(r.link.isCompleted)
-        assertEquals(PLAYER, r.store.pairedPlayer)
-        assertEquals(listOf(BluetoothHint.Pairing, null), r.hints)
+    @Test fun nothingIsShownWhileTheRadioIsOff() = runTest {
+        for (radio in listOf(BleRadio.Unknown, BleRadio.Off, BleRadio.Unauthorized, BleRadio.Unsupported)) {
+            val r = rig(stored = null, pairing = true)
+            r.central.radio.value = radio
+            advanceTimeBy(30_000)
+            assertEquals(1, r.central.starts)
+            assertEquals(0, r.central.scans, "$radio")
+            assertTrue(r.hints.isEmpty(), "$radio: ${r.hints}")
+            assertTrue(r.offers.isEmpty(), "$radio: ${r.offers}")
+            r.central.radio.value = BleRadio.On
+            advanceTimeBy(1_000)
+            assertEquals(1, r.central.scans)
+            assertTrue(r.offer!!.open)
+            // Off again: the connection goes, and its offer with it.
+            r.central.radio.value = radio
+            r.player().connection.drop()
+            advanceTimeBy(30_000)
+            assertNull(r.offer)
+            assertEquals(1, r.central.connects.size)
+            r.handle.cancel()
+        }
     }
 
-    @Test fun refusalsThatGoOnWhilePairingIsOpenStopAfterAFewTries() = runTest {
-        val r = rig(pairing = true)
-        repeat(20) { r.player.subscribeOutcomes += BleFailure.NotAuthorized }
-        advanceTimeBy(6_000)
-        assertEquals(5, r.player.subscribes)
-        assertEquals(BluetoothHint.PairThisPhone, r.hints.last())
-        advanceTimeBy(7_000) // a pause of 10 s from the fifth refusal (at about 4 s) before asking again
-        assertEquals(5, r.player.subscribes)
-        advanceTimeBy(2_000)
-        assertEquals(6, r.player.subscribes)
-    }
-
-    @Test fun aPairedPhoneThePlayerForgotIsForgottenHereToo() = runTest {
-        val r = rig(paired = PLAYER)
-        r.player.subscribeOutcomes += BleFailure.NotAuthorized
-        advanceTimeBy(10_000)
-        assertNull(r.store.pairedPlayer)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.PairThisPhone), r.hints)
-        assertEquals(1, r.player.subscribes) // and nothing more until pairing mode opens
-        r.player.info = BleInfo(pairing = true, player = "00112233445566ff")
-        advanceTimeBy(1_100)
-        assertTrue(r.link.isCompleted)
-        assertEquals(PLAYER, r.store.pairedPlayer)
-    }
-
-    @Test fun aDeclinedPairingIsNotAskedForAgainStraightAway() = runTest {
-        val r = rig(pairing = true)
-        r.player.subscribeOutcomes += BleFailure.NotPaired
+    @Test fun theOfferGoesWhenTheConnectionEnds() = runTest {
+        val r = rig(stored = null)
         advanceTimeBy(100)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.Pairing, BluetoothHint.PairThisPhone), r.hints)
-        advanceTimeBy(9_800)
-        assertEquals(1, r.player.subscribes)
-        advanceTimeBy(300)
-        assertEquals(2, r.player.subscribes)
-        assertTrue(r.link.isCompleted)
+        assertNotNull(r.offer)
+        r.player().connection.drop()
+        advanceTimeBy(1_100) // the next read fails
+        assertNull(r.offer)
+        advanceTimeBy(2_100)
+        assertEquals(2, r.central.connects.size)
+        assertNotNull(r.offer)
     }
 
-    @Test fun aBondThePlayerRemovedForgetsThePairedPlayer() = runTest {
-        val r = rig(paired = PLAYER)
-        r.player.subscribeOutcomes += BleFailure.NotPaired
-        advanceTimeBy(30_000)
-        assertNull(r.store.pairedPlayer)
-        assertEquals(1, r.player.subscribes)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.PairThisPhone), r.hints)
-    }
-
-    @Test fun thePairedPlayerIsPreferredWhenAnotherIsSeenFirst() = runTest {
-        val r = Rig(this, paired = PLAYER)
-        r.central.add(FakePlayer("stranger"))
-        r.central.add(FakePlayer(PLAYER))
+    @Test fun theEndOfAConnectionIsToldEvenWithNoOfferShown() = runTest {
+        // Whoever waits for this connection (a view model after a code paired) learns that it is gone.
+        val r = rig(knows = true)
+        r.player().readFails = true
         advanceTimeBy(100)
-        assertEquals(listOf(PLAYER), r.central.connects)
-        assertTrue(r.link.isCompleted)
+        assertEquals(listOf<PairingOffer?>(null), r.offers)
     }
 
-    @Test fun anotherPlayerIsUsedWhenThePairedOneIsNotInReach() = runTest {
-        val r = Rig(this, paired = "gone")
-        r.central.add(FakePlayer(PLAYER))
-        advanceTimeBy(999)
-        assertTrue(r.central.connects.isEmpty())
-        advanceTimeBy(100)
-        assertEquals(listOf(PLAYER), r.central.connects)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.PairThisPhone), r.hints)
+    @Test fun aHandshakeThatFailsEndsTheConnection() = runTest {
+        val r = rig()
+        r.player().writeHangs = true
+        advanceTimeBy(5_100) // no Welcome in time
+        assertTrue(r.central.connections.first().disconnected)
+        r.player().writeHangs = false
+        advanceTimeBy(2_100)
+        assertTrue(r.handle.isCompleted)
+        assertEquals(2, r.central.connects.size)
     }
 
     @Test fun nothingInReachScansQuietly() = runTest {
@@ -201,26 +393,26 @@ class BluetoothFinderTest {
         advanceTimeBy(60_000)
         assertEquals(1, r.central.scanning)
         assertTrue(r.central.connects.isEmpty())
-        assertTrue(r.hints.isEmpty())
-        r.central.visible.value = listOf(PLAYER)
+        assertTrue(r.hints.isEmpty() && r.offers.isEmpty())
+        r.central.visible.value = listOf(MINE)
         advanceTimeBy(100)
-        assertEquals(listOf(PLAYER), r.central.connects)
-        assertEquals(0, r.central.scanning) // no scanning while connected
+        assertEquals(listOf(MINE), r.central.connects)
+        assertEquals(0, r.central.scanning) // no scanning while connected to this phone's own player
     }
 
     @Test fun aConnectionThatFailsIsTriedAgainTwoSecondsLater() = runTest {
-        val r = rig(paired = PLAYER)
-        r.central.connectFailure = BleFailure.Failed
+        val r = rig()
+        r.central.connectFails = true
         advanceTimeBy(1_999)
         assertEquals(1, r.central.connects.size)
-        r.central.connectFailure = null
-        advanceTimeBy(100)
+        r.central.connectFails = false
+        advanceTimeBy(200)
         assertEquals(2, r.central.connects.size)
-        assertTrue(r.link.isCompleted)
+        assertTrue(r.handle.isCompleted)
     }
 
     @Test fun aConnectionThatNeverHappensIsGivenUpAfterTenSeconds() = runTest {
-        val r = rig(paired = PLAYER)
+        val r = rig()
         r.central.connectHangs = true
         advanceTimeBy(10_100)
         assertEquals(1, r.central.connects.size)
@@ -228,48 +420,21 @@ class BluetoothFinderTest {
         assertEquals(2, r.central.connects.size)
     }
 
-    @Test fun aFailedReadEndsTheConnectionAndTheHint() = runTest {
+    @Test fun aSubscriptionThatFailsEndsTheConnection() = runTest {
         val r = rig()
-        advanceTimeBy(3_000)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.PairThisPhone), r.hints)
-        r.player.readFailure = BleFailure.Failed
-        advanceTimeBy(1_100)
-        assertEquals(listOf(BluetoothHint.PairThisPhone, null), r.hints)
-        assertTrue(r.central.connections.first().disconnected)
-        r.player.readFailure = null
-        advanceTimeBy(2_100)
-        assertEquals(2, r.central.connects.size)
-        assertEquals(listOf(BluetoothHint.PairThisPhone, null, BluetoothHint.PairThisPhone), r.hints)
-    }
-
-    @Test fun theRadioGoingOffEndsTheHintAndTheScan() = runTest {
-        val r = rig(inReach = false)
-        advanceTimeBy(1_000)
-        assertEquals(1, r.central.scanning)
-        r.central.radio.value = BleRadio.Off
-        advanceTimeBy(10_000)
-        assertEquals(0, r.central.scanning)
-        assertEquals(1, r.central.scans)
-        r.central.radio.value = BleRadio.On
+        r.player().subscribeFails = true
         advanceTimeBy(100)
-        assertEquals(2, r.central.scans)
-    }
-
-    @Test fun aFailedSubscriptionIsNotAPairingProblem() = runTest {
-        val r = rig(paired = PLAYER)
-        r.player.subscribeOutcomes += BleFailure.Failed
-        advanceTimeBy(100)
-        assertEquals(PLAYER, r.store.pairedPlayer)
         assertTrue(r.central.connection.disconnected)
+        assertTrue(r.player().hellos.isEmpty())
+        r.player().subscribeFails = false
         advanceTimeBy(2_100)
-        assertTrue(r.link.isCompleted)
-        assertTrue(r.hints.isEmpty())
+        assertTrue(r.handle.isCompleted)
     }
 
     @Test fun cancellingDisconnects() = runTest {
-        val r = rig()
+        val r = rig(stored = null)
         advanceTimeBy(3_000)
-        r.link.cancel()
+        r.handle.cancel()
         runCurrent()
         assertTrue(r.central.connection.disconnected)
     }

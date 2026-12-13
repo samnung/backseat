@@ -61,7 +61,7 @@ enum class PairingHint {
     /** As [PairThisPhone], with the player's pairing mode open: the code it shows can be entered ([RemoteViewModel.submitCode]). */
     EnterCode,
 
-    /** A code is being tried, and after a right one until the link it made is up. (Bluetooth, until it pairs by code: the system's prompt may be up.) */
+    /** A code is being tried, and after a right one until the link it made is up. */
     Pairing,
 }
 
@@ -102,11 +102,12 @@ data class RemoteUiState(
  * state last reported on the link in use, and nothing else; [send] goes to that link only, so a
  * command is never sent twice, and one queued on a link that ends is dropped with it.
  *
- * Over Wi-Fi only paired remotes are served: the remote keeps one pairing in [pairings], and opens a
- * link with it only to the player whose id it holds, so with two players in reach its own wins and no
- * Hello ever goes to another. A player found without a pairing for it is offered for pairing (see
- * [wifiAttempt]); [submitCode] tries the code the parent read on the player, introducing this remote
- * as [name].
+ * Only paired remotes are served, over either link: the remote keeps one pairing in [pairings], and
+ * opens a link with it only to the player whose id it holds, so with two players in reach its own wins
+ * and no Hello ever goes to another. A player found without a pairing for it is offered for pairing, by
+ * Wi-Fi (see [wifiAttempt]) and by Bluetooth (see [BluetoothFinder]); [submitCode] tries the code the
+ * parent read on the player with the open offer, Wi-Fi's first, introducing this remote as [name]. A
+ * pairing made over either link is used by both.
  *
  * [scope] must be confined to one thread (the UI thread) and [start], [stop], [send] and [submitCode]
  * must be called on that thread: the state below is plain fields, safe only because nothing runs in
@@ -197,8 +198,9 @@ class RemoteViewModel(
         var wifiMismatch = false
         var hint: BluetoothHint? = null
 
-        /** Wi-Fi's offer while it has one; Task 12 adds Bluetooth's beside it. */
+        /** Each link's offer while it has one. */
         var wifiOffer: PairingOffer? = null
+        var bleOffer: PairingOffer? = null
 
         /** The stored pairing the player refused this run: tried again only now and then ([WifiOffering]). */
         var refused: Pairing? = null
@@ -207,12 +209,15 @@ class RemoteViewModel(
         var pairingJob: Job? = null
 
         /**
-         * A code just paired and its link is being opened: "Pairing…" stays until that ends. Cleared by
-         * the link's first state, by an open that fails or is refused (one with an earlier pairing, still
-         * under way when the code paired, does not count: the new one is opened at once), by any offer
-         * shown, and at the end of every Wi-Fi attempt, so it is never left on with nothing under way.
+         * A code just paired over this link and its link is being opened: "Pairing…" stays until that
+         * ends. Cleared by the first state on either link, and by what ends the connect on the link the
+         * code went over. Wi-Fi: an open that fails or is refused (one with an earlier pairing, still under
+         * way when the code paired, does not count: the new one is opened at once), an offer shown, and the
+         * end of every attempt. Bluetooth: any offer event of the finder's after the code (an offer again
+         * means the player refused it; null, that the connection ended), and the end of its link. So it is
+         * never left on with nothing under way, and the other link's own ups and downs do not end it.
          */
-        var paired = false
+        var paired: Transport? = null
         var note: CodeNote? = null
 
         /** Callers of [thumb] wait here for their turn, one request on the link at a time. */
@@ -233,7 +238,7 @@ class RemoteViewModel(
         }
 
         /** Wi-Fi's first, so a code goes to Wi-Fi's offer when both are open. */
-        fun offers(): List<PairingOffer> = listOfNotNull(wifiOffer)
+        fun offers(): List<PairingOffer> = listOfNotNull(wifiOffer, bleOffer)
     }
 
     fun start() {
@@ -251,7 +256,7 @@ class RemoteViewModel(
     /** Ends everything this run started, a code being tried included. */
     fun stop() {
         val running = job ?: return
-        if (run?.pairingJob != null || run?.paired == true) codeTries++
+        if (run?.pairingJob != null || run?.paired != null) codeTries++
         job = null
         run = null
         running.cancel()
@@ -282,6 +287,7 @@ class RemoteViewModel(
             publish(run)
             return
         }
+        val over = if (offer === run.wifiOffer) Transport.WiFi else Transport.Bluetooth
         run.note = null
         run.pairingJob = run.scope.launch {
             var madePairing = false
@@ -296,7 +302,7 @@ class RemoteViewModel(
                 when (outcome) {
                     is PairOutcome.Paired -> {
                         pairings.pairing = outcome.pairing // replaces any other; the offer then connects with it
-                        run.paired = true
+                        run.paired = over
                         madePairing = true // the entry stays as it is until the connect after it ends
                     }
                     PairOutcome.WrongCode -> run.note = CodeNote.NoMatch
@@ -369,11 +375,11 @@ class RemoteViewModel(
     }
 
     private fun pairingHint(run: Run): PairingHint? = when {
-        run.pairingJob != null || run.paired || run.hint == BluetoothHint.Pairing -> PairingHint.Pairing
+        run.pairingJob != null || run.paired != null -> PairingHint.Pairing
         run.offers().any { it.open } -> PairingHint.EnterCode
-        run.offers().isNotEmpty() -> PairingHint.PairThisPhone
-        // Not before Wi-Fi had its first try, which usually wins: no hint flashing up at every start.
-        run.hint == BluetoothHint.PairThisPhone && run.wifiFailed > 0 -> PairingHint.PairThisPhone
+        run.wifiOffer != null -> PairingHint.PairThisPhone
+        // Bluetooth's alone, not before Wi-Fi had its first try, which usually wins: no hint flashing up at every start.
+        run.bleOffer != null && run.wifiFailed > 0 -> PairingHint.PairThisPhone
         else -> null
     }
 
@@ -431,7 +437,7 @@ class RemoteViewModel(
             } catch (e: Exception) {
                 false // whatever went wrong, it is one more failed attempt, never the end of retrying
             } finally {
-                clearPaired(run)
+                clearPaired(run, Transport.WiFi)
                 endOffer(run)
             }
             if (gotState) {
@@ -471,7 +477,7 @@ class RemoteViewModel(
                     retry = false
                     continue
                 }
-                if (opened !is Opened.Up) connectEnded(run)
+                if (opened !is Opened.Up) connectEnded(run, Transport.WiFi)
                 when (opened) {
                     Opened.Failed -> return false
                     Opened.Refused -> run.refused = pairing
@@ -516,24 +522,28 @@ class RemoteViewModel(
 
     /** Offers [found] for pairing through [offering], until the attempt can go on; see [WifiOffering.offer]. */
     private suspend fun offer(run: Run, found: Found): WifiOffering.Next {
-        connectEnded(run) // an offer means no link is being opened with a new pairing
+        connectEnded(run, Transport.WiFi) // an offer means no link is being opened with a new pairing
         return offering.offer(found, show = { showOffer(run, it) }, codeUnderWay = { run.pairingJob != null }).also {
             // The offer stays shown when the attempt goes on with the same player, so it does not flicker.
             if (it.found?.host != found.host) endOffer(run)
         }
     }
 
-    /** The link a code just made is no longer being opened: "Pairing…" goes. */
-    private fun connectEnded(run: Run) {
-        if (!run.paired) return
-        clearPaired(run)
+    /** The link a code just made over [over] is no longer being opened: "Pairing…" goes. */
+    private fun connectEnded(run: Run, over: Transport) {
+        if (run.paired != over) return
+        clearPaired(run, over)
         publish(run)
     }
 
-    /** The one place the "paired, connecting" flag goes: the try that made it is only now finished with. */
-    private fun clearPaired(run: Run) {
-        if (!run.paired) return
-        run.paired = false
+    /**
+     * The one place the "paired, connecting" flag goes: the try that made it is only now finished with.
+     * Only when the code went over [over]; null clears it whichever link it went over (a link is up).
+     */
+    private fun clearPaired(run: Run, over: Transport?) {
+        val paired = run.paired ?: return
+        if (over != null && over != paired) return
+        run.paired = null
         if (run === this.run) codeTries++
     }
 
@@ -550,19 +560,38 @@ class RemoteViewModel(
         publish(run)
     }
 
+    /**
+     * Bluetooth's offer changed ([BluetoothFinder.open]). After a code paired over Bluetooth the finder
+     * withdraws the offer at once, before the code's outcome is even known here; any offer event after
+     * that ends the connect: an offer again (the player refused the new pairing), or null, the connection
+     * ended (a link coming up is told by its first state instead).
+     */
+    private fun showBleOffer(run: Run, offer: PairingOffer?) {
+        run.bleOffer = offer
+        if (run.offers().isEmpty()) run.note = null
+        clearPaired(run, Transport.Bluetooth)
+        publish(run)
+    }
+
     /** Bluetooth links, one after another, for as long as this run lasts. */
     private suspend fun bluetoothLoop(run: Run, finder: BluetoothFinder) {
         while (true) {
             try {
-                val link = finder.open { hint ->
-                    run.hint = hint
-                    publish(run)
-                }
-                serve(run, run.ble, link, host = null, pairing = null, fetch = { link.library() }, activity = link.activity)
+                val opened = finder.open(
+                    onHint = { hint ->
+                        run.hint = hint
+                        publish(run)
+                    },
+                    onOffer = { showBleOffer(run, it) },
+                )
+                val link = opened.link
+                serve(run, run.ble, link, host = null, pairing = null, fetch = { link.library() }, activity = opened.activity)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Never the end of Bluetooth: tried again below.
+            } finally {
+                clearPaired(run, Transport.Bluetooth) // a link that ended before its first state, say
             }
             publish(run)
             delay(BLUETOOTH_RETRY_MS)
@@ -611,9 +640,10 @@ class RemoteViewModel(
                             publish(run)
                             return@collect
                         }
-                        if (!gotState && slot.transport == Transport.WiFi) {
-                            run.fetchedRevision = null // a new Wi-Fi link fetches the library afresh
-                            clearPaired(run)
+                        if (!gotState) {
+                            // A new Wi-Fi link fetches the library afresh.
+                            if (slot.transport == Transport.WiFi) run.fetchedRevision = null
+                            clearPaired(run, over = null) // a link is up: whatever a code was connecting to, it is done
                         }
                         gotState = true
                         slot.mismatch = false

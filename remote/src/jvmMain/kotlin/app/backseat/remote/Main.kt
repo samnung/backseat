@@ -19,7 +19,6 @@ import java.nio.file.Path
 
 private class MemoryHostStore : HostStore {
     override var lastHost: String? = null
-    override var pairedPlayer: String? = null
 }
 
 private object NoHaptics : Haptics {

@@ -31,7 +31,8 @@ import app.backseat.remote.Transport
 import app.backseat.remote.ble.BluetoothFinder
 import app.backseat.remote.ble.FakeBleCentral
 import app.backseat.remote.ble.FakePlayer
-import app.backseat.protocol.BleRequest
+import app.backseat.protocol.Request
+import app.backseat.remote.pairing.PairingStore
 import app.backseat.remote.net.Discovery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +52,7 @@ class RemoteAppTest {
     private class Rig(
         hosts: List<String> = listOf("h"),
         store: FakeHostStore = FakeHostStore(),
-        bluetooth: BluetoothFinder? = null,
+        bluetooth: ((PairingStore) -> BluetoothFinder)? = null,
         paired: Boolean = true,
     ) {
         val connector = FakeConnector().apply {
@@ -60,9 +61,10 @@ class RemoteAppTest {
         }
         // The view model wants one thread: the compose test sets Main to its own dispatcher.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val pairings = pairingStore(if (paired) pairingWith(PLAYER_ID) else null)
         val vm = RemoteViewModel(
-            connector, Discovery(connector, hosts), store, pairingStore(if (paired) pairingWith(PLAYER_ID) else null), "Test", scope,
-            silenceTimeoutMs = 3_600_000, bluetooth = bluetooth,
+            connector, Discovery(connector, hosts), store, pairings, "Test", scope,
+            silenceTimeoutMs = 3_600_000, bluetooth = bluetooth?.invoke(pairings),
         )
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
@@ -247,13 +249,12 @@ class RemoteAppTest {
 
     @Test fun overBluetoothTheVideosHaveNoThumbnailsAndStillPlay() = runComposeUiTest {
         val central = FakeBleCentral()
-        val store = FakeHostStore(pairedPlayer = "p")
-        central.add(FakePlayer("p"))
-        val rig = Rig(store = store, bluetooth = BluetoothFinder(central, store))
+        val player = central.add(FakePlayer("p").apply { knows(pairingWith(PLAYER_ID)) })
+        val rig = Rig(bluetooth = { BluetoothFinder(central, it, "Test") })
         rig.connector.thumbResult = pngBytes()
         setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
         connect(rig)
-        waitUntil(timeoutMillis = 5_000) { central.connections.isNotEmpty() && central.connection.subscribed }
+        waitUntil(timeoutMillis = 5_000) { player.connections.isNotEmpty() && player.connection.inSession }
         central.connection.state(playing()) // a Bluetooth link beside Wi-Fi
         onNodeWithTag("btn_videos").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("thumb_image_a", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
@@ -266,7 +267,7 @@ class RemoteAppTest {
         assertEquals(0, onAllNodesWithTag("thumb_image_a", useUnmergedTree = true).fetchSemanticsNodes().size)
         onNodeWithTag("thumb_placeholder_a", useUnmergedTree = true).assertExists()
         onNodeWithTag("video_row_a").performClick()
-        waitUntil(timeoutMillis = 5_000) { central.connection.requests.contains(BleRequest.Cmd(Command.PlayVideo("a"))) }
+        waitUntil(timeoutMillis = 5_000) { central.connection.requests.contains(Request.Cmd(Command.PlayVideo("a"))) }
         onNodeWithTag("status_line").assertTextEquals("Bluetooth")
         rig.vm.stop(); rig.scope.cancel()
     }

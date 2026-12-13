@@ -44,6 +44,12 @@ class FakeBlePort : BlePort {
 
     private var nextRequestId = 1
 
+    /** Hears every fragment sent, as it goes out: the phone's side of a bridge to a real central's code. */
+    var onNotify: (device: String, fragment: ByteArray) -> Unit = { _, _ -> }
+
+    /** Hears every [disconnect] the link asks for. */
+    var onDisconnect: (device: String) -> Unit = {}
+
     override fun start(onEvent: (BleEvent) -> Unit) {
         started++
         this.onEvent = onEvent
@@ -63,6 +69,7 @@ class FakeBlePort : BlePort {
         if (device in inFlight) overlapped = true
         inFlight += device
         sent.getOrPut(device) { mutableListOf() } += fragment
+        onNotify(device, fragment)
         if (autoAck) ack(device)
         return true
     }
@@ -75,6 +82,7 @@ class FakeBlePort : BlePort {
 
     override fun disconnect(device: String) {
         disconnects += device
+        onDisconnect(device)
     }
 
     // --- The phones' side ---
