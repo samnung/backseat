@@ -315,7 +315,8 @@ from them. Where it disagrees with the text above, this section is right.
    the connection. On Wi-Fi at most 8 sockets may be in a handshake at once; one more is closed at once. Over
    Bluetooth at most 4 phones may be connected without a session. A message from a remote to the player may be
    at most 64 KiB on Wi-Fi; over Bluetooth a message is at most 128 KiB either way, as sealed. A camera frame is
-   at most 64 KB. The remote accepts a message from the player of up to 16 MiB on `/v3/control`.
+   at most 64 KiB before sealing (16 bytes more on the wire). The remote accepts a message from the player of up to 16 MiB on
+   `/v3/control`.
 4. **A failed write of the player's list of remotes fails closed.** If the list cannot be stored, the stored
    entry is removed. After a restart the worst case is that remotes have to pair again; a remote that was
    removed never comes back.

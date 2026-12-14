@@ -150,7 +150,7 @@ The code is never sent between the phones. If you type it wrong, or pairing brea
 
 To remove a remote, open **Remotes** in parent settings and tap **Remove** next to it, or tap **Forget all remotes**. A removed remote is cut off at once, on Wi-Fi and on Bluetooth, and shows **Pair this phone** again.
 
-**Update both apps together.** The old protocol is gone, and it was not kept for older versions. An older remote and a newer player do not find each other, and neither do a newer remote and an older player. Every remote has to be paired again after the update.
+**Update both apps together.** The old protocol is gone, and it was not kept for older versions. An older app and a newer one do not connect, whichever way round they are. Over Wi-Fi, the older side asks for paths the newer one does not have, and the newer side asks for paths the older one does not have, so neither finds the other. Over Bluetooth, the service is the same, but the characteristics inside it have new ids, so a connection starts and then fails, and the remote tries again every couple of seconds. In none of these cases does the remote say "Update the app on both phones"; it just does not connect. If a remote cannot find a player that worked before, update both apps. Every remote has to be paired again after the update.
 
 The system's own Bluetooth pairing between the phones is no longer used. If the phones were paired that way before, you can remove it by hand in each phone's Bluetooth settings; it does no harm if you leave it.
 
@@ -227,7 +227,7 @@ The player listens on port `8765`. The paths carry the protocol version, so a re
 | `GET /v3/ping` | any device on the network | The protocol version, the player's id, and whether pairing mode is open. Used to find the player |
 | `WS /v3/pair` | any device on the network | The pairing exchange, one at a time. Answers "closed" unless pairing mode is open |
 | `WS /v3/control` | paired remotes | Sealed requests in (commands, library, thumbnails), sealed state and replies out |
-| `WS /v3/camera` | paired remotes | Sealed camera frames, one JPEG of at most 64 KB per message |
+| `WS /v3/camera` | paired remotes | Sealed camera frames, one JPEG of at most 64 KiB per message, before sealing |
 
 Over Bluetooth, the same messages run on a service with one characteristic to read, one to write and one to be notified on. The only thing a device can read without being paired is the info characteristic, which holds the same three facts as `/v3/ping` plus the Bluetooth link version.
 
@@ -241,7 +241,7 @@ Backseat is made for a network you trust: your own hotspot or your home Wi-Fi. P
 - **Everything between a paired remote and the player is sealed**, on Wi-Fi and on Bluetooth: encrypted and checked, with a key from the pairing that is never sent. The code is not sent either. Someone who tries to guess it gets one try per code, and a failed try makes the code worthless.
 - **Pairing is built from the phones' own system libraries.** No other cryptography is added.
 - **The keys stay on the phones.** The player keeps its remotes' keys in the app's private storage, locked with a key in the Android Keystore; the iPhone remote keeps its pairing in the Keychain, on that device only.
-- **The player answers only devices on its own network** and, over Bluetooth, anyone in range, but only a paired remote gets anything. Nothing is sent to the internet.
+- **What anyone in reach gets.** Over Wi-Fi only a device on the player's own network is answered; over Bluetooth, any device in range. Either way it learns only that a Backseat player is there, its id, whether pairing mode is open, and the version numbers (`/v3/ping`, or the Bluetooth info). Everything else needs a pairing. Nothing is sent to the internet.
 - **Nothing is stored.** The camera picture is neither recorded nor saved, and has no sound. Over Bluetooth it is never sent.
 - **Pairing can be disturbed.** A device in range that keeps starting pairing attempts can make yours fail for as long as it keeps at it. It cannot pair itself, and remotes that are already paired are not affected.
 - **No forward secrecy.** Someone who recorded the traffic and later takes the key out of an unlocked phone could read the recording.
