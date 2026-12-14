@@ -35,10 +35,52 @@ class MessagesTest {
         assertEquals("""{"type":"Thumb","videoId":"v","jpeg":null}""", Codec.encode(thumbReply("v", null)).text())
     }
 
+    @Test fun commandShape() {
+        assertEquals(
+            """{"type":"Cmd","command":{"type":"VolumeStep","delta":1}}""",
+            Codec.encode(Request.Cmd(Command.VolumeStep(1))).text(),
+        )
+    }
+
+    @Test fun stateShape() {
+        val state = PlayerState(
+            videoId = "a", title = "Cars", playing = true, positionMs = 5_000, durationMs = 60_000, volume = 7, volumeMax = 15,
+        )
+        assertEquals(
+            """{"type":"State","state":{"protocolVersion":3,"videoId":"a","title":"Cars","playing":true,""" +
+                """"positionMs":5000,"durationMs":60000,"volume":7,"volumeMax":15,"brightness":10,"locked":false,""" +
+                """"sleeping":false,"cameraOn":false,"libraryRevision":0}}""",
+            Codec.encode(Reply.State(state)).text(),
+        )
+    }
+
+    @Test fun stateWithNothingLoadedShowsTheNulls() {
+        assertEquals(
+            """{"type":"State","state":{"protocolVersion":3,"videoId":null,"title":null,"playing":false,""" +
+                """"positionMs":0,"durationMs":0,"volume":0,"volumeMax":0,"brightness":10,"locked":false,""" +
+                """"sleeping":false,"cameraOn":false,"libraryRevision":0}}""",
+            Codec.encode(Reply.State(PlayerState())).text(),
+        )
+    }
+
+    @Test fun libraryShape() {
+        val library = LibraryResponse(
+            revision = 3,
+            continueVideoId = "a",
+            sections = listOf(LibrarySection("Movies", listOf(VideoItem("a", "Cars", "Movies", 60_000, 5_000, true)))),
+        )
+        assertEquals(
+            """{"type":"Library","library":{"revision":3,"continueVideoId":"a","sections":[{"name":"Movies",""" +
+                """"videos":[{"id":"a","title":"Cars","section":"Movies","durationMs":60000,"positionMs":5000,"playable":true}]}]}}""",
+            Codec.encode(Reply.Library(library)).text(),
+        )
+    }
+
     @Test fun everyRequestRoundTrips() {
         listOf(
             Request.Cmd(Command.SeekTo(12_000)),
             Request.Cmd(Command.PlayVideo("ž/é")),
+            Request.Cmd(Command.SetSleep(true)),
             Request.GetLibrary,
             Request.GetThumb("a/b"),
         ).forEach { assertEquals(it, Codec.decodeRequest(Codec.encode(it))) }

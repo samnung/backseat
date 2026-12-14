@@ -56,7 +56,7 @@ class CarController(
     private val onError: (Throwable) -> Unit = {},
     cameraIdleMs: Long = CameraWatchers.IDLE_MS,
 ) {
-    /** The `/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
+    /** The `/v3/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
     val cameraWatchers = CameraWatchers(scope, cameraIdleMs) { handle(Command.SetCamera(false), Source.Remote) }
 
     private val _state = MutableStateFlow(
@@ -168,7 +168,7 @@ class CarController(
 
     fun uriOf(videoId: String): String? = catalog.byId[videoId]?.uri
 
-    /** A remote opened `/control`. While sleeping it gets the camera picture back, if it went off. */
+    /** A remote opened `/v3/control`. While sleeping it gets the camera picture back, if it went off. */
     fun onRemoteConnected() {
         inbox.trySend(Input.RemoteConnected)
     }

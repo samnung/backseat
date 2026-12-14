@@ -445,7 +445,7 @@ class RemoteServerTest {
     @Test fun aTextFrameClosesTheSocket() = run { remote ->
         val link = remote.control(pairing)
         link.nextState()
-        link.sendRaw(Frame.Text(Codec.encode(Command.VolumeStep(1))))
+        link.sendRaw(Frame.Text("""{"type":"Cmd","command":{"type":"VolumeStep","delta":1}}"""))
         link.awaitClosed()
         controller.refreshLibrary()
         assertEquals(5, controller.state.value.volume)

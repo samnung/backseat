@@ -164,7 +164,7 @@ class FakeCamera : CameraFeed {
     /** When set, the next [start] throws, as the real feed does without the camera permission. */
     @Volatile var failNextStart = false
 
-    /** Collectors of [frames] right now: the `/camera` sockets that are listening. */
+    /** Collectors of [frames] right now: the `/v3/camera` sockets that are listening. */
     val frameCollectors: Int get() = _frames.subscriptionCount.value
 
     /** When set, the next [start] throws it: a failure the feed did not expect (a bug, a CameraX surprise). */

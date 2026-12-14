@@ -238,7 +238,7 @@ class FakeConnector : Connector {
     }
 }
 
-/** One `/camera` socket: the test pushes frames, closes it or breaks it. */
+/** One `/v3/camera` socket: the test pushes frames, closes it or breaks it. */
 class FakeCamera {
     private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
 

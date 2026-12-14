@@ -288,3 +288,50 @@ A handshake that is not finished within 5 seconds ends the connection.
 - A code is good for one attempt: after a typing mistake the parent enters the new code the player
   shows (6.1). The alternative that allows retries (approach 2) brings App Store paperwork.
 - Remote names are the kind of phone, not a personal name (6.1).
+
+## 12. As built
+
+This section says where the code settled a choice that the sections above left open, and where it differs
+from them. Where it disagrees with the text above, this section is right.
+
+1. **One message set for both links** (the choice left open in section 9). Wi-Fi and Bluetooth use the same
+   `Request` and `Reply` messages, the same pairing messages and the same handshake. `PROTOCOL_VERSION` is 3 and
+   `BLE_LINK_VERSION` is 2. Each message is one WebSocket binary frame, or one message of the Bluetooth framing.
+   The first byte of an unsealed message is its type. Pairing: `0x01` RemoteKey, `0x02` PlayerKey, `0x03`
+   RemoteCommit, `0x04` PlayerCommitReveal (the player sends its commitment and its reveal in one message),
+   `0x05` RemoteReveal, `0x06` PlayerClosing, `0x07` RemoteClosing, `0x08` Failed. Handshake: `0x10` Hello,
+   `0x11` Welcome, `0x12` NotPaired. The first sealed message of a session is Ready, sealed with number 0 by the
+   remote. After it, every message is sealed and has no type byte: the plain text is the JSON of a `Request` or a
+   `Reply`, or, on `/v3/camera`, one JPEG. The exact layouts are in `Session.kt`, `PairingExchange.kt` and
+   `Messages.kt` in `:protocol`. The paths are `/v3/ping`, `/v3/pair`, `/v3/control` and `/v3/camera`; the
+   old ones answer 404.
+2. **The counter block of the seal** is the message's number in 8 bytes followed by 8 zero bytes. The cipher
+   counts up in the low 8 bytes, and a message would need 2^64 blocks to carry out of them, so it never does.
+   This matters because CommonCrypto's counter mode carries only in the low 64 bits and the JVM carries into
+   the high half too: a layout that could carry out of the low half would give different results on an iPhone
+   and on Android. (`Seal.kt`, `SystemCrypto.kt`.)
+3. **The limits chosen.** Pairing mode lasts 2 minutes and closes after 3 failed attempts; an exchange with no
+   message for 5 seconds is over (`PairingDesk`). A session handshake that is not finished in 5 seconds ends
+   the connection. On Wi-Fi at most 8 sockets may be in a handshake at once; one more is closed at once. Over
+   Bluetooth at most 4 phones may be connected without a session. A message from a remote to the player may be
+   at most 64 KiB on Wi-Fi; over Bluetooth a message is at most 128 KiB either way, as sealed. A camera frame is
+   at most 64 KB. The remote accepts a message from the player of up to 16 MiB on `/v3/control`.
+4. **A failed write of the player's list of remotes fails closed.** If the list cannot be stored, the stored
+   entry is removed. After a restart the worst case is that remotes have to pair again; a remote that was
+   removed never comes back.
+5. **Over Bluetooth, a refusal does not end the connection.** A "not paired" answer, and a handshake not
+   finished in 5 seconds, leave the connection open, because the remote still needs it to read the info and to
+   pair on it. (On Wi-Fi they end the socket.) The fifth refusal or failed handshake on one connection
+   disconnects the phone.
+6. **Making room for a new phone** over Bluetooth drops the oldest idle phone without a session first. A phone
+   in the middle of pairing, or waiting for its Ready, goes only when no idle one is left.
+7. **Retries over Bluetooth.** On one connection the remote tries a stored pairing that the player refused at
+   most four times, ten seconds apart. Then it stays on the connection as unpaired, so that the code entry
+   stays on the screen. A pairing it has not tried on that connection yet still gets one try, and a new
+   connection starts afresh. On Wi-Fi it keeps trying, since every try is a new socket.
+8. **Another player in reach.** When only another player is in reach, the remote stays with it, so that it can
+   be paired. It leaves when its own player appears, but never while a code is being tried.
+9. **The player knows a phone over Bluetooth only from its connect event.** A phone that was already connected
+   when the player app restarted is ignored until it connects again.
+10. **Not built, on purpose:** a limit per device on sockets in a handshake; a confirmation before "Forget all
+    remotes"; entering the code from a hardware keyboard.

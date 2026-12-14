@@ -216,7 +216,7 @@ class RemoteViewModelCameraTest {
     }
 
     @Test fun cameraTurnedOnByTheAndroidAfterConnectingIsFollowed() = runTest {
-        // During Sleep the Android turns the camera back on only after a new /control socket arrives.
+        // During Sleep the Android turns the camera back on only after a new /v3/control socket arrives.
         val h = harness()
         h.connect(PlayerState(sleeping = true, cameraOn = false))
         assertEquals(0, h.connector.cameras.size)

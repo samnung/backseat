@@ -1,7 +1,6 @@
 package app.backseat.protocol
 
 import kotlinx.serialization.Required
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -65,8 +64,6 @@ import kotlinx.serialization.json.Json
  * Limits: a message is at most [BLE_MAX_MESSAGE_BYTES], sealed. A reply that would be larger goes as
  * [Reply.Error] `too_large` instead. A larger message from a remote is dropped before a session, and
  * ends the connection in one (the two sides could no longer count the same messages).
- *
- * [BleRequest] and [BleReply] are the messages of version 1; the player no longer takes or sends them.
  */
 
 /** The GATT service the player offers and advertises. */
@@ -98,61 +95,22 @@ data class BleInfo(
     val player: String,
 )
 
-/** Remote -> player. The JSON "type" is the simple name of each case. */
-@Serializable
-sealed interface BleRequest {
-    /** A command, exactly as over Wi-Fi. */
-    @Serializable @SerialName("Cmd") data class Cmd(val command: Command) : BleRequest
-
-    /** Asks for the library; answered with one [BleReply.Library]. */
-    @Serializable @SerialName("GetLibrary") data object GetLibrary : BleRequest
-}
-
-/** Player -> remote. The JSON "type" is the simple name of each case. */
-@Serializable
-sealed interface BleReply {
-    @Serializable @SerialName("State") data class State(val state: PlayerState) : BleReply
-
-    @Serializable @SerialName("Library") data class Library(val library: LibraryResponse) : BleReply
-
-    /** [code] is one of the constants below. */
-    @Serializable @SerialName("Error") data class Error(val code: String) : BleReply {
-        companion object {
-            /** A complete message that is not a [BleRequest]. */
-            const val BAD_MESSAGE = "bad_message"
-
-            /** A message over [BLE_MAX_MESSAGE_BYTES]: a request the player dropped, or a reply it could not send. */
-            const val TOO_LARGE = "too_large"
-
-            /** The last message before the player disconnects a remote a parent has just removed from its list. */
-            const val NOT_PAIRED = "not_paired"
-        }
-    }
-}
-
-/** Encodes and decodes the link's JSON, as UTF-8 bytes. Decoding never throws: malformed input is null. */
+/** Encodes and decodes the info characteristic's JSON as UTF-8 bytes. Decoding never throws: bad input is null. */
 object BleCodec {
     // The same settings as [Codec].
     private val json = Json {
-        classDiscriminator = "type"
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
     fun encode(info: BleInfo): ByteArray = json.encodeToString(BleInfo.serializer(), info).encodeToByteArray()
-    fun encode(request: BleRequest): ByteArray = json.encodeToString(BleRequest.serializer(), request).encodeToByteArray()
-    fun encode(reply: BleReply): ByteArray = json.encodeToString(BleReply.serializer(), reply).encodeToByteArray()
 
-    fun decodeInfo(bytes: ByteArray): BleInfo? = decode { json.decodeFromString(BleInfo.serializer(), bytes.decodeToString()) }
-    fun decodeRequest(bytes: ByteArray): BleRequest? = decode { json.decodeFromString(BleRequest.serializer(), bytes.decodeToString()) }
-    fun decodeReply(bytes: ByteArray): BleReply? = decode { json.decodeFromString(BleReply.serializer(), bytes.decodeToString()) }
-
-    // Invalid UTF-8 becomes U+FFFD (decodeToString does not throw), which then fails as JSON.
-    // Serialization failures surface as SerializationException or IllegalArgumentException.
-    private inline fun <T> decode(block: () -> T): T? =
+    fun decodeInfo(bytes: ByteArray): BleInfo? =
         try {
-            block()
+            json.decodeFromString(BleInfo.serializer(), bytes.decodeToString())
         } catch (_: IllegalArgumentException) {
+            // Bad JSON is a SerializationException, a kind of IllegalArgumentException. Invalid UTF-8 does
+            // not throw in decodeToString; it becomes U+FFFD, which is bad JSON.
             null
         }
 }
