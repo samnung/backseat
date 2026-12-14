@@ -11,6 +11,7 @@ import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.KtorConnector
 import app.backseat.remote.net.NoServiceBrowser
 import app.backseat.remote.net.searchPlan
+import app.backseat.remote.pairing.PairingStore
 import app.backseat.remote.ui.RemoteApp
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CoroutineScope
@@ -41,12 +42,17 @@ class AndroidRemote(context: Context, hostOverride: String?) {
     /** Null with the override, as on iOS; on API 26–30 or without LE it reports itself Unsupported. */
     private val central: AndroidBleCentral? = if (plan.bluetooth) AndroidBleCentral(app) else null
 
+    /** One pairing for both links: a code entered over either is used by both. */
+    private val pairings = PairingStore(KeystoreSecretStore(app))
+
     private val vm = RemoteViewModel(
         connector = connector,
         discovery = Discovery(connector, plan.hosts, if (plan.browse) NsdBrowser(app) else NoServiceBrowser),
         hostStore = store,
+        pairings = pairings,
+        name = NAME,
         scope = scope,
-        bluetooth = central?.let { BluetoothFinder(it, store, log = { Log.i(TAG, it) }) },
+        bluetooth = central?.let { BluetoothFinder(it, pairings, NAME, log = { Log.i(TAG, it) }) },
     )
 
     init {
@@ -88,5 +94,8 @@ class AndroidRemote(context: Context, hostOverride: String?) {
 
     private companion object {
         const val TAG = "Backseat"
+
+        /** How this remote introduces itself when it pairs. */
+        const val NAME = "Android phone"
     }
 }

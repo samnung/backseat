@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import app.backseat.protocol.Command
 import app.backseat.protocol.SEEK_STEP_MS
+import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
@@ -79,12 +80,93 @@ class MainScreenTest {
             onNodeWithTag("status_line").assertTextEquals("Not connected")
             onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Pair this phone")
             onNodeWithTag("status_detail", useUnmergedTree = true)
-                .assertTextEquals("On the player, open parent settings and tap “Add a Bluetooth remote”.")
-            ui = RemoteUiState(status, pairing = PairingHint.Pairing)
-            onNodeWithTag("status_line").assertTextEquals("Not connected")
-            onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Pairing…")
-            onNodeWithTag("status_detail", useUnmergedTree = true).assertTextEquals("Accept the pairing request on both phones.")
+                .assertTextEquals("On the player, open parent settings and tap “Add a remote”.")
         }
+    }
+
+    @Test fun pairThisPhoneShowsTheNewDetail() = runComposeUiTest {
+        // Even with a note from an earlier try still set, the closed pairing mode shows only the message.
+        val ui = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone, codeNote = CodeNote.NoMatch)
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Pair this phone")
+        onNodeWithTag("status_detail", useUnmergedTree = true).assertTextEquals("On the player, open parent settings and tap “Add a remote”.")
+        onNodeWithTag("code_places").assertDoesNotExist()
+        onNodeWithTag("code_note_headline", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun enterCodeShowsTheEntryInsteadOfTheControls() = runComposeUiTest {
+        val codes = mutableListOf<String>()
+        var ui by mutableStateOf(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.EnterCode))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}, onCode = { codes += it }) } }
+        onNodeWithTag("status_line").assertTextEquals("Not connected") // the header stays
+        onNodeWithTag("code_headline").assertTextEquals("Enter the code shown on the player")
+        for (tag in ALL_MAIN_TAGS) onNodeWithTag(tag).assertDoesNotExist()
+        onNodeWithTag("status_message").assertDoesNotExist()
+        for (d in "000123") onNodeWithTag("key_$d").performClick()
+        assertEquals(listOf("000123"), codes)
+        // The code is being tried: still the entry, now saying so, with the places filled.
+        ui = RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing)
+        onNodeWithTag("code_headline").assertTextEquals("Pairing…")
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 6 of 6 digits entered: 0 0 0 1 2 3")
+        // It did not match: empty again, with the note.
+        ui = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.EnterCode, codeNote = CodeNote.NoMatch)
+        onNodeWithTag("code_headline").assertTextEquals("Enter the code shown on the player")
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 0 of 6 digits entered")
+        onNodeWithTag("code_note_headline", useUnmergedTree = true).assertTextEquals("That code did not match.")
+        // Pairing mode closed meanwhile: back to the message.
+        ui = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone, codeNote = CodeNote.NoMatch)
+        onNodeWithTag("code_places").assertDoesNotExist()
+        onNodeWithTag("status_headline", useUnmergedTree = true).assertTextEquals("Pair this phone")
+    }
+
+    @Test fun theCodeEntryFitsEveryIphoneSize() = runComposeUiTest {
+        for ((w, h) in listOf(393 to 759, 734 to 372, 375 to 647, 667 to 375, 320 to 568)) {
+            for (note in listOf(null, CodeNote.NoMatch, CodeNote.NotFinished)) {
+                val ui = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.EnterCode, codeNote = note)
+                setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, null, {}, {}) } }
+                val root = onNodeWithTag("root").getBoundsInRoot()
+                val tags = listOf("code_headline", "code_places") + "0123456789".map { "key_$it" } + "key_delete" +
+                    if (note != null) listOf("code_note_headline", "code_note_detail") else emptyList()
+                for (tag in tags) {
+                    val b = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+                    assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at ${w}x$h $note")
+                }
+                // Both lines of the note are in view, not scrolled out of their area, and end above the pad.
+                if (note != null) {
+                    onNodeWithTag("code_note_headline", useUnmergedTree = true).assertIsDisplayed()
+                    onNodeWithTag("code_note_detail", useUnmergedTree = true).assertIsDisplayed()
+                    if (h > w) {
+                        val pad = onNodeWithTag("key_1").getBoundsInRoot()
+                        val detail = onNodeWithTag("code_note_detail", useUnmergedTree = true).getBoundsInRoot()
+                        assertTrue(detail.bottom <= pad.top, "the note runs into the pad at ${w}x$h $note")
+                    }
+                }
+                for (key in "0123456789".map { "key_$it" } + "key_delete") onNodeWithTag(key).assertHeightIsAtLeast(BUTTON_MIN_HEIGHT)
+            }
+        }
+    }
+
+    @Test fun everyFinishedTryEmptiesThePlacesEvenIfBusyNeverFlipped() = runComposeUiTest {
+        fun state(pairing: PairingHint, tries: Int, note: CodeNote? = null) =
+            RemoteUiState(ConnectionStatus.NotConnected, pairing = pairing, codeNote = note, codeTries = tries)
+        var ui by mutableStateOf(state(PairingHint.EnterCode, 0))
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}) } }
+        for (d in "481926") onNodeWithTag("key_$d").performClick()
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 6 of 6 digits entered: 4 8 1 9 2 6")
+        // Being tried: the same count, busy: the places stay filled.
+        ui = state(PairingHint.Pairing, 0)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 6 of 6 digits entered: 4 8 1 9 2 6")
+        // The outcome: a new count.
+        ui = state(PairingHint.EnterCode, 1, CodeNote.NoMatch)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 0 of 6 digits entered")
+        for (d in "111111") onNodeWithTag("key_$d").performClick()
+        // The conflated case: busy never seen true, the note the same, only the count is new.
+        ui = state(PairingHint.EnterCode, 2, CodeNote.NoMatch)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 0 of 6 digits entered")
+        // The same count and another note: nothing typed is lost.
+        for (d in "12") onNodeWithTag("key_$d").performClick()
+        ui = state(PairingHint.EnterCode, 2, CodeNote.NotFinished)
+        onNodeWithTag("code_places").assertContentDescriptionEquals("Code, 2 of 6 digits entered: 1 2")
     }
 
     @Test fun overBluetoothEveryKeyWorksButThereIsNoPicture() = runComposeUiTest {
@@ -190,7 +272,7 @@ class MainScreenTest {
         val sent = mutableListOf<Command>()
         var videos = 0
         val notConnected = listOf(ConnectionStatus.Searching, ConnectionStatus.NotConnected, ConnectionStatus.VersionMismatch).map { RemoteUiState(it) } +
-            PairingHint.entries.map { RemoteUiState(ConnectionStatus.Searching, pairing = it) }
+            listOf(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.PairThisPhone))
         for (ui in notConnected) {
             setContent { Box(portrait) { MainScreen(ui, null, { sent += it }, { videos++ }) } }
             for (tag in ALL_MAIN_TAGS.filter { it.startsWith("btn_") }) {
@@ -306,8 +388,7 @@ class MainScreenTest {
     }
 
     private val hotspotHint = "Is the hotspot on?\nBackseat keeps looking for the player."
-    private val pairDetail = "On the player, open parent settings and tap “Add a Bluetooth remote”."
-    private val pairingDetail = "Accept the pairing request on both phones."
+    private val pairDetail = "On the player, open parent settings and tap “Add a remote”."
     private val bluetoothDetail = "Join the same Wi-Fi as the player to see the camera."
 
     /** Every state with a message; all but the last are not connected. */
@@ -317,7 +398,6 @@ class MainScreenTest {
         Case(RemoteUiState(ConnectionStatus.VersionMismatch), "Not connected", "Update the app on both phones", null),
         Case(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.PairThisPhone), "Not connected", "Pair this phone", pairDetail),
         Case(RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone), "Not connected", "Pair this phone", pairDetail),
-        Case(RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing), "Not connected", "Pairing…", pairingDetail),
         Case(connected(playing()).copy(transport = Transport.Bluetooth), "Bluetooth", "No picture over Bluetooth", bluetoothDetail),
     )
 

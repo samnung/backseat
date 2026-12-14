@@ -27,20 +27,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import platform.CoreBluetooth.CBATTErrorDomain
-import platform.CoreBluetooth.CBATTErrorInsufficientAuthentication
-import platform.CoreBluetooth.CBATTErrorInsufficientAuthorization
-import platform.CoreBluetooth.CBATTErrorInsufficientEncryption
-import platform.CoreBluetooth.CBATTErrorInsufficientEncryptionKeySize
 import platform.CoreBluetooth.CBCentralManager
 import platform.CoreBluetooth.CBCentralManagerDelegateProtocol
 import platform.CoreBluetooth.CBCentralManagerOptionShowPowerAlertKey
 import platform.CoreBluetooth.CBCharacteristic
 import platform.CoreBluetooth.CBCharacteristicWriteWithResponse
 import platform.CoreBluetooth.CBCharacteristicWriteWithoutResponse
-import platform.CoreBluetooth.CBErrorDomain
-import platform.CoreBluetooth.CBErrorEncryptionTimedOut
-import platform.CoreBluetooth.CBErrorPeerRemovedPairingInformation
 import platform.CoreBluetooth.CBManagerStatePoweredOff
 import platform.CoreBluetooth.CBManagerStatePoweredOn
 import platform.CoreBluetooth.CBManagerStateUnauthorized
@@ -59,8 +51,12 @@ import platform.posix.memcpy
 
 /*
  * The iPhone's Bluetooth LE central, on CoreBluetooth. Kept thin: every rule is in the common code
- * (BluetoothFinder, BluetoothLink); this only turns CoreBluetooth's delegate callbacks into suspending
+ * (BluetoothFinder, BlePipe); this only turns CoreBluetooth's delegate callbacks into suspending
  * calls and a channel. It has never run on a phone (there is no Bluetooth in the simulator).
+ *
+ * Nothing the player offers needs encryption, so nothing here makes iOS ask to pair. A bond left from
+ * Bluetooth version 1 is neither used nor removed. The identifier of a player without a bond may change
+ * when its private address rotates: the common code knows the player by the id its info tells.
  *
  * Threading: the central manager is created with a nil queue, so CoreBluetooth calls both delegates
  * on the main queue ("If the value is nil, the central manager dispatches central role events using
@@ -340,28 +336,11 @@ internal class CoreBluetoothCentral : BleCentral {
     }
 }
 
-/**
- * The failure an operation's error means. ATT 0x08 is the player's refusal (bonded, not on its list);
- * insufficient authentication or encryption, a removed bond, or encryption timing out mean there is no
- * working bond (a pairing declined or failed, or forgotten on the player's side).
- */
+/** An operation's error: every one is a plain failure; the domain and code go into the message, for the log. */
 @OptIn(ExperimentalForeignApi::class)
 private fun failure(error: NSError?, what: String): BleException {
     if (error == null) return BleException(BleFailure.Failed, what)
-    val code = error.code
-    val kind = when (error.domain) {
-        CBATTErrorDomain -> when (code) {
-            CBATTErrorInsufficientAuthorization -> BleFailure.NotAuthorized
-            CBATTErrorInsufficientAuthentication, CBATTErrorInsufficientEncryption, CBATTErrorInsufficientEncryptionKeySize -> BleFailure.NotPaired
-            else -> BleFailure.Failed
-        }
-        CBErrorDomain -> when (code) {
-            CBErrorPeerRemovedPairingInformation, CBErrorEncryptionTimedOut -> BleFailure.NotPaired
-            else -> BleFailure.Failed
-        }
-        else -> BleFailure.Failed
-    }
-    return BleException(kind, "$what: ${error.domain} ${error.code} ${error.localizedDescription}")
+    return BleException(BleFailure.Failed, "$what: ${error.domain} ${error.code} ${error.localizedDescription}")
 }
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)

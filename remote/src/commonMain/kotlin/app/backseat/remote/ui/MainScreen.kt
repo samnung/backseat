@@ -56,6 +56,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -80,13 +81,18 @@ internal const val STATUS_NOT_CONNECTED = "Not connected"
 internal const val STATUS_VERSION = "Update the app on both phones"
 internal const val STATUS_HINT = "Is the hotspot on?\nBackseat keeps looking for the player."
 
-// Bluetooth: the picture area while connected over it, and the pairing hints while not connected.
+// Bluetooth: the picture area while connected over it.
 internal const val BLUETOOTH_NO_PICTURE = "No picture over Bluetooth"
 internal const val BLUETOOTH_NO_PICTURE_DETAIL = "Join the same Wi-Fi as the player to see the camera."
+
+// Pairing: the message while the player's pairing mode is closed, and the texts of the code entry.
 internal const val PAIR_HEADLINE = "Pair this phone"
-internal const val PAIR_DETAIL = "On the player, open parent settings and tap “Add a Bluetooth remote”."
+internal const val PAIR_DETAIL = "On the player, open parent settings and tap “Add a remote”."
+internal const val CODE_HEADLINE = "Enter the code shown on the player"
 internal const val PAIRING_HEADLINE = "Pairing…"
-internal const val PAIRING_DETAIL = "Accept the pairing request on both phones."
+internal const val NO_MATCH_HEADLINE = "That code did not match."
+internal const val NOT_FINISHED_HEADLINE = "Pairing did not finish."
+internal const val CODE_AGAIN_DETAIL = "Enter the code the player shows now."
 
 internal const val NOTHING_PLAYING = "Nothing playing"
 
@@ -135,8 +141,9 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
     ConnectionStatus.Connected ->
         if (ui.transport == Transport.Bluetooth) Message(BLUETOOTH_NO_PICTURE, BLUETOOTH_NO_PICTURE_DETAIL, Glyph.Bluetooth, warn = false) else null
     ConnectionStatus.Searching, ConnectionStatus.NotConnected -> when (ui.pairing) {
-        PairingHint.PairThisPhone -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Bluetooth)
-        PairingHint.Pairing -> Message(PAIRING_HEADLINE, PAIRING_DETAIL, Glyph.Bluetooth, warn = false)
+        PairingHint.PairThisPhone -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Phone)
+        // The code entry takes the place of the controls, not of the picture area's message.
+        PairingHint.EnterCode, PairingHint.Pairing -> null
         null -> Message(STATUS_NOT_CONNECTED, STATUS_HINT)
     }
     ConnectionStatus.VersionMismatch -> Message(STATUS_VERSION, null)
@@ -156,12 +163,19 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
  * the layout arithmetic counts what the text really needs and nothing can be clipped.
  */
 @Composable
-private fun rememberTextHeight(text: String, style: TextStyle, width: Dp? = null, maxLines: Int = Int.MAX_VALUE): Dp {
+internal fun rememberTextHeight(
+    text: String,
+    style: TextStyle,
+    width: Dp? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    atNormalFontScale: Boolean = false,
+): Dp {
     val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
+    val system = LocalDensity.current
+    val density = if (atNormalFontScale) Density(system.density, 1f) else system
     return remember(text, style, width, maxLines, density, measurer) {
         val constraints = if (width == null) Constraints() else Constraints(maxWidth = with(density) { width.roundToPx() }.coerceAtLeast(1))
-        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints)
+        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints, density = density)
         with(density) { laidOut.size.height.toDp() }
     }
 }
@@ -179,7 +193,8 @@ private fun rememberMessageHeight(message: Message?, width: Dp): Dp {
 
 /**
  * The driving screen. Shows only what [ui] says; a press calls [onCommand] and nothing else changes.
- * [thumbs] supplies the current video's thumbnail for the picture area (none without it).
+ * [thumbs] supplies the current video's thumbnail for the picture area (none without it). While the
+ * player takes a code, [onCode] gets the six digits (see [CodeEntry]).
  */
 @Composable
 fun MainScreen(
@@ -188,8 +203,11 @@ fun MainScreen(
     onCommand: (Command) -> Unit,
     onVideos: () -> Unit,
     thumbs: Thumbs? = null,
+    onCode: (String) -> Unit = {},
 ) {
     val connected = ui.status == ConnectionStatus.Connected
+    // Not connected, and the player takes a code: the entry stands in for the controls, the header stays.
+    val codeEntry = !connected && (ui.pairing == PairingHint.EnterCode || ui.pairing == PairingHint.Pairing)
     val player = ui.player.takeIf { connected }
     val message = messageFor(ui)
     // No picture of any kind over Bluetooth: the picture area holds the message, and a tap does nothing.
@@ -235,7 +253,15 @@ fun MainScreen(
             }
         }
 
-        if (landscape) {
+        if (codeEntry) {
+            Column(Modifier.fillMaxSize().padding(horizontal = H_PAD, vertical = V_PAD), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                header()
+                // Every finished try is a new entry: empty, whatever states were or were not seen in between.
+                key(ui.codeTries) {
+                    CodeEntry(ui.codeNote, busy = ui.pairing == PairingHint.Pairing, onCode = onCode, modifier = Modifier.weight(1f).fillMaxWidth())
+                }
+            }
+        } else if (landscape) {
             // Picture, title and Videos on the left; the control rows have a column of their own on the
             // right. The rows shrink (88 -> 72 dp) rather than scroll; the camera changes nothing here.
             val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3

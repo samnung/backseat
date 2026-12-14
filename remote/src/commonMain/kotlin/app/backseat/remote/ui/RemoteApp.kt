@@ -75,6 +75,7 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composab
             onCommand = send,
             onVideos = { haptics.tick(); onVideos = true },
             thumbs = thumbs, // the same cache as the Videos screen
+            onCode = { haptics.tick(); vm.submitCode(it) },
         )
     }
 }

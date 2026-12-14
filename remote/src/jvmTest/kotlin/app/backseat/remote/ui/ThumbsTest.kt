@@ -1,10 +1,12 @@
 package app.backseat.remote.ui
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,6 +76,34 @@ class ThumbsTest {
         first.cancel()
         assertNotNull(second.await())
         assertEquals(1, calls.get())
+        thumbs.close()
+    }
+
+    @Test fun aFetchNobodyWaitsForAnyMoreIsDropped() = runBlocking {
+        // The list is scrolled past ten rows faster than their pictures come.
+        val started = ConcurrentHashMap.newKeySet<String>()
+        val dropped = AtomicInteger()
+        val slow = AtomicBoolean(true)
+        val thumbs = Thumbs(fetch = { id ->
+            started += id
+            try {
+                if (slow.get()) delay(10_000)
+                png
+            } catch (e: CancellationException) {
+                dropped.incrementAndGet()
+                throw e
+            }
+        }, maxConcurrentFetches = 1)
+        val rows = (1..10).map { async { thumbs.get("v$it") } }
+        delay(100)
+        rows.forEach { it.cancel() }
+        delay(100)
+        assertEquals(setOf("v1"), started) // the others never got their turn, and never will
+        assertEquals(1, dropped.get()) // the one under way went too
+        // A row that comes back is fetched afresh.
+        slow.set(false)
+        assertNotNull(thumbs.get("v5"))
+        assertEquals(setOf("v1", "v5"), started)
         thumbs.close()
     }
 

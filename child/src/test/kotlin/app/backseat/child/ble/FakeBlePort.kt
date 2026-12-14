@@ -3,13 +3,11 @@ package app.backseat.child.ble
 import app.backseat.protocol.BleCodec
 import app.backseat.protocol.BleFraming
 import app.backseat.protocol.BleInfo
-import app.backseat.protocol.BleReply
-import app.backseat.protocol.BleRequest
 
 /**
- * A GATT server that records what [BleLink] asked of it and plays the phones' side. Phones are bonded
- * only when listed in [bonded]. Notifications are acknowledged at once unless [autoAck] is off; then
- * [ack] does it. Not thread-safe: the tests run on one thread.
+ * A GATT server that records what [BleLink] asked of it and plays the phones' side. Notifications are
+ * acknowledged at once unless [autoAck] is off; then [ack] does it. Not thread-safe: the tests run on
+ * one thread.
  */
 class FakeBlePort : BlePort {
     private var onEvent: ((BleEvent) -> Unit)? = null
@@ -19,11 +17,9 @@ class FakeBlePort : BlePort {
     var stopped = 0
         private set
 
-    val bonded = mutableSetOf<String>()
-    val names = mutableMapOf<String, String>()
     val sizes = mutableMapOf<String, Int>()
 
-    /** Every answer given: device, request id, ok. */
+    /** Every answer given: device, request id, success. */
     val answers = mutableListOf<Triple<String, Int, Boolean>>()
 
     /** Fragments sent, per device, in order; one that failed is taken out again. */
@@ -48,6 +44,12 @@ class FakeBlePort : BlePort {
 
     private var nextRequestId = 1
 
+    /** Hears every fragment sent, as it goes out: the phone's side of a bridge to a real central's code. */
+    var onNotify: (device: String, fragment: ByteArray) -> Unit = { _, _ -> }
+
+    /** Hears every [disconnect] the link asks for. */
+    var onDisconnect: (device: String) -> Unit = {}
+
     override fun start(onEvent: (BleEvent) -> Unit) {
         started++
         this.onEvent = onEvent
@@ -67,6 +69,7 @@ class FakeBlePort : BlePort {
         if (device in inFlight) overlapped = true
         inFlight += device
         sent.getOrPut(device) { mutableListOf() } += fragment
+        onNotify(device, fragment)
         if (autoAck) ack(device)
         return true
     }
@@ -75,14 +78,11 @@ class FakeBlePort : BlePort {
         answers += Triple(device, requestId, ok)
     }
 
-    override fun isBonded(device: String) = device in bonded
-
     override fun fragmentSize(device: String) = sizes[device] ?: 20
-
-    override fun nameOf(device: String): String? = names[device]
 
     override fun disconnect(device: String) {
         disconnects += device
+        onDisconnect(device)
     }
 
     // --- The phones' side ---
@@ -100,10 +100,7 @@ class FakeBlePort : BlePort {
 
     fun inFlight(device: String) = device in inFlight
 
-    /** Writes [request] from [device], one fragment per write; returns the request ids used. */
-    fun write(device: String, request: BleRequest, size: Int = fragmentSize(device)): List<Int> =
-        writeBytes(device, BleCodec.encode(request), size)
-
+    /** Writes [message] from [device], one fragment per write; returns the request ids used. */
     fun writeBytes(device: String, message: ByteArray, size: Int = fragmentSize(device)): List<Int> =
         BleFraming.split(message, size).map { writeFragment(device, it) }
 
@@ -119,27 +116,28 @@ class FakeBlePort : BlePort {
         return id
     }
 
-    /** The answer to request [id], or null if none was given. */
-    fun answerTo(id: Int): Boolean? = answers.singleOrNull { it.second == id }?.third
+    /** Request [id] was answered once, with success. */
+    fun answered(id: Int): Boolean = answers.singleOrNull { it.second == id }?.third == true
 
-    /** Every complete message sent to [device], decoded; checks that one message's fragments were never mixed with another's. */
-    fun replies(device: String): List<BleReply> {
+    /** Request [id] was answered once, with an error. */
+    fun refused(id: Int): Boolean = answers.singleOrNull { it.second == id }?.third == false
+
+    /** The answer to request [id]: true for success, false for an error, null while there is none. */
+    fun answerTo(id: Int): Boolean? = answers.lastOrNull { it.second == id }?.third
+
+    /** Every complete message sent to [device], as sent; checks that one message's fragments were never mixed with another's. */
+    fun messages(device: String): List<ByteArray> {
         val assembler = BleFraming.Assembler()
         var expected = 0
-        val out = mutableListOf<BleReply>()
+        val out = mutableListOf<ByteArray>()
         sent[device].orEmpty().forEachIndexed { i, fragment ->
             val header = fragment[0].toInt() and 0xFF
             check(header and 0x7F == expected) { "fragment $i of $device has index ${header and 0x7F}, expected $expected" }
             expected = if (header and 0x80 != 0) 0 else (expected + 1) and 0x7F
-            val message = assembler.accept(fragment)
-            if (message != null) out += checkNotNull(BleCodec.decodeReply(message)) { "undecodable: ${message.decodeToString()}" }
+            assembler.accept(fragment)?.let { out += it }
         }
         return out
     }
-
-    fun states(device: String) = replies(device).filterIsInstance<BleReply.State>().map { it.state }
-
-    fun pairingInfo(): Boolean = checkNotNull(BleCodec.decodeInfo(info)).let { info -> info.pairing }
 
     fun infoValue(): BleInfo? = BleCodec.decodeInfo(info)
 }

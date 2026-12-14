@@ -12,33 +12,23 @@ class CodecTest {
             Command.SeekTo(12_000), Command.SeekBy(-SEEK_STEP_MS), Command.PlayVideo("abc"),
             Command.VolumeStep(1), Command.BrightnessStep(-1),
             Command.SetLock(true), Command.SetSleep(true), Command.SetCamera(false),
-        ).forEach { assertEquals(it, Codec.decodeCommand(Codec.encode(it))) }
+        ).forEach { assertEquals(Request.Cmd(it), Codec.decodeRequest(Codec.encode(Request.Cmd(it)))) }
     }
 
     @Test fun commandTypeIsSimpleName() {
-        assertEquals("VolumeStep", Regex(""""type":"(\w+)"""").find(Codec.encode(Command.VolumeStep(1)))?.groupValues?.get(1))
-    }
-
-    @Test fun stateRoundTrips() {
-        val m = ServerMessage.State(PlayerState(videoId = "a", playing = true, volume = 7, volumeMax = 15))
-        assertEquals(m, Codec.decodeServerMessage(Codec.encode(m)))
-    }
-
-    @Test fun errorRoundTrips() {
-        val m = ServerMessage.Error("bad_message")
-        assertEquals(m, Codec.decodeServerMessage(Codec.encode(m)))
+        val text = Codec.encode(Request.Cmd(Command.VolumeStep(1))).decodeToString()
+        assertEquals("VolumeStep", Regex(""""command":\{"type":"(\w+)"""").find(text)?.groupValues?.get(1))
     }
 
     @Test fun stateDefaultsSurviveRoundTrip() {
-        val m = ServerMessage.State(PlayerState())
-        val decoded = assertNotNull(Codec.decodeServerMessage(Codec.encode(m))) as ServerMessage.State
+        val decoded = assertNotNull(Codec.decodeReply(Codec.encode(Reply.State(PlayerState())))) as Reply.State
         assertEquals(BRIGHTNESS_MAX, decoded.state.brightness)
         assertEquals(PROTOCOL_VERSION, decoded.state.protocolVersion)
     }
 
-    @Test fun versionIsTwo() {
-        // 2 since SetSleep and SetCamera came in; bump it with every new command or state field.
-        assertEquals(2, PROTOCOL_VERSION)
+    @Test fun versionIsThree() {
+        // 3 since the pairing and the encrypted link; bump it with every new command or state field.
+        assertEquals(3, PROTOCOL_VERSION)
     }
 
     @Test fun cameraFramesAreAtMost64Kb() {
@@ -46,36 +36,32 @@ class CodecTest {
         assertEquals(64 * 1024, CAMERA_MAX_FRAME_BYTES)
     }
 
-    @Test fun unknownTypeIsNull() = assertNull(Codec.decodeCommand("""{"type":"Bogus"}"""))
+    private fun request(text: String) = Codec.decodeRequest(text.encodeToByteArray())
+
+    @Test fun unknownCommandTypeIsNull() = assertNull(request("""{"type":"Cmd","command":{"type":"Bogus"}}"""))
 
     @Test fun garbageIsNull() {
-        assertNull(Codec.decodeCommand("not json"))
-        assertNull(Codec.decodeServerMessage(""))
-        assertNull(Codec.decodeCommand(""))
-        assertNull(Codec.decodeLibrary(""))
+        assertNull(request("not json"))
+        assertNull(request(""))
     }
 
-    @Test fun wrongShapesAreNull() {
-        assertNull(Codec.decodeCommand("[]"))
-        assertNull(Codec.decodeCommand("42"))
-        assertNull(Codec.decodeCommand("null"))
-        assertNull(Codec.decodeCommand("{}"))
-        assertNull(Codec.decodeCommand("""{"type":"SeekTo","positionMs":"x"}"""))
-        assertNull(Codec.decodeCommand("""{"type":"SeekTo"}"""))
-        assertNull(Codec.decodeServerMessage("""{"type":"Bogus"}"""))
-        assertNull(Codec.decodeLibrary("[]"))
-        assertNull(Codec.decodeLibrary("""{"revision":"x"}"""))
+    @Test fun wrongCommandShapesAreNull() {
+        assertNull(request("""{"type":"Cmd","command":{"type":"SeekTo","positionMs":"x"}}"""))
+        assertNull(request("""{"type":"Cmd","command":{"type":"SeekTo"}}"""))
+        assertNull(request("""{"type":"Cmd","command":null}"""))
+        assertNull(request("""{"type":"Cmd"}"""))
+        assertNull(Codec.decodeReply("""{"type":"Library","library":{"revision":"x"}}""".encodeToByteArray()))
     }
 
     @Test fun unknownFieldIsIgnored() = assertEquals(
-        Command.VolumeStep(1),
-        Codec.decodeCommand("""{"type":"VolumeStep","delta":1,"future":true}"""),
+        Request.Cmd(Command.VolumeStep(1)),
+        request("""{"type":"Cmd","command":{"type":"VolumeStep","delta":1,"future":true},"x":[1]}"""),
     )
 
     @Test fun libraryRoundTrips() {
         val a = VideoItem("a", "Cars", "Movies", 60_000, 5_000, true)
         val b = VideoItem("b", "Planes", "Movies", 90_000, 0, false)
         val l = LibraryResponse(3, "a", listOf(LibrarySection("Movies", listOf(a, b))))
-        assertEquals(l, Codec.decodeLibrary(Codec.encode(l)))
+        assertEquals(Reply.Library(l), Codec.decodeReply(Codec.encode(Reply.Library(l))))
     }
 }

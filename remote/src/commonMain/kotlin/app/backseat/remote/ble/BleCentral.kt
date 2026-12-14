@@ -11,8 +11,9 @@ import kotlinx.coroutines.flow.emptyFlow
  * The remote's side of the Bluetooth LE link (see `app.backseat.protocol.Ble.kt`) is a central: it
  * scans for the player's service, connects, reads the info characteristic, subscribes to "from player"
  * and writes fragments to "to player". [BleCentral] and [BleConnection] are that, and nothing more: no
- * framing, no JSON, no rules. [BluetoothFinder] and [BluetoothLink] put the rules on top, and are tested
- * with a fake. `CoreBluetoothCentral` (iosMain) is the iPhone's; an Android one can follow.
+ * framing, no messages, no rules. [BluetoothFinder] and [BlePipe] put the rules on top, and are tested
+ * with a fake. `CoreBluetoothCentral` (iosMain) is the iPhone's, `AndroidBleCentral` (androidMain) the
+ * Android phone's. Nothing here needs encryption, so nothing makes the system ask to pair.
  *
  * Threading: every member is called on the view model's thread (the main thread), one call at a time
  * per connection: at most one of [BleConnection.readInfo], [BleConnection.subscribe] and
@@ -34,22 +35,12 @@ enum class BleRadio {
     Unsupported,
 }
 
-/** Why an operation failed. */
+/**
+ * Why an operation failed. Whether this phone may talk to the player is settled by the messages (a
+ * pairing, a session), never by the radio, so every failure is the same to the code above.
+ */
 enum class BleFailure {
-    /**
-     * ATT error 0x08, insufficient authorization: the player knows this phone's bond but does not have
-     * it on its list of remotes (never added, or forgotten), or is still finishing a pairing.
-     */
-    NotAuthorized,
-
-    /**
-     * There is no working bond: pairing was declined, failed or timed out, or the player removed its
-     * side of it (ATT insufficient authentication or encryption, "peer removed pairing information",
-     * "encryption timed out").
-     */
-    NotPaired,
-
-    /** Anything else: not connected, disconnected, an unexpected ATT error. */
+    /** Not connected, disconnected, an ATT error, or anything else. */
     Failed,
 }
 
@@ -69,8 +60,9 @@ interface BleCentral {
     /**
      * Scans for players (peripherals advertising `BLE_SERVICE_UUID`) for as long as it is collected and
      * emits each one's identifier when it is seen; the same one may be emitted more than once. The
-     * identifier is stable for a bonded player and is what [connect] takes. Completes when the radio
-     * stops being [BleRadio.On] (at once if it is not); throws nothing.
+     * identifier is what [connect] takes; it may change when the player's private address rotates (no
+     * bond resolves it), so the player is known by the id its info tells, never by this. Completes when
+     * the radio stops being [BleRadio.On] (at once if it is not); throws nothing.
      */
     fun scan(): Flow<String>
 
@@ -101,25 +93,26 @@ interface BleConnection {
     val notifications: ReceiveChannel<ByteArray>
 
     /**
-     * Reads the info characteristic (no encryption needed, so never a pairing prompt).
+     * Reads the info characteristic.
      *
      * @throws BleException on failure.
      */
     suspend fun readInfo(): ByteArray
 
     /**
-     * Subscribes to "from player". Its descriptor needs an encrypted link: without a bond this is what
-     * makes the system ask to pair, on both phones, and it returns only when that is over.
+     * Subscribes to "from player" (writes its client configuration descriptor) and returns once the
+     * player has confirmed it: the player drops what is written before that, so nothing may be.
      *
-     * @throws BleException with [BleFailure.NotAuthorized] when the player refuses this phone,
-     *   [BleFailure.NotPaired] when pairing did not happen, [BleFailure.Failed] otherwise.
+     * @throws BleException on failure, an error answer included (as for [write]).
      */
     suspend fun subscribe()
 
     /**
-     * Writes one fragment (at most [maxFragment] bytes) to "to player", with response.
+     * Writes one fragment (at most [maxFragment] bytes) to "to player", with response; returns once the
+     * player has answered with success (the answer tells nothing more).
      *
-     * @throws BleException as [subscribe].
+     * @throws BleException on failure, an error answer included: the player answers so when it no longer
+     *   holds this connection, which then is of no use.
      */
     suspend fun write(fragment: ByteArray)
 

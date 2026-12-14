@@ -2,24 +2,33 @@ package app.backseat.child.store
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.core.content.edit
-import app.backseat.child.ble.BluetoothRemote
-import app.backseat.child.ble.BluetoothRemotes
 import app.backseat.child.core.StateStore
+import app.backseat.child.pairing.PairedRemote
 import app.backseat.protocol.BRIGHTNESS_MAX
+import app.backseat.protocol.secure.PairingWire
 
 /**
- * [StateStore] in one SharedPreferences file. Every write uses `apply()`: memory is updated at once
- * and the disk write happens off the calling thread.
+ * [StateStore] in one SharedPreferences file. Most writes use `apply()`: memory is updated at once and
+ * the disk write happens off the calling thread. The paired remotes and the player's id are written
+ * with `commit()` instead, on the calling thread: a remote removed must never come back after the
+ * process dies (see [StoredRemotes]), and remotes know their player by its id. Both are one small key,
+ * written rarely: when a remote is added (the server's or Bluetooth's thread), removed (the main thread,
+ * from parent settings), and the id once in the player's life. The paired remotes are kept encrypted by
+ * [vault].
  */
-class PrefsStateStore(context: Context) : StateStore {
+class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : StateStore {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val storedRemotes = StoredRemotes(vault) { Log.w(TAG, it) }
 
     init {
         // Earlier versions kept the videos the player failed on here, for good. They are kept for the
         // process only now; a set left from before is dropped, so those videos can be played again.
         if (prefs.contains(LEGACY_UNPLAYABLE)) write { remove(LEGACY_UNPLAYABLE) }
+        // The Bluetooth allow-list of earlier versions: remotes now pair with a code, on both links.
+        if (prefs.contains(LEGACY_BLUETOOTH_REMOTES)) write { remove(LEGACY_BLUETOOTH_REMOTES) }
     }
 
     override fun position(id: String): Long = prefs.getLong(POSITION + id, 0L)
@@ -59,12 +68,32 @@ class PrefsStateStore(context: Context) : StateStore {
         get() = prefs.getInt(BRIGHTNESS, BRIGHTNESS_MAX)
         set(value) = write { putInt(BRIGHTNESS, value) }
 
-    override var bluetoothRemotes: List<BluetoothRemote>
-        get() = BluetoothRemotes.decode(prefs.getString(BLUETOOTH_REMOTES, null))
-        set(value) = write { putString(BLUETOOTH_REMOTES, BluetoothRemotes.encode(value)) }
+    override var remotes: List<PairedRemote>
+        get() = storedRemotes.read(prefs.getString(REMOTES, null))
+        set(value) {
+            val text = storedRemotes.write(value)
+            writeNow { if (text == null) remove(REMOTES) else putString(REMOTES, text) }
+        }
+
+    // Synchronized so two first reads at once cannot make two ids.
+    override val playerId: String
+        get() = synchronized(this) {
+            prefs.getString(PLAYER_ID, null)?.takeIf(PairingWire::isId)
+                ?: PairingWire.newId().also { id -> writeNow { putString(PLAYER_ID, id) } }
+        }
 
     /** `commit = false`: `apply()`, an asynchronous disk write. */
     private inline fun write(change: SharedPreferences.Editor.() -> Unit) = prefs.edit(commit = false, action = change)
+
+    /**
+     * `commit = true`: on disk when this returns. A failed commit is only logged: memory has the change
+     * anyway, and the next write of the key tries again.
+     */
+    private inline fun writeNow(change: SharedPreferences.Editor.() -> Unit) {
+        val editor = prefs.edit()
+        editor.change()
+        if (!editor.commit()) Log.w(TAG, "a write did not reach the disk")
+    }
 
     private companion object {
         const val FILE = "backseat_state"
@@ -77,7 +106,10 @@ class PrefsStateStore(context: Context) : StateStore {
         const val BRIGHTNESS = "brightness"
         const val SETUP_DONE_ONCE = "setup_completed_once"
         const val SIDE_INSET = "side_inset_dp"
-        const val BLUETOOTH_REMOTES = "bluetooth_remotes"
+        const val LEGACY_BLUETOOTH_REMOTES = "bluetooth_remotes"
+        const val REMOTES = "remotes"
+        const val PLAYER_ID = "player_id"
+        const val TAG = "Backseat"
         const val DEFAULT_SIDE_INSET_DP = 96
     }
 }
