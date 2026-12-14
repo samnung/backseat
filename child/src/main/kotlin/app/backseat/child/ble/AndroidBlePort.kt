@@ -385,6 +385,10 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
                 // One write is one fragment: long (prepared) writes are not part of the link.
                 preparedWrite || offset != 0 ->
                     if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED)
+                // A connection this server never saw begin (it was opened before the server) is no
+                // phone of the link's: refused here, as the link would, since answer() could not reach it.
+                !devices.containsKey(device.address) ->
+                    if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
                 else -> emit(BleEvent.Written(device.address, requestId.takeIf { responseNeeded }, value ?: ByteArray(0)))
             }
         }
@@ -409,6 +413,10 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         ) {
             if (descriptor.uuid != CLIENT_CONFIG || preparedWrite || offset != 0 || value == null || value.size != 2) {
                 if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED)
+                return
+            }
+            if (!devices.containsKey(device.address)) { // as for a write
+                if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
                 return
             }
             // Bit 0: notifications. Indications (bit 1) are not offered.
