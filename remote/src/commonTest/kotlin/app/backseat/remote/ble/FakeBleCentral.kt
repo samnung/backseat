@@ -60,6 +60,12 @@ class FakePlayer(val id: String, val playerId: String = PLAYER_ID) {
     /** Set to leave every Hello unanswered. */
     var silentToHello = false
 
+    /** RemoteKeys still to leave unanswered, from the next one on: the player's answers no longer reach this phone. */
+    var silentToRemoteKeys = 0
+
+    /** Set to answer every write with an error, as the real player does on a connection it has let go. */
+    var refusesWrites = false
+
     /** The remotes it knows: id to key. A pairing adds to it, [forget] removes. */
     val remotes = mutableMapOf<String, ByteArray>()
     val names = mutableMapOf<String, String>()
@@ -233,6 +239,7 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
             player.writeFailures--
             throw BleException(BleFailure.Failed, "write failed")
         }
+        if (player.refusesWrites) throw BleException(BleFailure.Failed, "write not permitted")
         written += fragment
         if (!subscribed) {
             player.writesBeforeSubscription++
@@ -283,6 +290,11 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
 
     private fun pairing(message: ByteArray) {
         if (message[0].toInt() == PairingWire.REMOTE_KEY) {
+            if (player.silentToRemoteKeys > 0) {
+                player.silentToRemoteKeys--
+                exchange = null
+                return
+            }
             if (!player.info.pairing) {
                 exchange = null
                 send(PairingWire.failed(PairingFailure.Closed))

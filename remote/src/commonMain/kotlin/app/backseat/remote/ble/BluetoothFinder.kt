@@ -64,7 +64,10 @@ class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
  * 5. Unpaired: an offer ([PairingOffer]) that follows the info, read every second. Its [PairingOffer.pair]
  *    runs the exchange on this connection, between info reads. Once a pairing for this player is stored
  *    (the view model keeps the one a code made), the offer goes and the handshake follows at once, on
- *    the same connection.
+ *    the same connection. A Failed the player sent leaves the connection as it is; a write the player
+ *    refuses, or a step it does not answer at all, ends it (see [pair] and [BlePipe]): the player has let
+ *    this phone go, or its answers no longer arrive, and the next code is tried on a new connection.
+ *    Likewise a handshake with no answer in time ends the connection.
  *
  * Info reads, the pairing exchange and the handshake share the connection and take turns: one at a time,
  * so a central never has two operations under way, and nothing is written between a Hello and its Ready.

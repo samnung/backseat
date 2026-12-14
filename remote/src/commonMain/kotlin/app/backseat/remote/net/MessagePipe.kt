@@ -43,7 +43,10 @@ sealed interface PairOutcome {
 
 /**
  * Runs one pairing exchange with [code], introducing this remote as [name]. Each answer of the player
- * must come within [stepTimeoutMs]. Leaves the pipe open: closing it is the caller's.
+ * must come within [stepTimeoutMs]. Leaves the pipe open, closing it is the caller's, but for one case:
+ * a step the player does not answer at all in time closes it. The player answers every step at once,
+ * even with Failed, so silence means its answers no longer arrive on this connection (over Bluetooth,
+ * one the player has let go while the system kept it up); a new connection is the only way on.
  *
  * Throws [IllegalArgumentException] when [code] is not six digits or [name] not 1 to 64 bytes of UTF-8.
  */
@@ -51,8 +54,12 @@ suspend fun MessagePipe.pair(code: String, name: String, stepTimeoutMs: Long = 5
     val exchange = RemotePairing(code, name)
     if (!send(exchange.start())) return PairOutcome.Failed
     while (true) {
-        val message = withTimeoutOrNull(stepTimeoutMs) { incoming.receiveCatching() }?.getOrNull()
-            ?: return PairOutcome.Failed
+        val received = withTimeoutOrNull(stepTimeoutMs) { incoming.receiveCatching() }
+        if (received == null) {
+            close()
+            return PairOutcome.Failed
+        }
+        val message = received.getOrNull() ?: return PairOutcome.Failed // the connection ended
         when (val step = exchange.receive(message)) {
             is RemotePairing.Step.Send -> if (!sendAll(step.messages)) return PairOutcome.Failed
             // A closing message that cannot go out leaves the player without this remote: no use keeping it.

@@ -94,13 +94,23 @@ class SecureLinkTest {
         assertEquals(PairOutcome.Failed, player.pairingPipe().pair("123456", "Phone"))
     }
 
-    @Test fun aPlayerThatStopsAnsweringIsFailedAfterTheTimeout() = runTest {
+    @Test fun aPlayerThatStopsAnsweringIsFailedAfterTheTimeoutAndThePipeClosed() = runTest {
         val player = FakePlayer(backgroundScope).apply { afterKey = FakePlayer.AfterKey.FallSilent }
-        val outcome = async { player.pairingPipe().pair("123456", "Phone") }
+        val pipe = player.pairingPipe()
+        val outcome = async { pipe.pair("123456", "Phone") }
         advanceTimeBy(4_999)
         assertFalse(outcome.isCompleted)
+        assertFalse(pipe.closed)
         advanceTimeBy(2)
         assertEquals(PairOutcome.Failed, outcome.await())
+        assertTrue(pipe.closed) // silence: this connection is no use any more
+    }
+
+    @Test fun aFailedFromThePlayerLeavesThePipeOpen() = runTest {
+        val player = FakePlayer(backgroundScope).apply { refusal = PairingFailure.Busy }
+        val pipe = player.pairingPipe()
+        assertEquals(PairOutcome.Failed, pipe.pair("123456", "Phone"))
+        assertFalse(pipe.closed)
     }
 
     @Test fun aPlayerThatHangsUpIsFailed() = runTest {

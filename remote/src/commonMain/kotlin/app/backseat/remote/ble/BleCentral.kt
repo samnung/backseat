@@ -103,15 +103,16 @@ interface BleConnection {
      * Subscribes to "from player" (writes its client configuration descriptor) and returns once the
      * player has confirmed it: the player drops what is written before that, so nothing may be.
      *
-     * @throws BleException on failure.
+     * @throws BleException on failure, an error answer included (as for [write]).
      */
     suspend fun subscribe()
 
     /**
      * Writes one fragment (at most [maxFragment] bytes) to "to player", with response; returns once the
-     * player has answered (always with success: the answer tells nothing more).
+     * player has answered with success (the answer tells nothing more).
      *
-     * @throws BleException on failure.
+     * @throws BleException on failure, an error answer included: the player answers so when it no longer
+     *   holds this connection, which then is of no use.
      */
     suspend fun write(fragment: ByteArray)
 

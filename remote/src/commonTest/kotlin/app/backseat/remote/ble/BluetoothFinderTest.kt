@@ -179,6 +179,61 @@ class BluetoothFinderTest {
         r.assertSubscribedBeforeWriting()
     }
 
+    @Test fun aPairingThePlayerNeverAnswersEndsTheConnectionAndTheNextCodeWorksOnANewOne() = runTest {
+        val r = rig(stored = null, pairing = true)
+        advanceTimeBy(100)
+        r.player().silentToRemoteKeys = 1 // its answers no longer reach this phone, say
+        val outcome = r.pair(this)
+        advanceTimeBy(4_900)
+        assertFalse(outcome.isCompleted)
+        advanceTimeBy(200) // the step's 5 s are over
+        assertEquals(PairOutcome.Failed, outcome.await())
+        assertTrue(r.central.connections.first().disconnected)
+        advanceTimeBy(1_000) // the offer goes with the connection
+        assertNull(r.offer)
+        advanceTimeBy(2_100) // and comes back on a new one
+        assertEquals(2, r.central.connects.size)
+        assertTrue(r.offer!!.open)
+        val again = r.pair(this)
+        advanceTimeBy(2_000)
+        assertIs<PairOutcome.Paired>(again.await())
+        assertTrue(r.handle.isCompleted)
+        assertSame(r.central.connections[1], r.player().connection)
+        assertTrue(r.player().connection.inSession)
+        r.assertSubscribedBeforeWriting()
+    }
+
+    @Test fun aFailedThePlayerSentKeepsTheConnection() = runTest {
+        val r = rig(stored = null, pairing = true)
+        advanceTimeBy(100)
+        val offer = assertNotNull(r.offer)
+        r.player().info = BleInfo(pairing = false, player = PLAYER_ID)
+        val outcome = r.pair(this)
+        advanceTimeBy(100)
+        assertEquals(PairOutcome.Closed, outcome.await())
+        advanceTimeBy(10_000)
+        assertFalse(r.central.connection.disconnected)
+        assertEquals(1, r.central.connects.size)
+        assertSame(offer, r.offers[0])
+    }
+
+    @Test fun aPairingWhoseWritesThePlayerRefusesEndsTheConnectionAtOnce() = runTest {
+        val r = rig(stored = null, pairing = true)
+        advanceTimeBy(100)
+        r.player().refusesWrites = true // the player let this phone go, and its system kept the connection
+        val outcome = r.pair(this)
+        advanceTimeBy(100)
+        assertEquals(PairOutcome.Failed, outcome.await())
+        assertTrue(r.central.connections.first().disconnected)
+        r.player().refusesWrites = false // a new connection is served again
+        advanceTimeBy(3_100)
+        assertEquals(2, r.central.connects.size)
+        val again = r.pair(this)
+        advanceTimeBy(2_000)
+        assertIs<PairOutcome.Paired>(again.await())
+        assertTrue(r.handle.isCompleted)
+    }
+
     @Test fun aPairingRefusedWhileClosedLeavesTheOfferAsItIs() = runTest {
         val r = rig(stored = null, pairing = true)
         advanceTimeBy(100)
