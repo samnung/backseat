@@ -2,9 +2,15 @@ package app.backseat.remote.net
 
 import app.backseat.protocol.secure.PlayerPairing
 import io.ktor.client.engine.cio.CIO
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -68,6 +74,47 @@ class KtorConnectorPairTest {
         assertTrue(!hungUpEarly, "the remote closed before the player did")
         // Then the connection ends: with an answering close frame, or (Ktor's client does either) dropped.
         assertTrue(answer == 0x8 || answer == -1, "after the player's close: $answer")
+    }
+
+    @Test fun thePairingIsKeptOnceAndOnlyAfterThePlayerClosed() = runBlocking {
+        val server = server()
+        val keeps = AtomicInteger()
+        var keptBeforeTheClose = -1
+        val serving = thread {
+            server.accept()
+            check(server.servePairing(CODE))
+            // The player is storing the remote: the remote must not act on the pairing yet.
+            server.readTimeout(300)
+            runCatching { server.nextFrame() }
+            keptBeforeTheClose = keeps.get()
+            server.readTimeout(5_000)
+            server.closeFrame()
+            server.nextOpcode()
+        }
+        val outcome = withTimeout(5_000) { connector(server).pair("127.0.0.1", CODE, "Test phone") { keeps.incrementAndGet() } }
+        serving.join()
+        assertIs<PairOutcome.Paired>(outcome)
+        assertEquals(0, keptBeforeTheClose)
+        assertEquals(1, keeps.get())
+    }
+
+    @Test fun aPairingCancelledBeforeTheExchangeMadeOneKeepsNothing() = runBlocking {
+        val server = server()
+        val keeps = AtomicInteger()
+        val keyRead = CountDownLatch(1)
+        val serving = thread {
+            server.accept()
+            server.nextFrame() // the RemoteKey; the player then says nothing
+            keyRead.countDown()
+            server.readTimeout(5_000)
+            runCatching { server.nextFrame() }
+        }
+        val connector = connector(server)
+        val pairing = launch(Dispatchers.Default) { connector.pair("127.0.0.1", CODE, "Test phone") { keeps.incrementAndGet() } }
+        assertTrue(keyRead.await(5, TimeUnit.SECONDS))
+        pairing.cancelAndJoin()
+        serving.join()
+        assertEquals(0, keeps.get())
     }
 
     @Test fun aPlayerThatNeverClosesIsLeftAfterTwoSeconds() = runBlocking {

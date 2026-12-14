@@ -24,6 +24,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -98,15 +99,31 @@ class KtorConnector(
             currentCoroutineContext().ensureActive()
             return PairOutcome.Failed
         }
+        // The pairing the exchange made, handed to [keep] only once the player has closed the socket (it
+        // does so after it has stored this remote), or the wait for that is over: a pairing kept at once
+        // would wake the caller's connect, whose Hello could reach the player before it holds the remote,
+        // and be refused. Also handed over when the caller is cancelled after the exchange made it, while
+        // the closing message goes out or during the wait: the player may hold the remote by then.
+        var made: Pairing? = null
+        var handed = false
+        fun handOver() {
+            val pairing = made ?: return // the exchange made none: nothing to keep
+            if (handed) return
+            handed = true
+            keep(pairing)
+        }
         try {
-            val outcome = pipe.pair(code, name, keep = keep)
+            val outcome = pipe.pair(code, name) { made = it }
             // The player keeps this remote only once it has the closing message, and then closes the
-            // socket itself: hanging up first could lose that message on the way. The pairing is with
-            // [keep] already, so a caller cancelled during this wait loses nothing.
+            // socket itself: hanging up first could lose that message on the way.
             if (outcome is PairOutcome.Paired) {
                 withTimeoutOrNull(PAIRED_CLOSE_WAIT_MS) { while (pipe.incoming.receiveCatching().isSuccess) continue }
+                handOver()
             }
             return outcome
+        } catch (e: CancellationException) {
+            handOver()
+            throw e
         } finally {
             pipe.close()
         }

@@ -11,10 +11,12 @@ interface PairingOffer {
     val open: Boolean
 
     /**
-     * One pairing exchange with [code] (six digits). The pairing it makes goes to [keep], on the
-     * caller's thread, the moment the exchange has made it (see `MessagePipe.pair`): before
-     * [PairOutcome.Paired] is returned, and also when the caller is cancelled after that moment, so a
-     * remote the player has kept is never lost on the way back. [keep] stores it.
+     * One pairing exchange with [code] (six digits). The pairing it makes goes to [keep], once, on the
+     * caller's thread, before [PairOutcome.Paired] is returned, and also when the caller is cancelled
+     * after the exchange made it, so a remote the player has kept is never lost on the way back. [keep]
+     * stores it. Over Wi-Fi that is once the player has closed the exchange (`Connector.pair`); over
+     * Bluetooth the moment the last message is out (`MessagePipe.pair`), as the player answers nothing
+     * after it.
      */
     suspend fun pair(code: String, keep: (Pairing) -> Unit): PairOutcome
 }

@@ -31,8 +31,10 @@ interface Connector {
 
     /**
      * One pairing exchange with the player at [host], introducing this remote as [name]: a connection
-     * that cannot be opened is [PairOutcome.Failed]. The pairing goes to [keep] the moment it is made,
-     * as `MessagePipe.pair` says, even if this is cancelled afterwards. Throws only
+     * that cannot be opened is [PairOutcome.Failed]. The pairing goes to [keep] once the player has
+     * closed the exchange (it has stored this remote by then) or a short wait for that is over, before
+     * [PairOutcome.Paired] is returned; and also when this is cancelled after the exchange made it, so a
+     * remote the player may hold is never lost. Never twice. Throws only
      * [IllegalArgumentException], for a [code] that is not six digits or a [name] that is not 1 to 64
      * bytes of UTF-8.
      */
