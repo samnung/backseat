@@ -10,9 +10,13 @@ import app.backseat.protocol.BRIGHTNESS_MAX
 import app.backseat.protocol.secure.PairingWire
 
 /**
- * [StateStore] in one SharedPreferences file. Every write uses `apply()`: memory is updated at once
- * and the disk write happens off the calling thread. The paired remotes are kept encrypted by
- * [vault]; see [StoredRemotes].
+ * [StateStore] in one SharedPreferences file. Most writes use `apply()`: memory is updated at once and
+ * the disk write happens off the calling thread. The paired remotes and the player's id are written
+ * with `commit()` instead, on the calling thread: a remote removed must never come back after the
+ * process dies (see [StoredRemotes]), and remotes know their player by its id. Both are one small key,
+ * written rarely: when a remote is added (the server's or Bluetooth's thread), removed (the main thread,
+ * from parent settings), and the id once in the player's life. The paired remotes are kept encrypted by
+ * [vault].
  */
 class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : StateStore {
 
@@ -68,18 +72,28 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         get() = storedRemotes.read(prefs.getString(REMOTES, null))
         set(value) {
             val text = storedRemotes.write(value)
-            write { if (text == null) remove(REMOTES) else putString(REMOTES, text) }
+            writeNow { if (text == null) remove(REMOTES) else putString(REMOTES, text) }
         }
 
     // Synchronized so two first reads at once cannot make two ids.
     override val playerId: String
         get() = synchronized(this) {
             prefs.getString(PLAYER_ID, null)?.takeIf(PairingWire::isId)
-                ?: PairingWire.newId().also { id -> write { putString(PLAYER_ID, id) } }
+                ?: PairingWire.newId().also { id -> writeNow { putString(PLAYER_ID, id) } }
         }
 
     /** `commit = false`: `apply()`, an asynchronous disk write. */
     private inline fun write(change: SharedPreferences.Editor.() -> Unit) = prefs.edit(commit = false, action = change)
+
+    /**
+     * `commit = true`: on disk when this returns. A failed commit is only logged: memory has the change
+     * anyway, and the next write of the key tries again.
+     */
+    private inline fun writeNow(change: SharedPreferences.Editor.() -> Unit) {
+        val editor = prefs.edit()
+        editor.change()
+        if (!editor.commit()) Log.w(TAG, "a write did not reach the disk")
+    }
 
     private companion object {
         const val FILE = "backseat_state"
