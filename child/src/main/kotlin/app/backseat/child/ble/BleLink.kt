@@ -163,7 +163,10 @@ class BleLink(
      * Keeps at most [MAX_WITHOUT_SESSION] phones without a session. The oldest idle ones go first; one
      * that is pairing or in its handshake only when no idle one is left, so a stranger's connections
      * cannot push a parent's phone out of its exchange (which would cost the code). Only one exchange
-     * runs at a time, and only a paired remote gets a handshake that waits, so this shelters no stranger.
+     * runs at a time, but a handshake that waits is not only a paired remote's: a remote's id travels in
+     * the clear in every Hello, so anyone who has seen one gets a Welcome and a 5 s wait with it (five
+     * times on a connection, then again on a new one). Four such phones keep every new phone out for as
+     * long as they keep at it, as a jammer in range could anyway.
      */
     private fun makeRoom() {
         val waiting = phones.values.filter { it.session == null }

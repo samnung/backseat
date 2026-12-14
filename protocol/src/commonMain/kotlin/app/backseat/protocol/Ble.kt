@@ -10,7 +10,8 @@ import kotlinx.serialization.json.Json
  *
  * The player advertises [BLE_SERVICE_UUID], connectable. The service holds three characteristics. None
  * of them, nor the notify descriptor, needs an encrypted link, so the system never asks to pair; a bond
- * left from version 1 does no harm and is not used. Who may do what is settled by the messages below.
+ * left from version 1 is not used (whether it gets in the way has not been tried; the README asks to
+ * remove it on both phones). Who may do what is settled by the messages below.
  *
  * - [BLE_INFO_UUID]: read. UTF-8 JSON [BleInfo], e.g.
  *   `{"link":2,"protocol":3,"pairing":false,"player":"00112233445566ff"}`. A remote reads it first: `link`

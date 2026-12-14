@@ -336,3 +336,19 @@ from them. Where it disagrees with the text above, this section is right.
    when the player app restarted is ignored until it connects again.
 10. **Not built, on purpose:** a limit per device on sockets in a handshake; a confirmation before "Forget all
     remotes"; entering the code from a hardware keyboard.
+11. **A device posing as the player does learn something** (7.2 says it "learns nothing"): one "not this digit"
+    per try the parent makes, the digit of the round where the remote stopped. The real player's code does not
+    change, because the player never saw that try. It is harmless: about five tries per digit would be needed,
+    each one a parent typing the same code again after "The code did not match", within the 2 minutes the code
+    lasts.
+12. **A phone the player has let go over Bluetooth is answered with an error.** Android's GATT server may keep
+    a connection it was asked to drop. While the player holds a phone, every write of it is answered with
+    success; once it has let the phone go (pushed out, five refusals, its remote removed), or for a phone it
+    never saw connect, a write or a subscription is answered "write not permitted", which the remote's system
+    reports as a failed write: the remote ends that connection and makes a new one. A pairing step the player
+    does not answer at all ends the remote's connection too.
+13. **The two places a remote learns the protocol never move.** `/v3/ping` and the Bluetooth info
+    characteristic (in the same service) keep their address and their shape in every later version. A later
+    version changes the number they answer with, and adds its new paths and characteristics beside them. "Update
+    the app on both phones" can be shown only while these two answer: if they moved, a remote one version behind
+    would show "Searching…" and nothing else.

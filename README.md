@@ -152,7 +152,7 @@ To remove a remote, open **Remotes** in parent settings and tap **Remove** next 
 
 **Update both apps together.** The old protocol is gone, and it was not kept for older versions. An older app and a newer one do not connect, whichever way round they are. Over Wi-Fi, the older side asks for paths the newer one does not have, and the newer side asks for paths the older one does not have, so neither finds the other. Over Bluetooth, the service is the same, but the characteristics inside it have new ids, so a connection starts and then fails, and the remote tries again every couple of seconds. In none of these cases does the remote say "Update the app on both phones"; it just does not connect. If a remote cannot find a player that worked before, update both apps. Every remote has to be paired again after the update.
 
-The system's own Bluetooth pairing between the phones is no longer used. If the phones were paired that way before, you can remove it by hand in each phone's Bluetooth settings; it does no harm if you leave it.
+The system's own Bluetooth pairing between the phones is no longer used. If the phones were paired that way before, remove that pairing on both phones (Settings → Bluetooth, the other phone, Forget or Unpair): it is not used any more, and one that is removed on one phone only may keep an iPhone from connecting.
 
 ## Parent settings
 
@@ -231,6 +231,8 @@ The player listens on port `8765`. The paths carry the protocol version, so a re
 
 Over Bluetooth, the same messages run on a service with one characteristic to read, one to write and one to be notified on. The only thing a device can read without being paired is the info characteristic, which holds the same three facts as `/v3/ping` plus the Bluetooth link version.
 
+`/v3/ping` and the Bluetooth info characteristic are the two places where a remote learns which protocol a player speaks. They keep their address and their shape in every later version: a later version only changes the number they answer with, and adds its own paths and characteristics beside them. A remote can say "Update the app on both phones" only while these two still answer; if they moved, a remote one version behind would just not find the player.
+
 The messages are defined in [`protocol/`](protocol/src/commonMain/kotlin/app/backseat/protocol). Every state message carries a protocol version. If a player answers with a protocol number that is not the remote's own, the remote says "Update the app on both phones" instead of misbehaving.
 
 ## Security and privacy
@@ -243,7 +245,7 @@ Backseat is made for a network you trust: your own hotspot or your home Wi-Fi. P
 - **The keys stay on the phones.** The player keeps its remotes' keys in the app's private storage, locked with a key in the Android Keystore; the iPhone remote keeps its pairing in the Keychain, on that device only.
 - **What anyone in reach gets.** Over Wi-Fi only a device on the player's own network is answered; over Bluetooth, any device in range. Either way it learns only that a Backseat player is there, its id, whether pairing mode is open, and the version numbers (`/v3/ping`, or the Bluetooth info). Everything else needs a pairing. Nothing is sent to the internet.
 - **Nothing is stored.** The camera picture is neither recorded nor saved, and has no sound. Over Bluetooth it is never sent.
-- **Pairing can be disturbed.** A device in range that keeps starting pairing attempts can make yours fail for as long as it keeps at it. It cannot pair itself, and remotes that are already paired are not affected.
+- **Pairing and new connections can be disturbed.** A device in range that keeps starting pairing attempts can make yours fail for as long as it keeps at it; it cannot pair itself. A device on the Wi-Fi can also hold the player's 8 places for connections in their handshake, and one in Bluetooth range the 4 places for phones without a session: for as long as it does, a remote that is already paired cannot connect anew over that link. A remote whose connection is up already is not affected.
 - **No forward secrecy.** Someone who recorded the traffic and later takes the key out of an unlocked phone could read the recording.
 - **The lock is a soft lock**, sized for a toddler. The app comes back to the front if it is left, but a determined older child could get out.
 
