@@ -249,7 +249,7 @@ class BluetoothEndToEndTest {
             return null
         }
 
-        override suspend fun pair(host: String, code: String, name: String): PairOutcome = PairOutcome.Failed
+        override suspend fun pair(host: String, code: String, name: String, keep: (Pairing) -> Unit): PairOutcome = PairOutcome.Failed
 
         override suspend fun open(host: String, pairing: Pairing): Link = throw IllegalStateException("no Wi-Fi")
 

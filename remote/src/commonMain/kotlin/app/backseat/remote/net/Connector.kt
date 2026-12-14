@@ -31,10 +31,12 @@ interface Connector {
 
     /**
      * One pairing exchange with the player at [host], introducing this remote as [name]: a connection
-     * that cannot be opened is [PairOutcome.Failed]. Throws only [IllegalArgumentException], for a
-     * [code] that is not six digits or a [name] that is not 1 to 64 bytes of UTF-8.
+     * that cannot be opened is [PairOutcome.Failed]. The pairing goes to [keep] the moment it is made,
+     * as `MessagePipe.pair` says, even if this is cancelled afterwards. Throws only
+     * [IllegalArgumentException], for a [code] that is not six digits or a [name] that is not 1 to 64
+     * bytes of UTF-8.
      */
-    suspend fun pair(host: String, code: String, name: String): PairOutcome
+    suspend fun pair(host: String, code: String, name: String, keep: (Pairing) -> Unit = {}): PairOutcome
 
     /**
      * The control session on `/v3/control`, its handshake done with [pairing]. Throws

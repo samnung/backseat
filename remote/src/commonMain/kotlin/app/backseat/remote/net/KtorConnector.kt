@@ -90,7 +90,7 @@ class KtorConnector(
         null
     }
 
-    override suspend fun pair(host: String, code: String, name: String): PairOutcome {
+    override suspend fun pair(host: String, code: String, name: String, keep: (Pairing) -> Unit): PairOutcome {
         require(PairingWire.isCode(code)) { "a code is six digits" }
         val pipe = try {
             pipe(client, host, Paths.PAIR)
@@ -99,9 +99,10 @@ class KtorConnector(
             return PairOutcome.Failed
         }
         try {
-            val outcome = pipe.pair(code, name)
+            val outcome = pipe.pair(code, name, keep = keep)
             // The player keeps this remote only once it has the closing message, and then closes the
-            // socket itself: hanging up first could lose that message on the way.
+            // socket itself: hanging up first could lose that message on the way. The pairing is with
+            // [keep] already, so a caller cancelled during this wait loses nothing.
             if (outcome is PairOutcome.Paired) {
                 withTimeoutOrNull(PAIRED_CLOSE_WAIT_MS) { while (pipe.incoming.receiveCatching().isSuccess) continue }
             }

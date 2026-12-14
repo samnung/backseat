@@ -291,20 +291,24 @@ class RemoteViewModel(
         run.note = null
         run.pairingJob = run.scope.launch {
             var madePairing = false
+            // Called by the exchange the moment it has made the pairing, even when this is being cancelled
+            // (the app leaving the screen): the player may have kept this remote, so it must be kept here.
+            fun keep(made: Pairing) {
+                if (madePairing) return
+                madePairing = true // the entry stays as it is until the connect after it ends
+                pairings.pairing = made // replaces any other; the offer then connects with it
+                run.paired = over
+            }
             try {
                 val outcome = try {
-                    offer.pair(code)
+                    offer.pair(code, ::keep)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     PairOutcome.Failed
                 }
                 when (outcome) {
-                    is PairOutcome.Paired -> {
-                        pairings.pairing = outcome.pairing // replaces any other; the offer then connects with it
-                        run.paired = over
-                        madePairing = true // the entry stays as it is until the connect after it ends
-                    }
+                    is PairOutcome.Paired -> keep(outcome.pairing) // kept by the exchange already
                     PairOutcome.WrongCode -> run.note = CodeNote.NoMatch
                     PairOutcome.Failed -> run.note = CodeNote.NotFinished
                     PairOutcome.Closed -> Unit

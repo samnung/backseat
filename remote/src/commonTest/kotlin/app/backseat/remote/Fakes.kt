@@ -183,7 +183,7 @@ class FakeConnector : Connector {
         return null
     }
 
-    override suspend fun pair(host: String, code: String, name: String): PairOutcome {
+    override suspend fun pair(host: String, code: String, name: String, keep: (Pairing) -> Unit): PairOutcome {
         pairCalls += host to code
         pairNames += name
         try {
@@ -193,7 +193,7 @@ class FakeConnector : Connector {
             pairsCancelled++
             throw e
         }
-        return pairOutcome
+        return pairOutcome.also { if (it is PairOutcome.Paired) keep(it.pairing) }
     }
 
     override suspend fun open(host: String, pairing: Pairing): Link {

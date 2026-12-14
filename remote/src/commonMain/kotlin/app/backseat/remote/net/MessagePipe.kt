@@ -6,6 +6,7 @@ import app.backseat.protocol.secure.PairingFailure
 import app.backseat.protocol.secure.RemoteHandshake
 import app.backseat.protocol.secure.RemotePairing
 import app.backseat.protocol.secure.SecureSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -48,9 +49,21 @@ sealed interface PairOutcome {
  * even with Failed, so silence means its answers no longer arrive on this connection (over Bluetooth,
  * one the player has let go while the system kept it up); a new connection is the only way on.
  *
+ * The pairing goes to [keep] the moment the exchange has made it: once the remote's closing message
+ * has gone out, before [PairOutcome.Paired] is returned; and also when the caller is cancelled while that
+ * message goes out, because the player may have it already. Whatever the caller still does after that
+ * (wait for the player's close, resume) cannot lose it. One the player did not get is refused at the
+ * next handshake, and the parent pairs again, as after any other lost pairing; a remote kept on the
+ * player alone would stay there as a row that never connects.
+ *
  * Throws [IllegalArgumentException] when [code] is not six digits or [name] not 1 to 64 bytes of UTF-8.
  */
-suspend fun MessagePipe.pair(code: String, name: String, stepTimeoutMs: Long = 5_000): PairOutcome {
+suspend fun MessagePipe.pair(
+    code: String,
+    name: String,
+    stepTimeoutMs: Long = 5_000,
+    keep: (Pairing) -> Unit = {},
+): PairOutcome {
     val exchange = RemotePairing(code, name)
     if (!send(exchange.start())) return PairOutcome.Failed
     while (true) {
@@ -62,9 +75,18 @@ suspend fun MessagePipe.pair(code: String, name: String, stepTimeoutMs: Long = 5
         val message = received.getOrNull() ?: return PairOutcome.Failed // the connection ended
         when (val step = exchange.receive(message)) {
             is RemotePairing.Step.Send -> if (!sendAll(step.messages)) return PairOutcome.Failed
-            // A closing message that cannot go out leaves the player without this remote: no use keeping it.
-            is RemotePairing.Step.Paired ->
-                return if (sendAll(step.messages)) PairOutcome.Paired(step.pairing) else PairOutcome.Failed
+            is RemotePairing.Step.Paired -> {
+                val sent = try {
+                    sendAll(step.messages)
+                } catch (e: CancellationException) {
+                    keep(step.pairing)
+                    throw e
+                }
+                // A closing message that cannot go out leaves the player without this remote: no use keeping it.
+                if (!sent) return PairOutcome.Failed
+                keep(step.pairing)
+                return PairOutcome.Paired(step.pairing)
+            }
             is RemotePairing.Step.Failed -> {
                 sendAll(step.messages) // the player hears why, so it need not wait for its own timeout
                 return when (step.reason) {

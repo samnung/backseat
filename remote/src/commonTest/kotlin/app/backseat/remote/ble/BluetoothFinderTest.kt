@@ -56,7 +56,7 @@ class BluetoothFinderTest {
 
         /** Tries [code] with the offer shown, keeping a pairing it makes at once, as the view model does. */
         fun pair(scope: TestScope, code: String = CODE, offer: PairingOffer = this.offer!!): Deferred<PairOutcome> =
-            scope.async { offer.pair(code).also { if (it is PairOutcome.Paired) pairings.pairing = it.pairing } }
+            scope.async { offer.pair(code) { pairings.pairing = it } }
 
         /** No Hello ever went to a player whose id is not the stored pairing's. */
         fun assertNoHelloToAnotherPlayer() {

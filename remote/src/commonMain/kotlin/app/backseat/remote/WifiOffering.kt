@@ -1,6 +1,7 @@
 package app.backseat.remote
 
 import app.backseat.protocol.PROTOCOL_VERSION
+import app.backseat.protocol.secure.Pairing
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.Found
@@ -28,7 +29,7 @@ internal class WifiOffering(
 ) {
     /** The player at [host], to pair with by code, as its pairing mode was last heard ([open]). */
     private inner class Offer(val host: String, override val open: Boolean) : PairingOffer {
-        override suspend fun pair(code: String): PairOutcome = connector.pair(host, code, name)
+        override suspend fun pair(code: String, keep: (Pairing) -> Unit): PairOutcome = connector.pair(host, code, name, keep)
     }
 
     /** Where the Wi-Fi attempt goes next: to [found] (null: search again), and whether its refused pairing is tried. */

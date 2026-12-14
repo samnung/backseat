@@ -376,6 +376,21 @@ class RemoteViewModelBluetoothTest {
         assertEquals(1, h.ui.codeTries)
     }
 
+    @Test fun aPairingTheBluetoothPlayerKeptIsKeptHereWhenStoppedBeforeItsLastWriteIsAnswered() = runTest {
+        val h = harness(stored = null, pairing = true)
+        h.player.hangsAfterKeepingAPairing = true
+        h.vm.start()
+        advanceTimeBy(100)
+        h.submit()
+        advanceTimeBy(1_000)
+        val kept = h.player.remotes.keys.single() // the player has it, and its answer to the last write is late
+        h.vm.stop() // the app goes to the background
+        runCurrent()
+        val made = assertNotNull(h.pairings.pairing, "the pairing was lost with the cancelled write")
+        assertEquals(kept, made.remoteId)
+        assertEquals(PLAYER_ID, made.playerId)
+    }
+
     @Test fun wifiOfferWinsWhenBothAreOpen() = runTest {
         val h = harness(wifi = true, stored = null, pairing = true)
         val made = pairingWith(PLAYER_ID, key = 7)

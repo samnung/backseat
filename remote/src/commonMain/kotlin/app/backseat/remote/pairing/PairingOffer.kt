@@ -1,5 +1,6 @@
 package app.backseat.remote.pairing
 
+import app.backseat.protocol.secure.Pairing
 import app.backseat.remote.net.PairOutcome
 
 /**
@@ -9,6 +10,11 @@ import app.backseat.remote.net.PairOutcome
 interface PairingOffer {
     val open: Boolean
 
-    /** One pairing exchange with [code] (six digits); the caller keeps the pairing it gives. */
-    suspend fun pair(code: String): PairOutcome
+    /**
+     * One pairing exchange with [code] (six digits). The pairing it makes goes to [keep], on the
+     * caller's thread, the moment the exchange has made it (see `MessagePipe.pair`): before
+     * [PairOutcome.Paired] is returned, and also when the caller is cancelled after that moment, so a
+     * remote the player has kept is never lost on the way back. [keep] stores it.
+     */
+    suspend fun pair(code: String, keep: (Pairing) -> Unit): PairOutcome
 }

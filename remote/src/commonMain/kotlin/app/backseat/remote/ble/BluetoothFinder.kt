@@ -378,15 +378,17 @@ class BluetoothFinder(
             }
 
             /** The offer's exchange, between info reads. */
-            suspend fun pair(code: String): PairOutcome = turn.withLock {
+            suspend fun pair(code: String, keep: (Pairing) -> Unit): PairOutcome = turn.withLock {
                 if (over) return@withLock PairOutcome.Failed
                 drain()
-                val outcome = pipe.pair(code, name)
-                if (outcome is PairOutcome.Paired) {
-                    log("ble: paired with $peripheral")
+                val outcome = pipe.pair(code, name) { made ->
+                    // Before the caller keeps it: a pairing stored wakes the handshake, and the offer goes
+                    // first, as the view model expects (see its Run.paired).
                     pairedHere = true
                     if (offer?.talk === this) offer(null) // nothing left to offer; the handshake follows
+                    keep(made)
                 }
+                if (outcome is PairOutcome.Paired) log("ble: paired with $peripheral")
                 outcome
             }
 
@@ -420,7 +422,7 @@ class BluetoothFinder(
 
         /** Pairing with the player on [talk]'s connection, its pairing mode [open] as last read. */
         private inner class Offer(val talk: Talk, override val open: Boolean) : PairingOffer {
-            override suspend fun pair(code: String): PairOutcome = talk.pair(code)
+            override suspend fun pair(code: String, keep: (Pairing) -> Unit): PairOutcome = talk.pair(code, keep)
         }
     }
 

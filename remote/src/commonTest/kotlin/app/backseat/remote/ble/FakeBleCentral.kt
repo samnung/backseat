@@ -66,6 +66,9 @@ class FakePlayer(val id: String, val playerId: String = PLAYER_ID) {
     /** Set to answer every write with an error, as the real player does on a connection it has let go. */
     var refusesWrites = false
 
+    /** Set to never answer the write that made it keep a pairing (until it is cancelled): the answer is late, say. */
+    var hangsAfterKeepingAPairing = false
+
     /** The remotes it knows: id to key. A pairing adds to it, [forget] removes. */
     val remotes = mutableMapOf<String, ByteArray>()
     val names = mutableMapOf<String, String>()
@@ -247,7 +250,9 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
         }
         val message = assembler.accept(fragment) ?: return@op
         received += message
+        val known = player.remotes.size
         take(message)
+        if (player.hangsAfterKeepingAPairing && player.remotes.size > known) awaitCancellation()
     }
 
     override fun disconnect() {
