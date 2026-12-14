@@ -1,5 +1,6 @@
 package app.backseat.child
 
+import app.backseat.child.ble.BleEvent
 import app.backseat.child.ble.BleLink
 import app.backseat.child.ble.FakeBlePort
 import app.backseat.child.core.CarController
@@ -18,6 +19,7 @@ import app.backseat.protocol.PingInfo
 import app.backseat.protocol.secure.Pairing
 import app.backseat.protocol.secure.PairingWire
 import app.backseat.protocol.secure.SystemCrypto
+import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.HostStore
 import app.backseat.remote.PairingHint
@@ -209,6 +211,30 @@ class BluetoothEndToEndTest {
             r.vm.submitCode(r.code)
             r.until("connected") { it.status == ConnectionStatus.Connected }
             assertEquals(1, r.central.connections.size)
+        }
+    }
+
+    @Test fun aRemoteThePlayerPushedOutComesBackByItselfAndPairs() = runTest {
+        each { r ->
+            // The player's disconnect does not end the connection on this phone (see AndroidBlePort).
+            r.central.keepsDroppedConnections = true
+            r.desk.open()
+            r.vm.start()
+            r.until("the code entry") { it.pairing == PairingHint.EnterCode }
+            // Four strangers connect: the remote, the oldest phone without a session, is pushed out.
+            (1..4).forEach { r.port.emit(BleEvent.Connected("CC:CC:CC:CC:CC:0$it")) }
+            runCurrent()
+            assertEquals(listOf(BridgeCentral.PHONE), r.port.disconnects)
+            assertEquals(1, r.central.connections.size)
+            val shown = r.code
+            // Its first try is refused at once and ends that connection; the code is not spent.
+            r.vm.submitCode(shown)
+            r.until("did not finish") { it.codeNote == CodeNote.NotFinished }
+            r.until("the code entry on a new connection") { it.pairing == PairingHint.EnterCode && r.central.connections.size == 2 }
+            assertEquals(shown, r.code)
+            r.vm.submitCode(shown)
+            r.until("connected") { it.status == ConnectionStatus.Connected }
+            assertEquals(r.pairings.pairing!!.remoteId, r.registry.remotes.value.single().id)
         }
     }
 

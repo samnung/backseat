@@ -41,16 +41,19 @@ import app.backseat.protocol.secure.Channel as SessionChannel
  * The player's side of the Bluetooth link (see `app.backseat.protocol.Ble.kt`), over a [BlePort].
  * No android.* here, so it runs in plain JVM tests.
  *
- * **Who may do anything.** Any phone may connect, and every write it makes is answered with success:
- * what a phone may do is decided by what it says, never by the system's bond. Only remotes paired with
+ * **Who may do anything.** Any phone may connect, and while this link holds it every write it makes is
+ * answered with success, whatever it held: what a phone may do is decided by what it says, never by the
+ * system's bond or by the answer. Only remotes paired with
  * a code (the [registry]) get a session, and only a session is sent the state or takes a command.
  * Before it has one, a phone is sent nothing but pairing answers (an exchange of the [desk]), Welcome
  * or NotPaired; a Ready that does not open, or a sealed message that does not, ends its connection
  * unanswered. A phone whose remote leaves the [registry], or is paired again with a new key, is
  * disconnected at once. Limits against a stranger: five refused handshakes on one connection, and four
  * phones connected without a session (a fifth pushes out the oldest idle one, see [makeRoom]). Only a
- * connection the port reported is served: what a phone writes after this link disconnected it is
- * dropped.
+ * connection the port reported is served: what a phone writes after this link disconnected it, or on a
+ * connection the port never reported, is dropped and answered with an error, so its system reports a
+ * failed write and the remote connects again (Android's server may keep a connection it was asked to
+ * drop).
  *
  * **Sending.** Nothing goes to a phone before it subscribes, and what it writes before then is
  * dropped. Each subscribed phone has its own coroutine that sends its messages one at a time, each one
@@ -171,10 +174,12 @@ class BleLink(
     }
 
     private fun onSubscribed(event: BleEvent.Subscribed) {
-        event.requestId?.let { port.answer(event.device, it) }
         // Only a connection the port reported: the rest of one this link ended, or one it never saw
-        // begin, which the port could not answer or notify anyway.
-        val phone = phones[event.device] ?: return
+        // begin, is refused, so the phone's system reports a failed write and the remote starts over
+        // on a new connection (the port's disconnect may not have ended the old one).
+        val phone = phones[event.device]
+        event.requestId?.let { port.answer(event.device, it, ok = phone != null) }
+        if (phone == null) return
         if (event.on) {
             phone.subscribe()
         } else {
@@ -184,8 +189,9 @@ class BleLink(
     }
 
     private fun onWritten(event: BleEvent.Written) {
-        event.requestId?.let { port.answer(event.device, it) }
-        val phone = phones[event.device] ?: return // as for a subscription
+        val phone = phones[event.device]
+        event.requestId?.let { port.answer(event.device, it, ok = phone != null) } // as for a subscription
+        if (phone == null) return
         if (!phone.subscribed) return // it could not be answered
         val message = phone.assembler.accept(event.fragment)
         if (message == null) {

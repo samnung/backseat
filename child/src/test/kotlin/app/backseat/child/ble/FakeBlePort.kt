@@ -19,8 +19,8 @@ class FakeBlePort : BlePort {
 
     val sizes = mutableMapOf<String, Int>()
 
-    /** Every answer given (all are success): device, request id. */
-    val answers = mutableListOf<Pair<String, Int>>()
+    /** Every answer given: device, request id, success. */
+    val answers = mutableListOf<Triple<String, Int, Boolean>>()
 
     /** Fragments sent, per device, in order; one that failed is taken out again. */
     val sent = mutableMapOf<String, MutableList<ByteArray>>()
@@ -74,8 +74,8 @@ class FakeBlePort : BlePort {
         return true
     }
 
-    override fun answer(device: String, requestId: Int) {
-        answers += device to requestId
+    override fun answer(device: String, requestId: Int, ok: Boolean) {
+        answers += Triple(device, requestId, ok)
     }
 
     override fun fragmentSize(device: String) = sizes[device] ?: 20
@@ -116,8 +116,14 @@ class FakeBlePort : BlePort {
         return id
     }
 
-    /** Request [id] was answered, once. */
-    fun answered(id: Int): Boolean = answers.count { it.second == id } == 1
+    /** Request [id] was answered once, with success. */
+    fun answered(id: Int): Boolean = answers.singleOrNull { it.second == id }?.third == true
+
+    /** Request [id] was answered once, with an error. */
+    fun refused(id: Int): Boolean = answers.singleOrNull { it.second == id }?.third == false
+
+    /** The answer to request [id]: true for success, false for an error, null while there is none. */
+    fun answerTo(id: Int): Boolean? = answers.lastOrNull { it.second == id }?.third
 
     /** Every complete message sent to [device], as sent; checks that one message's fragments were never mixed with another's. */
     fun messages(device: String): List<ByteArray> {

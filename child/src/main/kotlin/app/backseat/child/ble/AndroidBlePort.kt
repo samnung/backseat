@@ -281,8 +281,13 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         }
     }
 
-    override fun answer(device: String, requestId: Int) {
-        respond(device, requestId, BluetoothGatt.GATT_SUCCESS)
+    // The error is "write not permitted" (ATT 0x03): a real one-byte ATT code that Android's and iOS's
+    // centrals both report as a failed write (status 3 in onCharacteristicWrite and onDescriptorWrite,
+    // CBATTError.writeNotPermitted in didWriteValueFor and didUpdateNotificationStateFor). Unlike the
+    // "insufficient authentication / encryption" codes it never makes a central start system pairing,
+    // and unlike GATT_FAILURE (0x101) it is not cut to another code on its way into one byte.
+    override fun answer(device: String, requestId: Int, ok: Boolean) {
+        respond(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
     }
 
     override fun fragmentSize(device: String): Int =

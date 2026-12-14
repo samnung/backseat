@@ -720,16 +720,91 @@ class BleLinkTest {
         runCurrent()
         assertEquals(listOf(DAD), port.disconnects)
         val sentBefore = sentTo(DAD)
-        // What it sends before the connection is really gone is answered, and makes no new phone.
+        // What it sends before the connection is really gone is refused, and makes no new phone.
         val ids = listOf(dad.subscribe()) + dad.write(RemoteHandshake(pairing, Channel.Ble).hello())
-        ids.forEach { assertTrue(port.answered(it)) }
+        ids.forEach { assertTrue(port.refused(it)) }
         // Likewise for an address the port never reported connected.
-        port.subscribe(STRANGER)
-        port.writeBytes(STRANGER, RemoteHandshake(unknown(), Channel.Ble).hello())
+        val strangerIds = listOf(port.subscribe(STRANGER)) + port.writeBytes(STRANGER, RemoteHandshake(unknown(), Channel.Ble).hello())
+        runCurrent()
+        strangerIds.forEach { assertTrue(port.refused(it)) }
         advance(1_000)
         assertEquals(listOf(DAD), port.disconnects)
         assertEquals(sentBefore, sentTo(DAD))
         assertEquals(0, sentTo(STRANGER))
+    }
+
+    // --- A phone the player let go ---
+
+    /** What [phone] writes now, a subscription and a pairing start, is refused, does nothing and is sent nothing. */
+    private fun TestScope.assertLetGo(phone: Phone) {
+        val disconnects = port.disconnects.toList()
+        val sentBefore = sentTo(phone.address)
+        desk.open()
+        runCurrent()
+        val ids = listOf(phone.subscribe()) + phone.write(RemotePairing(code, "Phone").start()) +
+            phone.write(RemoteHandshake(unknown(), Channel.Ble).hello())
+        ids.forEach { assertTrue("request $it: ${port.answers}", port.refused(it)) }
+        advance(10_000)
+        assertEquals(sentBefore, sentTo(phone.address))
+        assertEquals(disconnects, port.disconnects)
+        assertTrue(desk.mode.value is PairingMode.Open) // no exchange began, so nothing was spent
+        // The info is still read by anyone: the port answers it by itself.
+        assertEquals(registry.playerId, port.infoValue()?.player)
+        desk.close()
+        runCurrent()
+    }
+
+    @Test fun aPhonePushedOutGetsAnErrorForWhatItStillWrites() = runTest {
+        link()
+        val phones = (1..5).map { Phone("CC:CC:CC:CC:CC:0$it") }
+        assertEquals(listOf(phones[0].address), port.disconnects)
+        assertLetGo(phones[0])
+        // The others are still answered with success.
+        assertTrue(port.answered(phones[1].subscribe()))
+    }
+
+    @Test fun aPhoneDisconnectedAfterFiveRefusalsGetsAnErrorForWhatItStillWrites() = runTest {
+        link()
+        val phone = Phone(DAD)
+        phone.subscribe()
+        repeat(4) { assertEquals(RemoteHandshake.Result.NotPaired, phone.hello(unknown())) }
+        phone.write(RemoteHandshake(unknown(), Channel.Ble).hello())
+        assertEquals(listOf(DAD), port.disconnects)
+        assertLetGo(phone)
+    }
+
+    @Test fun aRemovedRemoteGetsAnErrorForWhatItStillWrites() = runTest {
+        link()
+        val pairing = registry.pairByHand()
+        val phone = Phone(DAD).inSession(pairing)
+        registry.remove(pairing.remoteId)
+        runCurrent()
+        assertEquals(listOf(DAD), port.disconnects)
+        phone.forgetSession()
+        assertLetGo(phone)
+    }
+
+    @Test fun aPhoneNeverSeenConnectingGetsAnError() = runTest {
+        link()
+        val ids = listOf(port.subscribe(STRANGER)) + port.writeBytes(STRANGER, RemotePairing("123456", "Phone").start())
+        runCurrent()
+        ids.forEach { assertTrue(port.refused(it)) }
+        advance(1_000)
+        assertEquals(0, sentTo(STRANGER))
+        assertTrue(port.disconnects.isEmpty())
+    }
+
+    @Test fun aPhoneThatConnectsAgainIsAnsweredAgain() = runTest {
+        link()
+        val phones = (1..5).map { Phone("CC:CC:CC:CC:CC:0$it") }
+        val pushedOut = phones[0]
+        assertTrue(port.refused(pushedOut.subscribe()))
+        // It really left, and came back: a new connection, served as any other.
+        pushedOut.disconnected()
+        phones[1].disconnected()
+        pushedOut.connect()
+        assertTrue(port.answered(pushedOut.subscribe()))
+        assertEquals(RemoteHandshake.Result.NotPaired, pushedOut.hello(unknown()))
     }
 
     // --- Sending ---

@@ -30,8 +30,11 @@ interface BlePort {
      */
     fun notify(device: String, fragment: ByteArray): Boolean
 
-    /** Answers write request [requestId] of [device] with success: whatever it held, the answer tells nothing. */
-    fun answer(device: String, requestId: Int)
+    /**
+     * Answers write request [requestId] of [device]: with success ([ok]), whatever it held, so the answer
+     * tells nothing; or with an error, which a phone's system reports as a failed write.
+     */
+    fun answer(device: String, requestId: Int, ok: Boolean)
 
     /** The largest fragment [device] can be sent now, in bytes: its ATT MTU less 3, at most 512, at least 20. */
     fun fragmentSize(device: String): Int

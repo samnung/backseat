@@ -22,8 +22,12 @@ import kotlinx.serialization.json.Json
  * Messages are framed by [BleFraming]: one write or one notification is one fragment. A fragment is at
  * most ATT_MTU - 3 bytes (and never more than 512), header byte included; the player does not take
  * prepared (long) writes, so a remote must keep each write within that size (on iOS:
- * `maximumWriteValueLength(for: .withoutResponse)`, also for writes with response). Every write is
- * answered with success, whatever it held: the answer tells a remote nothing.
+ * `maximumWriteValueLength(for: .withoutResponse)`, also for writes with response). While the player
+ * holds a phone's connection, every write of it (to "to player", or to the notify descriptor) is answered
+ * with success, whatever it held: the answer tells a remote nothing. A phone the player has let go (see
+ * below), or never saw connect, is answered with an error (ATT "write not permitted") instead: its
+ * connection is over for the player, so the remote must disconnect and connect again. The info is read
+ * by anyone, always.
  *
  * A remote subscribes to "from player" first, and writes only once the subscription is confirmed: the
  * player sends nothing to a phone that has not subscribed, and drops what it writes before then.
@@ -56,7 +60,8 @@ import kotlinx.serialization.json.Json
  * Before a session, anything else a phone writes is ignored, and it is sent nothing but the answers
  * above: never a state, a reply or an error. A phone whose remote is removed from the player, or paired
  * again with a new key, is disconnected at once. Once the player has disconnected a phone, what it
- * still writes on that connection is ignored. At most 4 phones may be connected without a session: a
+ * still writes on that connection is dropped and answered with an error (the system may keep a
+ * connection the player asked to end). At most 4 phones may be connected without a session: a
  * fifth makes the player disconnect the oldest idle one. A phone in a pairing exchange that still runs,
  * or waiting for its Ready after a Welcome, goes only when no idle one is left, so a remote that is
  * pairing or starting its session is not pushed out by others connecting.

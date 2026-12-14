@@ -26,7 +26,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   the player has answered it, as the stack does; two at once on a connection fail the test;
  * - what the remote writes before its subscription is answered reaches the player, which drops it (it is
  *   the real link that enforces the order, and the remote that must keep it);
- * - the player's notifications arrive in order; when the player drops the phone, the connection ends.
+ * - the player's notifications arrive in order; when the player drops the phone, the connection ends,
+ *   unless [keepsDroppedConnections] (as Android's GATT server may do): then it stays, and only the
+ *   player's error answers tell the remote it was let go;
+ * - a write or subscription the player answers with an error fails, as the stack reports it.
  */
 class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : BleCentral {
     override val radio: StateFlow<BleRadio> = MutableStateFlow(BleRadio.On)
@@ -38,9 +41,12 @@ class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : 
     /** True once two GATT operations ran at once on one connection (which the platforms do not allow). */
     val overlapped: Boolean get() = connections.any { it.overlapped }
 
+    /** Set to have the player's disconnect leave the connection up, as `cancelConnection` is said to do. */
+    var keepsDroppedConnections = false
+
     init {
         port.onNotify = { device, bytes -> if (device == PHONE) current?.notified(bytes) }
-        port.onDisconnect = { device -> if (device == PHONE) current?.dropped() }
+        port.onDisconnect = { device -> if (device == PHONE && !keepsDroppedConnections) current?.dropped() }
     }
 
     override fun start() = Unit
@@ -121,12 +127,16 @@ class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : 
 
         /** Waits for the player's answer to request [id]: the result of a write comes only with it. */
         private suspend fun answered(id: Int) {
-            withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
-                while (!port.answered(id)) {
+            val ok = withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
+                while (true) {
+                    port.answerTo(id)?.let { return@withTimeoutOrNull it }
                     if (ended) throw BleException(BleFailure.Failed, "disconnected")
                     delay(1)
                 }
+                @Suppress("UNREACHABLE_CODE")
+                false
             } ?: throw BleException(BleFailure.Failed, "no answer")
+            if (!ok) throw BleException(BleFailure.Failed, "write not permitted")
         }
     }
 
