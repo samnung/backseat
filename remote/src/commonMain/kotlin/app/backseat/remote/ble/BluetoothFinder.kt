@@ -45,8 +45,12 @@ class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
  *    remote does not know: [BluetoothHint.VersionMismatch], and the info is read again every 5 s.
  * 2. With a pairing stored, a player whose id is not the pairing's is remembered as another player for
  *    a minute, left, and the next one seen is taken. When only such players are in reach, the first is
- *    stayed with and offered for pairing, until this remote's own player is seen. No Hello ever goes to
- *    a player whose id is not the pairing's.
+ *    stayed with and offered for pairing. No Hello ever goes to a player whose id is not the pairing's.
+ *    While staying, a second scan runs: without it a remote would stay on a stranger's player for as long
+ *    as that one is in reach, even with its own beside it, and finding its own player is worth the scan.
+ *    The stay is broken only for an identifier not read yet in this search (or one read as this remote's
+ *    player), and never while a code is being tried or once one paired on that connection: players
+ *    already read are not read again when their minute lapses, so the offer is not taken away for them.
  * 3. Subscribe to "from player" (it needs no encryption: the system never asks to pair), and only once
  *    that is confirmed write anything: the player drops what comes before.
  * 4. With a pairing for this player: the handshake, on channel `ble`; a session is the link. When the
@@ -83,17 +87,30 @@ class BluetoothFinder(
      * hears null even when no offer was shown: whoever waits for that connection (a view model, after a
      * code paired) learns that it is gone.
      */
-    suspend fun open(onHint: (BluetoothHint?) -> Unit, onOffer: (PairingOffer?) -> Unit): BluetoothLinkHandle = coroutineScope {
+    suspend fun open(onHint: (BluetoothHint?) -> Unit, onOffer: (PairingOffer?) -> Unit): BluetoothLinkHandle {
         central.start()
+        var handed: Handed? = null
         try {
-            Search(this, onHint, onOffer).run()
-        } finally {
-            coroutineContext.cancelChildren() // the timers
+            return coroutineScope {
+                try {
+                    Search(this, onHint, onOffer).run().also { handed = it }
+                } finally {
+                    coroutineContext.cancelChildren() // the timers
+                }
+            }.handle
+        } catch (e: CancellationException) {
+            // Cancelled as the link was being returned (waiting for the timers to end, or resuming the
+            // caller): nobody will read or close it, so it is closed here.
+            handed?.pipe?.close()
+            throw e
         }
     }
 
+    /** A link, and the pipe under it, to close if it can no longer be handed over. */
+    private class Handed(val handle: BluetoothLinkHandle, val pipe: BlePipe)
+
     private sealed interface Outcome {
-        class Up(val handle: BluetoothLinkHandle) : Outcome
+        class Up(val handed: Handed) : Outcome
 
         /** Another player: the next one seen, at once. */
         data object Next : Outcome
@@ -103,12 +120,15 @@ class BluetoothFinder(
     }
 
     private sealed interface Shake {
-        class Up(val handle: BluetoothLinkHandle) : Shake
+        class Up(val handed: Handed) : Shake
 
         /** The player does not know this remote. */
         data object Refused : Shake
 
         data object Failed : Shake
+
+        /** Not sent: the pairing was replaced while the handshake waited for its turn. */
+        data object Stale : Shake
     }
 
     private sealed interface Info {
@@ -137,7 +157,10 @@ class BluetoothFinder(
 
         private inner class Other(val player: String, val forgetting: Job)
 
-        suspend fun run(): BluetoothLinkHandle {
+        /** Every identifier whose info was read in this search, with the player id it told. */
+        private val read = mutableMapOf<String, String>()
+
+        suspend fun run(): Handed {
             while (true) {
                 if (central.radio.value != BleRadio.On) central.radio.first { it == BleRadio.On }
                 val outcome = try {
@@ -149,7 +172,7 @@ class BluetoothFinder(
                     Outcome.Retry
                 }
                 when (outcome) {
-                    is Outcome.Up -> return outcome.handle
+                    is Outcome.Up -> return outcome.handed
                     Outcome.Next -> Unit
                     Outcome.Retry -> delay(RETRY_MS)
                 }
@@ -260,10 +283,13 @@ class BluetoothFinder(
             private val tried = mutableListOf<Pairing>()
 
             suspend fun run(stay: Boolean): Outcome = coroutineScope {
-                // Staying with another player: this remote's own one, or any not known yet, ends that.
+                // Staying with another player: one not read yet in this search, or this remote's own, ends that.
                 var elsewhere = false
                 if (stay) launch {
-                    if (central.scan().firstOrNull { it != peripheral && !isOther(it) } != null) elsewhere = true
+                    val found = central.scan().firstOrNull { id ->
+                        id != peripheral && read[id].let { it == null || it == pairings.pairing?.playerId }
+                    }
+                    if (found != null) elsewhere = true
                 }
                 try {
                     converse(stay) { elsewhere }
@@ -272,18 +298,29 @@ class BluetoothFinder(
                 }
             }
 
+            /**
+             * The connection is being left: from now on the offer's pair writes nothing here. Set at the
+             * moment of deciding, before anything suspends, so a pair handed the turn meanwhile sees it.
+             */
+            private fun leave(outcome: Outcome): Outcome {
+                over = true
+                return outcome
+            }
+
             private suspend fun converse(stay: Boolean, elsewhere: () -> Boolean): Outcome {
                 var subscribed = false
                 var info: BleInfo? = null
                 var straight = false // a pairing for this player was just stored: to the handshake without a read
+                var wokeFor: Pairing? = null // what the last wait woke for, until something is read or tried
                 while (true) {
                     if (!straight) {
-                        val read = turn.withLock {
+                        val got = turn.withLock {
                             // Never in the middle of a code being tried, nor once one paired here.
-                            if (elsewhere() && !pairedHere) return Outcome.Next
-                            readInfo(connection)
-                        } ?: return Outcome.Retry
-                        val known = (read as? Info.Known)?.info?.takeIf { it.link == BLE_LINK_VERSION && it.protocol == PROTOCOL_VERSION }
+                            if (elsewhere() && !pairedHere) return leave(Outcome.Next)
+                            readInfo(connection) ?: return leave(Outcome.Retry)
+                        }
+                        wokeFor = null
+                        val known = (got as? Info.Known)?.info?.takeIf { it.link == BLE_LINK_VERSION && it.protocol == PROTOCOL_VERSION }
                         if (known == null) {
                             offer(null)
                             show(BluetoothHint.VersionMismatch)
@@ -292,6 +329,7 @@ class BluetoothFinder(
                         }
                         show(null)
                         info = known
+                        read[peripheral] = known.player
                     }
                     straight = false
                     val current = checkNotNull(info)
@@ -300,31 +338,39 @@ class BluetoothFinder(
                     if (stored != null && stored.playerId != player && !stay) {
                         log("ble: $peripheral is another player, $player")
                         remember(peripheral, player)
-                        return Outcome.Next
+                        return leave(Outcome.Next)
                     }
                     if (!subscribed) {
-                        if (!turn.withLock { subscribe(connection) }) return Outcome.Retry
+                        if (!turn.withLock { subscribe(connection) }) return leave(Outcome.Retry)
                         subscribed = true
                     }
                     val mine = stored?.takeIf { it.playerId == player }
                     val due = mine !== refused || mayRetry?.isCompleted == true
                     if (mine != null && due && (tried.none { it === mine } || tries < MAX_TRIES_PER_CONNECTION)) {
-                        tried += mine
-                        tries++
+                        wokeFor = null
                         if (mine !== refused) offer(null) // paired with it: nothing left to offer
                         when (val shake = handshake(mine)) {
-                            is Shake.Up -> return Outcome.Up(shake.handle)
+                            is Shake.Up -> return Outcome.Up(shake.handed)
                             Shake.Refused -> refuse(mine)
-                            Shake.Failed -> return Outcome.Retry
+                            Shake.Failed -> return leave(Outcome.Retry)
+                            Shake.Stale -> {
+                                straight = true // to the pairing that replaced it, at once
+                                continue
+                            }
                         }
                     }
                     val shown = offer
                     if (shown == null || shown.talk !== this || shown.open != current.pairing) offer(Offer(this, current.pairing))
                     // The info again in a second; another pairing for this player stored meanwhile, at once.
                     // Only a change wakes it: one that is there already was dealt with above.
-                    straight = withTimeoutOrNull(INFO_POLL_MS) {
+                    val woke = withTimeoutOrNull(INFO_POLL_MS) {
                         pairings.current.first { it != null && it.playerId == player && it !== stored }
-                    } != null
+                    }
+                    // Waking twice for one pairing with nothing read or tried between would go round without
+                    // end, never suspending: a bug, ended here (and the connection with it) rather than hang.
+                    check(woke == null || woke !== wokeFor) { "woke twice for one pairing" }
+                    wokeFor = woke
+                    straight = woke != null
                 }
             }
 
@@ -342,11 +388,16 @@ class BluetoothFinder(
             }
 
             private suspend fun handshake(pairing: Pairing): Shake = turn.withLock {
+                // A code may have paired while this waited for its turn: a Hello with the pairing it replaced
+                // would only be refused, and take the new one's "Pairing…" away.
+                if (pairings.pairing !== pairing) return@withLock Shake.Stale
+                tried += pairing
+                tries++
                 drain()
                 try {
                     val session = pipe.handshake(pairing, SessionChannel.Ble)
                     over = true // from here on the pipe is the link's
-                    Shake.Up(BluetoothLinkHandle(SecureLink(pipe, session), pipe.activity))
+                    Shake.Up(Handed(BluetoothLinkHandle(SecureLink(pipe, session), pipe.activity), pipe))
                 } catch (e: NotPairedException) {
                     log("ble: $peripheral does not know this remote")
                     Shake.Refused

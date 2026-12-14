@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.channels.Channel as Queue
 
@@ -94,6 +95,9 @@ class FakeBleCentral : BleCentral {
 
     /** The players in reach, by Bluetooth identifier, in the order a scan sees them. */
     val visible = MutableStateFlow<List<String>>(emptyList())
+
+    /** Set to have a scan report every player in reach again this often, as Android's does; otherwise only on a change. */
+    var reportAgainMs: Long? = null
     var scans = 0
     var scanning = 0
         private set
@@ -120,8 +124,19 @@ class FakeBleCentral : BleCentral {
         scans++
         scanning++
         try {
+            val again = reportAgainMs
+            val ticks = if (again == null) {
+                flowOf(Unit)
+            } else {
+                flow {
+                    while (true) {
+                        emit(Unit)
+                        delay(again)
+                    }
+                }
+            }
             emitAll(
-                combine(radio, visible) { r, v -> r to v }
+                combine(radio, visible, ticks) { r, v, _ -> r to v }
                     .transformWhile { (r, v) ->
                         if (r == BleRadio.On) v.forEach { emit(it) }
                         r == BleRadio.On

@@ -16,6 +16,7 @@ import app.backseat.remote.pairing.PairingStore
 import app.backseat.remote.pairingStore
 import app.backseat.remote.pairingWith
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -35,6 +36,7 @@ import kotlin.test.assertTrue
 
 private const val MINE = "peripheral-mine"
 private const val STRANGER = "peripheral-stranger"
+private const val SECOND = "peripheral-second"
 private const val CODE = "123456"
 
 class BluetoothFinderTest {
@@ -361,6 +363,98 @@ class BluetoothFinderTest {
         advanceTimeBy(60_000)
         r.assertNoHelloToAnotherPlayer()
         assertFalse(r.handle.isCompleted)
+    }
+
+    @Test fun aRefusedPairingsRetryQueuedBehindACodeIsNotSent() = runTest {
+        // The code is submitted during the info read at which the refused pairing's retry falls due: the
+        // exchange goes first, and the retry behind it must not send a Hello with the pairing it replaced.
+        val stored = pairingWith(PLAYER_ID)
+        val r = rig(stored = stored, knows = false, pairing = true)
+        while (r.player().hellos.size < 2) advanceTimeBy(1) // the first retry, at about 10 s
+        advanceTimeBy(10_050) // the next one is due now
+        val reads = r.player().reads
+        while (r.player().reads == reads) advanceTimeBy(1) // the read at which it is taken up is under way
+        val before = r.offers.size
+        val outcome = r.pair(this)
+        advanceTimeBy(1_000)
+        val made = assertIs<PairOutcome.Paired>(outcome.await()).pairing
+        assertTrue(r.handle.isCompleted)
+        assertEquals(listOf(stored.remoteId, stored.remoteId, made.remoteId), r.player().hellos)
+        assertEquals(listOf<PairingOffer?>(null), r.offers.drop(before)) // withdrawn once, never offered again
+    }
+
+    @Test fun aCodeWaitingForItsTurnOnAConnectionBeingLeftWritesNothing() = runTest {
+        val r = rig(inReach = false)
+        val other = stranger(r, pairing = true)
+        advanceTimeBy(3_000) // stayed with, and offered
+        val offer = assertNotNull(r.offer)
+        val connection = other.connection
+        other.readFails = true
+        val reads = other.reads
+        while (other.reads == reads) advanceTimeBy(1) // a read is under way, and fails: the finder leaves
+        val outcome = r.pair(this, offer = offer)
+        advanceTimeBy(1_000)
+        assertEquals(PairOutcome.Failed, outcome.await())
+        assertTrue(connection.written.isEmpty(), "${connection.written.size} fragments written on a connection being left")
+    }
+
+    @Test fun aLinkReturnedAsItsCallerIsCancelledIsClosed() = runTest {
+        val stored = pairingWith(PLAYER_ID)
+        val central = FakeBleCentral()
+        val player = central.add(FakePlayer(MINE, PLAYER_ID))
+        val finder = BluetoothFinder(central, pairingStore(stored), "Test phone")
+        var offered = false
+        lateinit var caller: Job
+        caller = backgroundScope.launch {
+            finder.open(onHint = {}, onOffer = { offer ->
+                if (offer != null) {
+                    offered = true
+                } else if (offered && player.connection.inSession) {
+                    caller.cancel() // the view model stops just as the link is being returned
+                }
+            })
+        }
+        advanceTimeBy(1_000)
+        assertTrue(offered) // refused first: a retry timer runs in the search
+        player.knows(stored)
+        advanceTimeBy(11_000)
+        assertTrue(caller.isCancelled)
+        assertTrue(player.connection.inSession) // the session was made...
+        assertTrue(player.connection.disconnected) // ...and closed, not left behind with nobody to read it
+    }
+
+    @Test fun aStayIsNotBrokenWhileACodeIsTried() = runTest {
+        val r = rig(inReach = false)
+        stranger(r, pairing = true)
+        advanceTimeBy(3_000)
+        val outcome = r.pair(this)
+        advanceTimeBy(20) // the exchange is under way
+        r.central.visible.value = r.central.visible.value + MINE // this remote's own player turns up meanwhile
+        advanceTimeBy(2_000)
+        assertIs<PairOutcome.Paired>(outcome.await())
+        assertTrue(r.handle.isCompleted)
+        assertEquals(listOf(STRANGER, STRANGER), r.central.connects)
+    }
+
+    @Test fun aStayIsBrokenOnlyByAPlayerNotReadYet() = runTest {
+        // Two other players: both read once, then the first stayed with. When their minute lapses, neither
+        // breaks the stay again: only an identifier not read in this search could be this remote's player.
+        val r = rig(inReach = false)
+        r.central.reportAgainMs = 1_000
+        stranger(r)
+        val second = FakePlayer(SECOND, "abcdefabcdefabcd").apply { info = BleInfo(pairing = false, player = "abcdefabcdefabcd") }
+        r.central.add(second)
+        advanceTimeBy(5_000)
+        assertEquals(listOf(STRANGER, SECOND, STRANGER), r.central.connects)
+        val offers = r.offers.size
+        advanceTimeBy(180_000)
+        assertEquals(3, r.central.connects.size)
+        assertEquals(offers, r.offers.size) // the offer never went
+        // One not read yet still does: this remote's own player turning up.
+        r.central.visible.value = r.central.visible.value + MINE
+        advanceTimeBy(1_500)
+        assertTrue(r.handle.isCompleted)
+        assertEquals(MINE, r.central.connects.last())
     }
 
     @Test fun anotherLinkVersionIsAMismatch() = runTest {

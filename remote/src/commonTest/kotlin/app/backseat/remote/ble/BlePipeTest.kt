@@ -117,6 +117,21 @@ class BlePipeTest {
         assertNull(r.pipe.incoming.tryReceive().getOrNull())
     }
 
+    @Test fun aPipeNobodyReadsIsClosedRatherThanGrowing() = runTest {
+        val r = rig()
+        val one = byteArrayOf(0x80.toByte(), 1, 2, 3) // a whole message in one fragment
+        repeat(BlePipe.MAX_UNREAD) { r.connection.fragments(one) }
+        runCurrent()
+        assertFalse(r.connection.disconnected) // that many may wait
+        r.connection.fragments(one)
+        runCurrent()
+        assertTrue(r.connection.disconnected) // one more: nobody reads it, so the connection ends
+        var kept = 0
+        while (r.pipe.incoming.tryReceive().isSuccess) kept++
+        assertEquals(BlePipe.MAX_UNREAD, kept) // what came in order is still there, then the end
+        assertTrue(r.pipe.incoming.tryReceive().isClosed)
+    }
+
     @Test fun closingEndsIncomingAndTheConnection() = runTest {
         val r = rig()
         r.pipe.close()

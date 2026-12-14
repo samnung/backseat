@@ -32,7 +32,7 @@ import kotlin.concurrent.Volatile
  * holds back the player's states meanwhile, so liveness is judged by fragments, not by messages.
  */
 class BlePipe(private val connection: BleConnection, private val writeTimeoutMs: Long = WRITE_TIMEOUT_MS) : MessagePipe {
-    private val received = Channel<ByteArray>(Channel.UNLIMITED)
+    private val received = Channel<ByteArray>(MAX_UNREAD)
     private val sending = Mutex()
 
     @Volatile private var closed = false
@@ -42,6 +42,11 @@ class BlePipe(private val connection: BleConnection, private val writeTimeoutMs:
     /** One item per fragment received (conflated). */
     val activity: Flow<Unit> = _activity.asSharedFlow()
 
+    /**
+     * Holds at most [MAX_UNREAD] messages nobody has read yet. One more ends the connection: dropping one
+     * would put the two sides out of step (every message of a session is numbered), and a reader that far
+     * behind, or none at all, means nobody is using the link.
+     */
     override val incoming: ReceiveChannel<ByteArray> get() = received
 
     // Puts the notifications together as they arrive, on whatever thread delivers them, so the pipe needs
@@ -51,7 +56,11 @@ class BlePipe(private val connection: BleConnection, private val writeTimeoutMs:
         try {
             for (fragment in connection.notifications) {
                 _activity.tryEmit(Unit)
-                assembler.accept(fragment)?.let { received.trySend(it) }
+                val message = assembler.accept(fragment) ?: continue
+                if (received.trySend(message).isFailure) {
+                    close()
+                    break
+                }
             }
         } finally {
             received.close()
@@ -90,6 +99,9 @@ class BlePipe(private val connection: BleConnection, private val writeTimeoutMs:
 
     internal companion object {
         const val WRITE_TIMEOUT_MS = 5_000L
+
+        /** Whole messages that may wait unread; one more ends the connection (see [incoming]). */
+        const val MAX_UNREAD = 64
         const val MIN_FRAGMENT = 20
         const val MAX_FRAGMENT = 512
     }
