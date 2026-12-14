@@ -13,7 +13,6 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -32,7 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - a write or subscription the player answers with an error fails, as the stack reports it.
  */
 class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : BleCentral {
-    override val radio: StateFlow<BleRadio> = MutableStateFlow(BleRadio.On)
+    /** On unless a test turns it off: then the remote's finder waits, as with Bluetooth off. */
+    override val radio: MutableStateFlow<BleRadio> = MutableStateFlow(BleRadio.On)
 
     /** Every connection made, in order. */
     val connections = mutableListOf<Connection>()
