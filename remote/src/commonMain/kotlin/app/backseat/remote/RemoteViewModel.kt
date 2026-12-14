@@ -291,7 +291,7 @@ class RemoteViewModel(
         run.note = null
         run.pairingJob = run.scope.launch {
             var madePairing = false
-            // Called by the exchange the moment it has made the pairing, even when this is being cancelled
+            // Called once the pairing may be used (see `PairingOffer.pair`), even when this is being cancelled
             // (the app leaving the screen): the player may have kept this remote, so it must be kept here.
             fun keep(made: Pairing) {
                 if (madePairing) return
@@ -308,7 +308,7 @@ class RemoteViewModel(
                     PairOutcome.Failed
                 }
                 when (outcome) {
-                    is PairOutcome.Paired -> keep(outcome.pairing) // kept by the exchange already
+                    is PairOutcome.Paired -> keep(outcome.pairing) // kept through `keep` already
                     PairOutcome.WrongCode -> run.note = CodeNote.NoMatch
                     PairOutcome.Failed -> run.note = CodeNote.NotFinished
                     PairOutcome.Closed -> Unit
