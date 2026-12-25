@@ -54,7 +54,8 @@ Two parts, each its own pull request: the picture in the dark, then sound.
 - The microphone is open only while somebody listens. Pieces Android hands over silenced, because another
   app took the microphone, are not passed on, so that too ends in the beep.
 - Uncompressed: 32 kB/s is nothing on Wi-Fi, and it needs no codec on either side.
-- The remote keeps about 160 ms in hand against a jittery Wi-Fi, and drops the oldest rather than lag.
+- The remote starts 160 ms behind against a jittery Wi-Fi. With a second waiting to be played it skips
+  what arrives, so it never lags further behind.
 - What it costs: background audio on the iPhone; a foreground service with a notification on the Android
   remote; the microphone in the privacy policy and in Google Play's review; battery with the car off.
 
