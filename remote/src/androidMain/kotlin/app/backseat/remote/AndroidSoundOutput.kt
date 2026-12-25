@@ -40,6 +40,8 @@ class AndroidSoundOutput(context: Context) : SoundOutput {
     private var progress = Progress()
     private val beep = beepSamples()
 
+    override val muted get() = audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+
     override fun start() {
         wakeLock.acquire()
         wifiLock.acquire()

@@ -46,7 +46,8 @@ class MainActivity : ComponentActivity() {
      * from. The one the service came with was refused, so once allowed it is shown again.
      */
     private val askForNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed && soundOn(remote.sound.value)) SoundService.show(this, lost = remote.sound.value == SoundStatus.Lost)
+        val sound = remote.sound.value
+        if (allowed && soundOn(sound)) SoundService.show(this, sound)
     }
 
     private val turnSoundOff = object : BroadcastReceiver() {
@@ -70,10 +71,10 @@ class MainActivity : ComponentActivity() {
         remote.sound.collect { sound ->
             val on = soundOn(sound)
             if (on && !running) {
-                SoundService.start(this, lost = false)
+                SoundService.start(this, sound)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else if (on) {
-                SoundService.show(this, lost = sound == SoundStatus.Lost)
+                SoundService.show(this, sound)
             } else if (running) {
                 SoundService.stop(this)
             }
@@ -103,7 +104,7 @@ class MainActivity : ComponentActivity() {
         remote.resume()
         // Should Android have refused the service or ended it meanwhile, the sound needs it before the app is left again.
         val sound = remote.sound.value
-        if (soundOn(sound)) SoundService.start(this, lost = sound == SoundStatus.Lost)
+        if (soundOn(sound)) SoundService.start(this, sound)
     }
 
     override fun onPause() {

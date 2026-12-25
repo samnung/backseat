@@ -17,6 +17,9 @@ enum class SoundStatus {
     Off,
     On,
 
+    /** On, but this phone's volume is all the way down: neither the car nor the beep can be heard. */
+    Muted,
+
     /** On, but nothing has been heard for so long that this phone beeps. */
     Lost,
 }
@@ -26,6 +29,9 @@ enum class SoundStatus {
  * plays with the app away and the phone locked, beside other apps' sound.
  */
 interface SoundOutput {
+    /** Whether the phone's volume for this is all the way down. */
+    val muted: Boolean
+
     fun start()
 
     /**
@@ -49,6 +55,8 @@ interface SoundOutput {
  * until sound comes or this is turned off: silence must never be mistaken for a child sleeping
  * quietly. Heard is what this phone played, not what arrived. During a phone call it cannot beep
  * either, but the count goes on, so a speaker that is not given back afterwards ends in the beep too.
+ * With the phone's volume all the way down nobody hears the beep either; that is [SoundStatus.Muted],
+ * looked at every [volumeMs].
  */
 internal class SoundLink(
     private val connector: Connector,
@@ -56,6 +64,7 @@ internal class SoundLink(
     private val silenceMs: Long = 3_000,
     private val alarmMs: Long = 10_000,
     private val beepEveryMs: Long = 2_000,
+    private val volumeMs: Long = 1_000,
 ) {
     private val _status = MutableStateFlow(SoundStatus.Off)
     val status: StateFlow<SoundStatus> = _status.asStateFlow()
@@ -63,16 +72,29 @@ internal class SoundLink(
     /** Listens to the car of [targets] until cancelled. Throws nothing but cancellation. */
     suspend fun listen(targets: Flow<WifiTarget?>) {
         output.start()
-        _status.value = SoundStatus.On
+        var lost = false
+        fun say() {
+            _status.value = if (output.muted) SoundStatus.Muted else if (lost) SoundStatus.Lost else SoundStatus.On
+        }
         try {
             coroutineScope {
+                launch {
+                    while (true) {
+                        say()
+                        delay(volumeMs)
+                    }
+                }
                 var alarm: Job? = null
                 fun heardNow() {
-                    _status.value = SoundStatus.On
+                    if (lost) {
+                        lost = false
+                        say()
+                    }
                     alarm?.cancel()
                     alarm = launch {
                         delay(alarmMs)
-                        _status.value = SoundStatus.Lost
+                        lost = true
+                        say()
                         while (true) {
                             output.beep()
                             delay(beepEveryMs)

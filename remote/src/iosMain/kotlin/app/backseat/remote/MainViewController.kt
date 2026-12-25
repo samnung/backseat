@@ -14,12 +14,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIViewController
@@ -31,7 +34,7 @@ private const val REMOTE_NAME = "iPhone"
  * One view model for the life of this view controller, confined to the main thread. It runs only
  * while the app is active: every time the app comes to the front it connects afresh, over Wi-Fi and
  * Bluetooth (CoreBluetooth calls back on the main queue, the same thread). Only the sound of the car,
- * if it is on, goes on in between. The pairing is kept in [secrets]: Swift passes its Keychain store.
+ * if it is on, goes on in between, and notifications say when it cannot be heard. The pairing is kept in [secrets]: Swift passes its Keychain store.
  */
 fun MainViewController(secrets: SecretStore): UIViewController {
     val connector = KtorConnector(Darwin.create())
@@ -53,8 +56,13 @@ fun MainViewController(secrets: SecretStore): UIViewController {
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 
+    /** Not merely inactive, as under Control Center: only a notification to an app in the background is shown. */
+    val inBackground = MutableStateFlow(false)
+    scope.launch { tellAboutSound(vm.sound, inBackground, IosSoundNotifier()) }
+
     fun activate() {
         NSLog("backseat: active, start")
+        inBackground.value = false
         keepAwake.set(true)
         vm.resume()
     }
@@ -71,10 +79,12 @@ fun MainViewController(secrets: SecretStore): UIViewController {
             val main = NSOperationQueue.mainQueue
             val becameActive = center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, main) { activate() }
             val willResign = center.addObserverForName(UIApplicationWillResignActiveNotification, null, main) { deactivate() }
+            val left = center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, main) { inBackground.value = true }
             if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) activate()
             onDispose {
                 center.removeObserver(becameActive)
                 center.removeObserver(willResign)
+                center.removeObserver(left)
                 deactivate()
                 vm.stop()
                 scope.cancel()

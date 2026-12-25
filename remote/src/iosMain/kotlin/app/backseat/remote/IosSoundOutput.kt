@@ -18,6 +18,7 @@ import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
 import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification
+import platform.AVFAudio.outputVolume
 import platform.AVFAudio.setActive
 import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
@@ -66,6 +67,8 @@ internal class IosSoundOutput : SoundOutput {
 
     /** Between [start] and [stop]. */
     private var started = false
+
+    override val muted get() = session.outputVolume == 0f
 
     override fun start() {
         observe(AVAudioSessionInterruptionNotification) { note ->

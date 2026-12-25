@@ -258,6 +258,7 @@ class FakeConnector : Connector {
 class FakeSoundOutput : SoundOutput {
     /** False during a phone call, or when the phone gives no speaker: then nothing is heard, the beep neither. */
     var speaking = true
+    override var muted = false
     val played = recordList<Int>()
     var running = false
         private set

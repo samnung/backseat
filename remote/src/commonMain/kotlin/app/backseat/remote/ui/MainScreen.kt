@@ -486,7 +486,7 @@ private fun Meter(filled: Int, segments: Int) {
  * camera on or off; the Camera chip in the corner does the same, visibly. The Night chip is there while
  * [night] is known: with the camera on, and one that has a night setting. The Sound chip is there while
  * [sound] is known, over a message too. In a [compact] area the chips are one row, and
- * three of them lose their words.
+ * three of them lose their words, all but a Sound chip that warns.
  */
 @Composable
 private fun PictureArea(
@@ -565,17 +565,23 @@ private fun SoundChip(sound: SoundStatus, onSound: (Boolean) -> Unit, words: Boo
     val description = when (sound) {
         SoundStatus.Off -> "Sound off"
         SoundStatus.On -> "Sound on"
+        SoundStatus.Muted -> "Sound on, but this phone's volume is off"
         SoundStatus.Lost -> "Sound on, nothing heard"
     }
+    val trouble = when (sound) {
+        SoundStatus.Muted -> "Phone muted" // not "volume": the screen shows the player's
+        SoundStatus.Lost -> "No sound"
+        else -> null
+    }
     PictureChip(
-        "btn_sound", if (sound == SoundStatus.Lost) "No sound" else "Sound", Glyph.Ear, sound != SoundStatus.Off, description,
-        onClick = { onSound(sound == SoundStatus.Off) }, modifier, words,
+        "btn_sound", trouble ?: "Sound", Glyph.Ear, sound != SoundStatus.Off, description,
+        onClick = { onSound(sound == SoundStatus.Off) }, modifier, words || trouble != null, warn = trouble != null,
     )
 }
 
 /**
  * A switch on the picture: shows whether it is on (the inverse fill), Camera and Night as the Android
- * reports them; a press toggles it.
+ * reports them; a press toggles it. With [warn] it stands out: it is on, but does not do its work.
  */
 @Composable
 private fun PictureChip(
@@ -587,16 +593,23 @@ private fun PictureChip(
     onClick: () -> Unit,
     modifier: Modifier,
     words: Boolean,
+    warn: Boolean = false,
 ) {
     val c = colors
-    val fg = if (on) c.onFg else c.chipFg
+    val fg = if (warn) c.ground else if (on) c.onFg else c.chipFg
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier
             .height(CHIP)
             .clip(RoundedCornerShape(22.dp))
-            .background(if (on) (if (pressed) c.onEdge else c.onBg) else (if (pressed) c.edge else c.chipBg))
+            .background(
+                when {
+                    pressed -> if (on) c.onEdge else c.edge
+                    warn -> c.warn
+                    else -> if (on) c.onBg else c.chipBg
+                },
+            )
             .testTag(tag)
             .semantics(mergeDescendants = true) { contentDescription = description }
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)

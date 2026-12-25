@@ -9,7 +9,8 @@ import java.io.IOException
 
 /**
  * The phone's microphone, in [SoundFormat]. Opening it turns on Android's microphone indicator. Without
- * the permission for the microphone it throws, like a microphone that is taken.
+ * the permission for the microphone it throws, like a microphone that is taken. Quiet sounds come out
+ * louder than Android recorded them, see [Loudness].
  */
 class AndroidRecording : Recording {
     @SuppressLint("MissingPermission")
@@ -23,6 +24,7 @@ class AndroidRecording : Recording {
             SoundFormat.CHUNK_BYTES * BUFFERED_CHUNKS,
         ),
     )
+    private val loudness = Loudness()
     private var untilCheck = 0
     private var silenced = false
 
@@ -50,7 +52,7 @@ class AndroidRecording : Recording {
             untilCheck = CHECK_EVERY
             silenced = record.activeRecordingConfiguration?.isClientSilenced == true
         }
-        return chunk.takeUnless { silenced }
+        return if (silenced) null else loudness.even(chunk)
     }
 
     override fun close() = record.release()

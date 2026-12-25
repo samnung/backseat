@@ -278,6 +278,57 @@ class RemoteViewModelSoundTest {
         assertEquals(1, h.output.beeps)
     }
 
+    // --- The volume all the way down ---
+
+    @Test fun withTheVolumeAllTheWayDownItSaysSo() = runTest {
+        val h = harness()
+        h.connect()
+        h.sound(true)
+        h.pass(5_000, sound = true)
+        h.output.muted = true
+        h.pass(1_000, sound = true)
+        assertEquals(SoundStatus.Muted, h.vm.sound.value)
+        h.pass(20_000, sound = true) // the car is heard by the phone, and still not by anybody
+        assertEquals(SoundStatus.Muted, h.vm.sound.value)
+        h.output.muted = false
+        h.pass(1_000, sound = true)
+        assertEquals(SoundStatus.On, h.vm.sound.value)
+        assertEquals(0, h.output.beeps)
+    }
+
+    @Test fun turnedOnWithTheVolumeDownItSaysSoAtOnce() = runTest {
+        val h = harness()
+        h.connect()
+        h.output.muted = true
+        h.sound(true)
+        assertEquals(SoundStatus.Muted, h.vm.sound.value)
+        h.sound(false)
+        assertEquals(SoundStatus.Off, h.vm.sound.value)
+    }
+
+    @Test fun aCarLostWithTheVolumeDownIsLostOnceTheVolumeIsUp() = runTest {
+        val h = harness()
+        h.connect()
+        h.output.muted = true
+        h.sound(true)
+        h.pass(15_000)
+        assertEquals(SoundStatus.Muted, h.vm.sound.value)
+        h.output.muted = false
+        h.pass(1_000)
+        assertEquals(SoundStatus.Lost, h.vm.sound.value)
+        assertTrue(h.output.beeps > 0)
+    }
+
+    @Test fun theVolumeIsWatchedWithTheAppLeftToo() = runTest {
+        val h = harness()
+        h.connect()
+        h.sound(true)
+        h.pause()
+        h.output.muted = true
+        h.pass(1_000, sound = true)
+        assertEquals(SoundStatus.Muted, h.vm.sound.value)
+    }
+
     // --- The app left, or the phone locked ---
 
     @Test fun leftWithSoundOffEverythingStops() = runTest {

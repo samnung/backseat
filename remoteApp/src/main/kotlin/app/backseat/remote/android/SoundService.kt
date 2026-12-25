@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import app.backseat.remote.SoundStatus
 
 /**
  * Tells Android that the car can be heard, so the app goes on with the phone locked, and shows it: the
@@ -23,7 +24,7 @@ class SoundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel(this)
-        val notification = notification(this, lost = intent?.getBooleanExtra(EXTRA_LOST, false) == true)
+        val notification = notification(this, intent?.getStringExtra(EXTRA_SOUND)?.let(SoundStatus::valueOf))
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -43,13 +44,13 @@ class SoundService : Service() {
     companion object {
         /** Sent by the notification's button, to this app only. */
         const val ACTION_TURN_OFF = "app.backseat.remote.TURN_SOUND_OFF"
-        private const val EXTRA_LOST = "lost"
+        private const val EXTRA_SOUND = "sound"
         private const val CHANNEL = "sound"
         private const val NOTIFICATION_ID = 1
 
         /** Call while the activity is in front; one that runs already just goes on. */
-        fun start(context: Context, lost: Boolean) {
-            context.startForegroundService(Intent(context, SoundService::class.java).putExtra(EXTRA_LOST, lost))
+        fun start(context: Context, sound: SoundStatus?) {
+            context.startForegroundService(Intent(context, SoundService::class.java).putExtra(EXTRA_SOUND, sound?.name))
         }
 
         fun stop(context: Context) {
@@ -59,15 +60,15 @@ class SoundService : Service() {
         }
 
         /** Says in the notification whether the car is heard. Without the permission for notifications nothing is shown. */
-        fun show(context: Context, lost: Boolean) =
-            context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context, lost))
+        fun show(context: Context, sound: SoundStatus?) =
+            context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context, sound))
 
         private fun createChannel(context: Context) = context.getSystemService(NotificationManager::class.java).createNotificationChannel(
             // Low: it makes no sound of its own over the car's.
             NotificationChannel(CHANNEL, context.getString(R.string.sound_channel), NotificationManager.IMPORTANCE_LOW),
         )
 
-        private fun notification(context: Context, lost: Boolean): Notification {
+        private fun notification(context: Context, sound: SoundStatus?): Notification {
             val open = PendingIntent.getActivity(
                 context, 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -76,8 +77,13 @@ class SoundService : Service() {
             val off = PendingIntent.getBroadcast(
                 context, 0, Intent(ACTION_TURN_OFF).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE,
             )
+            val title = when (sound) {
+                SoundStatus.Muted -> R.string.sound_muted
+                SoundStatus.Lost -> R.string.sound_lost
+                else -> R.string.sound_on
+            }
             return Notification.Builder(context, CHANNEL)
-                .setContentTitle(context.getString(if (lost) R.string.sound_lost else R.string.sound_on))
+                .setContentTitle(context.getString(title))
                 .setSmallIcon(R.drawable.ic_sound)
                 .setContentIntent(open)
                 .addAction(Notification.Action.Builder(null, context.getString(R.string.sound_turn_off), off).build())

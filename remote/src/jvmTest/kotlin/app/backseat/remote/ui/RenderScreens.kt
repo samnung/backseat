@@ -93,6 +93,15 @@ class RenderScreens {
         render("main-sound-landscape-dark", 667, 375, listOf("camera_view")) {
             BackseatTheme(true) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Off) }
         }
+        render("main-muted-375x647-light", 375, 647, listOf("camera_view")) {
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Muted) }
+        }
+        render("main-muted-320x568-light", 320, 568, listOf("camera_view")) {
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Muted) }
+        }
+        render("main-muted-landscape-dark", 667, 375, listOf("camera_view")) {
+            BackseatTheme(true) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Muted) }
+        }
         render("main-no-sound-375x647-dark", 375, 647) {
             BackseatTheme(true) { MainScreen(RemoteUiState(ConnectionStatus.NotConnected), null, {}, {}, sound = SoundStatus.Lost) }
         }

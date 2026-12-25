@@ -52,9 +52,15 @@ Two parts, each its own pull request: the picture in the dark, then sound.
   turned off **[decided]**; it keeps reconnecting meanwhile. A closed app cannot beep. Quiet in the car is
   not silence on the link: the pieces keep coming. What counts is what the phone played, not what arrived,
   so a speaker that a phone call took and did not give back ends in the beep as well.
-- Should iOS suspend the app during a call and not wake it afterwards, it can neither play nor beep until
-  it is opened. Only a system notification could tell the parent; not built, as it needs a permission.
-- The sound and the beep follow the media volume: turned all the way down, neither is heard.
+- The sound and the beep follow the media volume: turned all the way down, neither is heard. The first try
+  on real phones ran into just that, so the Sound button then says "Phone muted".
+- On an iPhone that is locked or shows another app, a notification says that the phone is muted or that
+  nothing is heard, once that has lasted 3 seconds **[decided]**. Should iOS suspend or end the app, during
+  a call for one, it can say nothing any more: while the sound is on, a notification that it stopped is
+  always planned a minute ahead and put off every 20 seconds. The Android remote says the first two in the
+  notification of its foreground service.
+- The player makes quiet sounds up to 30 dB louder and holds loud ones at 70 % of full scale
+  **[decided]**: the first real recording had a quiet room at -60 to -80 dB, too quiet to hear.
 - The microphone is open only while somebody listens. Pieces Android hands over silenced, because another
   app took the microphone, are not passed on, so that too ends in the beep.
 - Uncompressed: 32 kB/s is nothing on Wi-Fi, and it needs no codec on either side.

@@ -30,7 +30,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Starts with the phone.** The app is the phone's home screen, so it is there after every boot.
 - **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Nothing is recorded.
 - **Seeing in the dark.** During Sleep the Light keys light up the child's screen in a warm white, from very dim to full; it shines only while someone is looking at the camera picture. **Night**, on the picture, lets the camera expose longer: brighter, but fewer pictures a second. It is offered only when the phone's camera can do it.
-- **Sound from the car.** With **Sound** on, the remote plays what the player's microphone hears. It goes on when the parent's phone is locked or shows another app; only the picture, and with it the light in the car, rests until the remote is back. The microphone is open only while somebody listens.
+- **Sound from the car.** With **Sound** on, the remote plays what the player's microphone hears. Quiet sounds, such as breathing, are made louder, loud ones are not. It goes on when the parent's phone is locked or shows another app; only the picture, and with it the light in the car, rests until the remote is back. The microphone is open only while somebody listens.
 - **Works without a remote.** Playback never depends on a connection.
 
 ### Remote (iPhone or Android, the parent's phone)
@@ -39,7 +39,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Built for a dashboard mount.** Large buttons, no thin sliders, a haptic tick on every press. The main screen never scrolls, in portrait or landscape.
 - **No setup per trip.** Open the app and it finds the player by itself, usually in about a second.
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
-- **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep during a phone call, with the volume turned all the way down, or once the app has been closed, by hand or by the system. Sound is off again each time the app starts.
+- **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep during a phone call, with the volume turned all the way down, or once the app has been closed, by hand or by the system. With the volume all the way down the Sound button says **Phone muted**. On an iPhone that is locked or shows another app, a notification says when the phone is muted, when nothing is heard, and, within a minute, when the app itself stopped running; an Android remote says the first two in its ongoing notification. Sound is off again each time the app starts.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.
@@ -128,7 +128,7 @@ cd iosApp && xcodegen
 open iosApp.xcodeproj
 ```
 
-Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player, and for Bluetooth, which it needs to work without Wi-Fi. Both can be changed later in the iPhone's Settings; without Bluetooth the remote works over Wi-Fi as before and never mentions it.
+Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player, and for Bluetooth, which it needs to work without Wi-Fi. Both can be changed later in the iPhone's Settings; without Bluetooth the remote works over Wi-Fi as before and never mentions it. Turning Sound on for the first time asks for notifications, which warn on the lock screen when the car cannot be heard; a Focus may hold them back.
 
 **On an Android phone:** connect it with USB debugging on, then:
 
@@ -262,7 +262,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 - A second iPhone joined to the same hotspot is untested.
 - Pairing and the sealed links are tested without phones. The Bluetooth link has not run on real phones yet; the iOS Simulator has no Bluetooth.
 - The Android remote has run on emulators only.
-- The light, Night and the sound have run on emulators and the iOS Simulator only. Sound on a locked iPhone, and its return after a phone call, are untested on a real one.
+- The sound has been heard on a real iPhone. Its return after a phone call, the beep and the notifications are untested on a real one.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
 - There is no child role on iOS.
 

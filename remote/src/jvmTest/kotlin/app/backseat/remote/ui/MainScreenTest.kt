@@ -144,6 +144,9 @@ class MainScreenTest {
         sound = SoundStatus.Lost
         onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound on, nothing heard")
         onNodeWithText("No sound", useUnmergedTree = true).assertExists()
+        sound = SoundStatus.Muted
+        onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound on, but this phone's volume is off")
+        onNodeWithText("Phone muted", useUnmergedTree = true).assertExists()
         assertTrue(sent.isEmpty()) // the press never reaches the picture under it
     }
 
