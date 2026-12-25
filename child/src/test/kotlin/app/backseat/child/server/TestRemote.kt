@@ -50,7 +50,7 @@ val QUIET: Duration = 200.milliseconds
 
 /**
  * A remote for the server's tests, built from the protocol's own machines: it pairs over `/v3/pair`
- * and opens sessions on `/v3/control` and `/v3/camera`. [client] has WebSockets installed; it is the
+ * and opens sessions on `/v3/control`, `/v3/camera` and `/v3/audio`. [client] has WebSockets installed; it is the
  * test application's (paths alone), or a real one with [base] set to `ws://127.0.0.1:port`.
  */
 class TestRemote(private val client: HttpClient, private val base: String = "") {
@@ -91,7 +91,7 @@ class TestRemote(private val client: HttpClient, private val base: String = "") 
 
     /** A socket on [path] whose handshake for [pairing] went through, Ready sent. Nothing reads it yet. */
     suspend fun open(path: String, pairing: Pairing): Opened {
-        val channel = if (path == Paths.CAMERA) Channel.Camera else Channel.Control
+        val channel = channelOf(path)
         val socket = socket(path)
         val handshake = RemoteHandshake(pairing, channel)
         socket.sendBinary(handshake.hello())
@@ -134,6 +134,16 @@ class TestRemote(private val client: HttpClient, private val base: String = "") 
     suspend fun control(pairing: Pairing): TestLink = open(Paths.CONTROL, pairing).let { TestLink(it.socket, it.session) }
 
     suspend fun camera(pairing: Pairing): TestCamera = open(Paths.CAMERA, pairing).let { TestCamera(it.socket, it.session) }
+
+    /** A `/v3/audio` session: its frames are pieces of sound. */
+    suspend fun audio(pairing: Pairing): TestCamera = open(Paths.AUDIO, pairing).let { TestCamera(it.socket, it.session) }
+}
+
+/** The session channel a socket on [path] uses. */
+private fun channelOf(path: String): Channel = when (path) {
+    Paths.CAMERA -> Channel.Camera
+    Paths.AUDIO -> Channel.Audio
+    else -> Channel.Control
 }
 
 /** Reads every frame of a session socket and opens it; counts what does not open. Ends with the socket. */
@@ -325,7 +335,7 @@ fun upgradedSocket(port: Int, path: String): Socket {
 fun silentRemote(port: Int, path: String, pairing: Pairing): Socket {
     val socket = upgradedSocket(port, path)
     try {
-        val handshake = RemoteHandshake(pairing, if (path == Paths.CAMERA) Channel.Camera else Channel.Control)
+        val handshake = RemoteHandshake(pairing, channelOf(path))
         writeMaskedBinary(socket.getOutputStream(), handshake.hello())
         val established = handshake.receive(readBinary(socket.getInputStream())) as RemoteHandshake.Result.Established
         writeMaskedBinary(socket.getOutputStream(), established.ready)

@@ -35,6 +35,8 @@
     <string name="setup_videos_why">Shows the videos in the Movies folder</string>
     <string name="setup_camera">Camera</string>
     <string name="setup_camera_why">Lets the remote see the child. Choose \"While using the app\"</string>
+    <string name="setup_microphone">Microphone</string>
+    <string name="setup_microphone_why">Lets the remote hear the child. Choose \"While using the app\"</string>
     <string name="setup_overlay">Display over other apps</string>
     <string name="setup_overlay_why">Brings the app back if the child leaves it</string>
     <string name="setup_home">Home app</string>
@@ -50,7 +52,7 @@
     <string name="settings_camera_back">Camera: back</string>
     <string name="settings_side_margin">Side margin</string>
     <string name="settings_side_margin_value">%1$d dp</string>
-    <string name="settings_setup_missing">Not set up any more: %1$s. Run setup again to fix it.</string>
+    <string name="settings_setup_missing">Not set up: %1$s. Run setup again to fix it.</string>
     <string name="settings_bluetooth_turn_on">Turn on Bluetooth</string>
     <string name="settings_add_remote">Add a remote</string>
     <string name="add_remote_how">Open Backseat Remote on your phone and enter this code.</string>

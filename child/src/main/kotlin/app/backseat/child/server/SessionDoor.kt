@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 
 /**
- * The session handshake at the start of every `/v3/control` and `/v3/camera` socket. Until Ready
+ * The session handshake at the start of every `/v3/control`, `/v3/camera` and `/v3/audio` socket. Until Ready
  * verifies, the socket is sent nothing but Welcome or NotPaired; the caller closes it when [open]
  * gives null. The keys come from [registry]. Safe from any thread.
  *

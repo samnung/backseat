@@ -101,6 +101,7 @@ class CarController(
         data object RemoteConnected : Input
         data class Watched(val watched: Boolean) : Input
         data object CameraFailed : Input
+        data class SoundAvailable(val available: Boolean) : Input
     }
 
     private enum class PinRequest { Unlock, Check, Set }
@@ -187,6 +188,11 @@ class CarController(
         inbox.trySend(Input.RemoteConnected)
     }
 
+    /** Whether the microphone may be used now; remotes offer Sound only then. */
+    fun onSoundAvailable(available: Boolean) {
+        inbox.trySend(Input.SoundAvailable(available))
+    }
+
     /**
      * True when [pin] is the PIN, and then unlocks, leaving Sleep too: whoever typed it wants the phone
      * back. When neither locked nor sleeping it only checks, like [checkPin].
@@ -247,6 +253,7 @@ class CarController(
                 refreshSleepLight()
             }
             Input.CameraFailed -> if (_state.value.cameraOn) setCamera(false)
+            is Input.SoundAvailable -> update { copy(soundAvailable = input.available) }
         }
     }
 

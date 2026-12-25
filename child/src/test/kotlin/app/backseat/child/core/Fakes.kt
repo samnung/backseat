@@ -1,6 +1,7 @@
 package app.backseat.child.core
 
 import app.backseat.child.camera.CameraFeed
+import app.backseat.child.sound.SoundFeed
 import app.backseat.child.library.VideoFile
 import app.backseat.child.library.VideoSource
 import app.backseat.child.pairing.PairedRemote
@@ -214,6 +215,17 @@ class FakeCamera : CameraFeed {
     fun fail() {
         running = false
         check(_failures.tryEmit(Unit))
+    }
+}
+
+/** A microphone that hears what [emit] says; [listeners] is how many sockets listen right now. */
+class FakeSound : SoundFeed {
+    private val _chunks = MutableSharedFlow<ByteArray>(extraBufferCapacity = 25, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val chunks: Flow<ByteArray> = _chunks
+    val listeners: Int get() = _chunks.subscriptionCount.value
+
+    fun emit(chunk: ByteArray) {
+        check(_chunks.tryEmit(chunk))
     }
 }
 

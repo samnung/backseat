@@ -12,6 +12,7 @@ class CoverTest {
         pinSet = true,
         videoPermission = true,
         cameraPermission = true,
+        microphonePermission = true,
         overlayPermission = true,
         isHomeApp = true,
         batteryUnrestricted = true,

@@ -1,0 +1,61 @@
+package app.backseat.child.sound
+
+import android.Manifest
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import androidx.annotation.RequiresPermission
+import app.backseat.protocol.SoundFormat
+import java.io.IOException
+
+/** The phone's microphone, in [SoundFormat]. Opening it turns on Android's microphone indicator. */
+class AndroidRecording @RequiresPermission(Manifest.permission.RECORD_AUDIO) constructor() : Recording {
+    private val record = AudioRecord(
+        MediaRecorder.AudioSource.MIC,
+        SoundFormat.SAMPLE_RATE,
+        AudioFormat.CHANNEL_IN_MONO,
+        AudioFormat.ENCODING_PCM_16BIT,
+        maxOf(
+            AudioRecord.getMinBufferSize(SoundFormat.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT),
+            SoundFormat.CHUNK_BYTES * BUFFERED_CHUNKS,
+        ),
+    )
+    private var untilCheck = 0
+    private var silenced = false
+
+    init {
+        try {
+            if (record.state != AudioRecord.STATE_INITIALIZED) throw IOException("cannot be opened")
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("does not record")
+        } catch (e: Exception) {
+            record.release()
+            throw e
+        }
+    }
+
+    /** Blocks for the length of a chunk. */
+    override suspend fun read(): ByteArray? {
+        val chunk = ByteArray(SoundFormat.CHUNK_BYTES)
+        var filled = 0
+        while (filled < chunk.size) {
+            val read = record.read(chunk, filled, chunk.size - filled)
+            if (read <= 0) throw IOException("read failed: $read")
+            filled += read
+        }
+        if (untilCheck-- <= 0) {
+            untilCheck = CHECK_EVERY
+            silenced = record.activeRecordingConfiguration?.isClientSilenced == true
+        }
+        return chunk.takeUnless { silenced }
+    }
+
+    override fun close() = record.release()
+
+    private companion object {
+        const val BUFFERED_CHUNKS = 8
+
+        /** Asked about twice a second: it is a call to another process. */
+        const val CHECK_EVERY = 500 / SoundFormat.CHUNK_MS
+    }
+}
