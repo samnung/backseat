@@ -1,18 +1,27 @@
 package app.backseat.child.sound
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** When the microphone records, whatever the recorder is. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -136,4 +145,40 @@ class MicrophoneTest {
         assertEquals(listOf(26, 27), heard)
         assertEquals(1, recordings.size)
     }
+
+    /** Android's own read blocks its thread and knows nothing of coroutines. */
+    private fun blockingRecordingStops(silenced: Boolean) = runBlocking<Unit> {
+        val closed = AtomicInteger()
+        val reads = AtomicInteger()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val microphone = Microphone(
+            open = {
+                object : Recording {
+                    override suspend fun read(): ByteArray? {
+                        Thread.sleep(5)
+                        reads.incrementAndGet()
+                        return if (silenced) null else byteArrayOf(1)
+                    }
+
+                    override fun close() {
+                        closed.incrementAndGet()
+                    }
+                }
+            },
+            scope = scope,
+            dispatcher = Dispatchers.IO,
+        )
+        try {
+            val listener = scope.launch { microphone.chunks.collect {} }
+            withTimeout(5_000) { while (reads.get() < 3) delay(5) }
+            listener.cancel()
+            assertNotNull("still recording for nobody", withTimeoutOrNull(2_000) { while (closed.get() == 0) delay(5) })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun aBlockingRecorderIsClosedWhenTheLastListenerLeaves() = blockingRecordingStops(silenced = false)
+
+    @Test fun aSilencedBlockingRecorderIsClosedToo() = blockingRecordingStops(silenced = true)
 }

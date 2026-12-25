@@ -41,8 +41,13 @@ class MainActivity : ComponentActivity() {
     /** Nothing to do with the answer here: the next resume (when the dialog closes) reads it. */
     private val askForBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
 
-    /** Whatever the answer, the sound plays; without the permission it has no notification to turn it off from. */
-    private val askForNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    /**
+     * Whatever the answer, the sound plays; without the permission it has no notification to turn it off
+     * from. The one the service came with was refused, so once allowed it is shown again.
+     */
+    private val askForNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed && soundOn(remote.sound.value)) SoundService.show(this, lost = remote.sound.value == SoundStatus.Lost)
+    }
 
     private val turnSoundOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = remote.turnSoundOff()
@@ -63,7 +68,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun followSound() {
         var running = false
         remote.sound.collect { sound ->
-            val on = sound != null && sound != SoundStatus.Off
+            val on = soundOn(sound)
             if (on && !running) {
                 SoundService.start(this)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -75,6 +80,8 @@ class MainActivity : ComponentActivity() {
             running = on
         }
     }
+
+    private fun soundOn(sound: SoundStatus?) = sound != null && sound != SoundStatus.Off
 
     /**
      * Android 12+ with Bluetooth LE: asks for "Nearby devices" once, at the first start. Whatever the

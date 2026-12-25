@@ -13,10 +13,11 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.yield
 
 /** One recording under way. */
 interface Recording : AutoCloseable {
-    /** The next piece, or null for one Android handed over silenced. Throws when the recording is broken. */
+    /** The next piece, or null for one Android handed over silenced; may block for its length. Throws when the recording is broken. */
     suspend fun read(): ByteArray?
 }
 
@@ -45,7 +46,12 @@ class Microphone(
         while (true) {
             try {
                 open().use { recording ->
-                    while (true) recording.read()?.let { emit(it) }
+                    while (true) {
+                        // Reading blocks. Without this nothing here would ever suspend, and shareIn, which starts
+                        // this in the coroutine that is to stop it, would never hear that the last listener left.
+                        yield()
+                        recording.read()?.let { emit(it) }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
