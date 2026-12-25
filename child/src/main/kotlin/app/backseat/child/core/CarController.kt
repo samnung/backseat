@@ -42,7 +42,8 @@ import kotlinx.coroutines.launch
  * Sleep pauses, blacks the screen out (brightness 0), locks and turns the camera on; the brightness
  * and lock from before are kept here only (not in the store), and restored when Sleep ends: by
  * `SetSleep(false)`, by a remote command that plays or stops, or by the right PIN on the phone (which
- * also unlocks). While sleeping, nothing starts playing unless a remote asks. The camera is turned on
+ * also unlocks). While sleeping, nothing starts playing unless a remote asks. The screen going off
+ * pauses too, and coming back on plays again if the phone is locked. The camera is turned on
  * and off only here; [cameraWatchers] turns it off through the queue when nobody has watched for a while.
  */
 class CarController(
@@ -74,8 +75,8 @@ class CarController(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     /**
-     * One item for each `Play`, `TogglePlay` and `PlayVideo`, and for each remote command that ends
-     * Sleep: the screen should turn on.
+     * One item for each `Play`, `TogglePlay` and `PlayVideo`, for each `Next` and `Previous` with the
+     * screen off, and for each remote command that ends Sleep: the screen should turn on.
      */
     val wakeRequests: SharedFlow<Unit> = _wakeRequests.asSharedFlow()
 
@@ -87,6 +88,7 @@ class CarController(
         data object Tick : Input
         data class Scanned(val files: List<VideoFile>, val applied: CompletableDeferred<Unit>) : Input
         data class Pin(val request: PinRequest, val pin: String, val answer: CompletableDeferred<Boolean>) : Input
+        data class ScreenChanged(val on: Boolean) : Input
         data object RemoteConnected : Input
         data object CameraFailed : Input
     }
@@ -112,6 +114,9 @@ class CarController(
     private var ticksSinceSave = 0
     /** What we last asked the engine for; [PlayerState.playing] is what the engine reports. */
     private var playRequested = false
+    private var screenOn = true
+    /** The screen going off paused the loaded video, and no command has played, paused or left it since. */
+    private var pausedByScreen = false
     /** While sleeping: what to restore when Sleep ends. Null while awake. */
     private var beforeSleep: BeforeSleep? = null
     /**
@@ -173,6 +178,11 @@ class CarController(
         inbox.trySend(Input.RemoteConnected)
     }
 
+    /** The phone's screen turned on or off, whoever did it. */
+    fun onScreenChanged(on: Boolean) {
+        inbox.trySend(Input.ScreenChanged(on))
+    }
+
     /**
      * True when [pin] is the PIN, and then unlocks, leaving Sleep too: whoever typed it wants the phone
      * back. When neither locked nor sleeping it only checks, like [checkPin].
@@ -227,6 +237,7 @@ class CarController(
                     input.answer.complete(answer) // never leave a PIN call waiting
                 }
             }
+            is Input.ScreenChanged -> onScreen(input.on)
             Input.RemoteConnected -> if (beforeSleep != null) setCamera(true)
             Input.CameraFailed -> if (_state.value.cameraOn) setCamera(false)
         }
@@ -318,6 +329,25 @@ class CarController(
         PinRequest.Set -> isAcceptablePin(pin).also { if (it) store.pin = pin }
     }
 
+    // --- Screen ---
+
+    /**
+     * Nothing plays to a dark screen: going off pauses. Coming back on plays again only while locked,
+     * when the child could not press play; unlocked, the video waits for whoever has the phone.
+     */
+    private fun onScreen(on: Boolean) {
+        if (screenOn == on) return
+        screenOn = on
+        if (!on) {
+            if (!playRequested) return
+            pause()
+            pausedByScreen = true
+        } else if (pausedByScreen) {
+            pausedByScreen = false
+            if (_state.value.locked) play()
+        }
+    }
+
     // --- Sleep ---
 
     /** Commands from a remote that end Sleep before they act: they play, or leave the video, or end Sleep itself. */
@@ -327,9 +357,15 @@ class CarController(
         else -> false
     }
 
-    /** Commands that ask for the screen even while awake: they start playback. */
-    private fun asksForTheScreen(command: Command): Boolean =
-        command == Command.Play || command == Command.TogglePlay || command is Command.PlayVideo
+    /**
+     * Commands that ask for the screen even while awake: they start playback. Next and Previous do too
+     * when they find the screen off; with it on there is nothing to ask for.
+     */
+    private fun asksForTheScreen(command: Command): Boolean = when (command) {
+        Command.Play, Command.TogglePlay, is Command.PlayVideo -> true
+        Command.Next, Command.Previous -> !screenOn && loaded != null
+        else -> false
+    }
 
     /** Puts the brightness and lock aside, then black, locked, camera on, paused. Needs a PIN, as a lock does. */
     private fun sleep() {
@@ -442,6 +478,7 @@ class CarController(
             store.lastVideoId?.let(::switchTo)
             return
         }
+        pausedByScreen = false
         playRequested = true
         engine.play()
     }
@@ -449,6 +486,7 @@ class CarController(
     private fun pause() {
         if (loaded == null) return
         savePosition()
+        pausedByScreen = false
         playRequested = false
         engine.pause()
         update { copy(positionMs = engine.positionMs) }
@@ -516,6 +554,7 @@ class CarController(
                 durationMs = file.durationMs,
             )
         }
+        pausedByScreen = false
         playRequested = play
         if (play) engine.play() else engine.pause()
         store.lastVideoId = id
@@ -524,6 +563,7 @@ class CarController(
     private fun stopOnLibrary() {
         advancedAfterError = false
         stopTicker()
+        pausedByScreen = false
         playRequested = false
         loadedUri = null
         update { copy(videoId = null, title = null, positionMs = 0, durationMs = 0) }
