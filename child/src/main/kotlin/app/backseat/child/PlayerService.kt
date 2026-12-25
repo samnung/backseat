@@ -1,7 +1,6 @@
 package app.backseat.child
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
@@ -124,7 +123,6 @@ class PlayerService : Service() {
     private lateinit var camera: CameraStreamer
 
     /** Runs only while a remote listens, and only offered once its foreground type is there. */
-    @SuppressLint("MissingPermission") // without the permission opening fails like a microphone that is taken
     private val microphone = Microphone({ AndroidRecording() }, scope, Dispatchers.IO, log = { Log.w(TAG, it) })
 
     /** The camera and microphone among the foreground types so far. */

@@ -21,6 +21,7 @@ import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.SoundStatus
 import app.backseat.remote.Transport
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -85,9 +86,18 @@ class RenderScreens {
             BackseatTheme(false) { MainScreen(locked, null, {}, {}, thumbs) }
         }
         val camera = sceneJpeg(sky = 0xFF6E7B8C.toInt(), hill = 0xFF3B4250.toInt(), width = 640, height = 480)
-        val withCamera = connected(playing(cameraOn = true, sleeping = true, locked = true, volume = 9, brightness = 2).copy(night = true, nightAvailable = true))
+        val withCamera = connected(playing(cameraOn = true, sleeping = true, locked = true, volume = 9, brightness = 2).copy(night = true, nightAvailable = true, soundAvailable = true))
         render("main-camera-375x647-light", 375, 647, listOf("camera_view")) {
-            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs) }
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.On) }
+        }
+        render("main-sound-landscape-dark", 667, 375, listOf("camera_view")) {
+            BackseatTheme(true) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Off) }
+        }
+        render("main-no-sound-375x647-dark", 375, 647) {
+            BackseatTheme(true) { MainScreen(RemoteUiState(ConnectionStatus.NotConnected), null, {}, {}, sound = SoundStatus.Lost) }
+        }
+        render("main-sound-camera-off-375x647-light", 375, 647, listOf("top_thumb")) {
+            BackseatTheme(false) { MainScreen(connected(playing().copy(soundAvailable = true)), null, {}, {}, thumbs, sound = SoundStatus.Off) }
         }
         render("main-not-connected-light", 393, 759) {
             BackseatTheme(false) { MainScreen(RemoteUiState(ConnectionStatus.Searching), null, {}, {}) }

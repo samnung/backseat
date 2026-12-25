@@ -66,9 +66,10 @@ class RemoteViewModelBluetoothTest {
             inReach,
         )
         val pairings = pairingStore(stored)
+        val output = FakeSoundOutput()
         val vm = RemoteViewModel(
             connector, Discovery(connector), FakeHostStore(), pairings, "Test", scope.backgroundScope,
-            bluetooth = BluetoothFinder(central, pairings, "Test"),
+            bluetooth = BluetoothFinder(central, pairings, "Test"), soundOutput = output,
         )
         val ui get() = vm.ui.value
         val ble: FakeBleConnection get() = central.connection
@@ -132,6 +133,42 @@ class RemoteViewModelBluetoothTest {
         assertEquals(4, h.ui.player?.volume)
         assertNull(h.vm.host) // no thumbnails, no camera
         assertNull(h.ui.pairing)
+    }
+
+    @Test fun overBluetoothThereIsNothingToHearSoSoundBeeps() = runTest {
+        val h = harness()
+        h.start()
+        h.bleState(PlayerState(soundAvailable = true))
+        h.vm.setSound(true)
+        runCurrent()
+        repeat(11) {
+            advanceTimeBy(1_000)
+            h.bleState(PlayerState(soundAvailable = true))
+        }
+        assertEquals(0, h.connector.sounds.size)
+        assertEquals(SoundStatus.Lost, h.vm.sound.value)
+        assertTrue(h.output.beeps > 0)
+    }
+
+    @Test fun leftWithSoundOnBluetoothRestsUntilTheAppIsBack() = runTest {
+        val h = harness()
+        h.start()
+        h.bleState(PlayerState(soundAvailable = true))
+        h.vm.setSound(true)
+        runCurrent()
+        h.vm.pause()
+        runCurrent()
+        assertEquals(ConnectionStatus.Searching, h.ui.status) // no stale state is left behind
+        val connected = h.central.connection
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertSame(connected, h.central.connection)
+        assertTrue(connected.disconnected)
+        h.vm.resume()
+        advanceTimeBy(2_000)
+        h.bleState(PlayerState(soundAvailable = true))
+        assertEquals(Transport.Bluetooth, h.ui.transport)
+        assertEquals(ConnectionStatus.Connected, h.ui.status)
     }
 
     @Test fun commandsGoOverBluetoothAndChangeNothingByThemselves() = runTest {

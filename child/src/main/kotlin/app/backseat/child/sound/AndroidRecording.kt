@@ -1,15 +1,18 @@
 package app.backseat.child.sound
 
-import android.Manifest
+import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import androidx.annotation.RequiresPermission
 import app.backseat.protocol.SoundFormat
 import java.io.IOException
 
-/** The phone's microphone, in [SoundFormat]. Opening it turns on Android's microphone indicator. */
-class AndroidRecording @RequiresPermission(Manifest.permission.RECORD_AUDIO) constructor() : Recording {
+/**
+ * The phone's microphone, in [SoundFormat]. Opening it turns on Android's microphone indicator. Without
+ * the permission for the microphone it throws, like a microphone that is taken.
+ */
+class AndroidRecording : Recording {
+    @SuppressLint("MissingPermission")
     private val record = AudioRecord(
         MediaRecorder.AudioSource.MIC,
         SoundFormat.SAMPLE_RATE,

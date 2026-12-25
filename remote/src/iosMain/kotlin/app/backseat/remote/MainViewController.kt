@@ -30,8 +30,8 @@ private const val REMOTE_NAME = "iPhone"
 /**
  * One view model for the life of this view controller, confined to the main thread. It runs only
  * while the app is active: every time the app comes to the front it connects afresh, over Wi-Fi and
- * Bluetooth (CoreBluetooth calls back on the main queue, the same thread). The pairing is kept in
- * [secrets]: Swift passes its Keychain store.
+ * Bluetooth (CoreBluetooth calls back on the main queue, the same thread). Only the sound of the car,
+ * if it is on, goes on in between. The pairing is kept in [secrets]: Swift passes its Keychain store.
  */
 fun MainViewController(secrets: SecretStore): UIViewController {
     val connector = KtorConnector(Darwin.create())
@@ -49,19 +49,19 @@ fun MainViewController(secrets: SecretStore): UIViewController {
     } else {
         null
     }
-    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth)
+    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth, soundOutput = IosSoundOutput())
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 
     fun activate() {
         NSLog("backseat: active, start")
         keepAwake.set(true)
-        vm.start()
+        vm.resume()
     }
 
     fun deactivate() {
-        NSLog("backseat: resign, stop")
-        vm.stop()
+        NSLog("backseat: resign")
+        vm.pause()
         keepAwake.set(false)
     }
 
@@ -76,6 +76,7 @@ fun MainViewController(secrets: SecretStore): UIViewController {
                 center.removeObserver(becameActive)
                 center.removeObserver(willResign)
                 deactivate()
+                vm.stop()
                 scope.cancel()
                 connector.close()
             }

@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import app.backseat.protocol.Command
 import app.backseat.remote.FakeConnector
 import app.backseat.remote.FakeHostStore
+import app.backseat.remote.FakeSoundOutput
+import app.backseat.remote.SoundStatus
 import app.backseat.remote.PLAYER_ID
 import app.backseat.remote.pairingStore
 import app.backseat.remote.pairingWith
@@ -64,7 +66,7 @@ class RemoteAppTest {
         val pairings = pairingStore(if (paired) pairingWith(PLAYER_ID) else null)
         val vm = RemoteViewModel(
             connector, Discovery(connector, hosts), store, pairings, "Test", scope,
-            silenceTimeoutMs = 3_600_000, bluetooth = bluetooth?.invoke(pairings),
+            silenceTimeoutMs = 3_600_000, bluetooth = bluetooth?.invoke(pairings), soundOutput = FakeSoundOutput(),
         )
         val haptics = CountingHaptics()
         val link get() = connector.links.last()
@@ -90,6 +92,21 @@ class RemoteAppTest {
         rig.link.push(playing(locked = true))
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player?.locked == true }
         onNodeWithTag("btn_lock").assertContentDescriptionEquals("Lock on")
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun theSoundKeyTurnsTheSoundOnAndOffWithATick() = runComposeUiTest {
+        val rig = Rig()
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        rig.link.push(playing().copy(soundAvailable = true))
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player?.soundAvailable == true }
+        onNodeWithTag("btn_sound").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.sound.value == SoundStatus.On }
+        assertEquals(1, rig.haptics.ticks)
+        onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound on").performClick()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.sound.value == SoundStatus.Off }
+        assertEquals(emptyList(), rig.link.sent.toList())
         rig.vm.stop(); rig.scope.cancel()
     }
 

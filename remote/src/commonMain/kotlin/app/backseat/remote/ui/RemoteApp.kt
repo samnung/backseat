@@ -17,7 +17,7 @@ import androidx.compose.runtime.collectAsState
 
 /**
  * Both screens and the move between them. The platform host calls `vm.start()` and `vm.stop()`;
- * this only reads `vm.ui` and `vm.cameraFrame` and passes presses on, each with a haptic tick.
+ * this only reads `vm.ui`, `vm.cameraFrame` and `vm.sound` and passes presses on, each with a haptic tick.
  * Light or [dark] as the system is set; there is no switch in the app.
  *
  * [systemBack] is the platform's own Back (Android's gesture and key): the host gives a composable that
@@ -38,6 +38,7 @@ fun RemoteApp(
 private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composable (Boolean, () -> Unit) -> Unit) {
     val ui by vm.ui.collectAsState()
     val cameraFrame by vm.cameraFrame.collectAsState()
+    val sound by vm.sound.collectAsState()
     var onVideos by remember { mutableStateOf(false) }
     val connected = ui.status == ConnectionStatus.Connected
 
@@ -76,6 +77,8 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composab
             onVideos = { haptics.tick(); onVideos = true },
             thumbs = thumbs, // the same cache as the Videos screen
             onCode = { haptics.tick(); vm.submitCode(it) },
+            sound = sound,
+            onSound = { haptics.tick(); vm.setSound(it) },
         )
     }
 }

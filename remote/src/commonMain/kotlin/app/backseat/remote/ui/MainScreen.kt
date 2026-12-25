@@ -69,6 +69,7 @@ import app.backseat.protocol.SEEK_STEP_MS
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.SoundStatus
 import app.backseat.remote.Transport
 
 // The header's status word.
@@ -115,6 +116,10 @@ private val METER_GAP = 10.dp // meter to keys
 private val MESSAGE_PAD = 16.dp
 private val MESSAGE_GAP = 6.dp
 private val MESSAGE_ICON = 40.dp
+private val CHIP = 44.dp
+private val CHIP_PAD = 12.dp
+private val CHIP_ROOM = CHIP + CHIP_PAD // under a message, for the Sound chip
+private val TWO_CHIPS = CHIP * 2 + CHIP_PAD * 2 + 4.dp // a picture this high has a chip in the corner over another
 private const val VOLUME_SEGMENTS_UNKNOWN = 15
 private const val MAX_SEGMENTS = 20 // above this the meter is one bar
 
@@ -194,7 +199,9 @@ private fun rememberMessageHeight(message: Message?, width: Dp): Dp {
 /**
  * The driving screen. Shows only what [ui] says; a press calls [onCommand] and nothing else changes.
  * [thumbs] supplies the current video's thumbnail for the picture area (none without it). While the
- * player takes a code, [onCode] gets the six digits (see [CodeEntry]).
+ * player takes a code, [onCode] gets the six digits (see [CodeEntry]). [sound] is this phone's own
+ * setting, not the player's: null where there is no speaker for it. Once on, its key stays whatever the
+ * connection does, so a phone that beeps can always be silenced.
  */
 @Composable
 fun MainScreen(
@@ -204,17 +211,19 @@ fun MainScreen(
     onVideos: () -> Unit,
     thumbs: Thumbs? = null,
     onCode: (String) -> Unit = {},
+    sound: SoundStatus? = null,
+    onSound: (Boolean) -> Unit = {},
 ) {
     val connected = ui.status == ConnectionStatus.Connected
     // Not connected, and the player takes a code: the entry stands in for the controls, the header stays.
     val codeEntry = !connected && (ui.pairing == PairingHint.EnterCode || ui.pairing == PairingHint.Pairing)
     val player = ui.player.takeIf { connected }
-    val message = messageFor(ui)
     // No picture of any kind over Bluetooth: the picture area holds the message, and a tap does nothing.
     val pictures = connected && ui.transport == Transport.WiFi
     // Only with the camera on: a frame the view model has not cleared yet never outlives what the Android reports.
     val cameraOn = pictures && player?.cameraOn == true
     val frame = cameraFrame.takeIf { cameraOn }
+    val soundShown = sound?.takeIf { it != SoundStatus.Off || (pictures && player?.soundAvailable == true) }
     val c = colors
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c.ground).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -225,7 +234,16 @@ fun MainScreen(
         val labelHeight = max(20.dp, rememberTextHeight("Ag", cardLabelStyle(), maxLines = 1))
         val cardExtra = CARD_PAD * 2 + labelHeight + CARD_GAP + METER + METER_GAP // a card is this and its keys
         val pictureWidth = if (landscape) (maxWidth - H_PAD * 2 - COLUMN_GAP) * LEFT_SHARE else maxWidth - H_PAD * 2
-        val messageHeight = rememberMessageHeight(message, pictureWidth)
+        val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3 // landscape: the left column but its picture and key
+        val fixed = V_PAD * 2 + headerHeight + titleHeight + cardExtra + GAP * 6 // portrait: all but the picture and the keys
+        val mostTop = maxHeight - if (landscape) leftFixed + BUTTON_MIN_HEIGHT else fixed + BUTTON_MIN_HEIGHT * PORTRAIT_ROWS
+        val chipRoom = if (soundShown != null) CHIP_ROOM else 0.dp
+        // On a small phone the hint gives way to the Sound key: a phone that beeps must be easy to silence.
+        val message = messageFor(ui).let { full ->
+            val tooHigh = rememberMessageHeight(full, pictureWidth) + chipRoom + MESSAGE_PAD * 2 > mostTop
+            if (full != null && soundShown != null && tooHigh) Message(full.headline, null, full.glyph, full.warn) else full
+        }
+        val messageHeight = rememberMessageHeight(message, pictureWidth) + chipRoom
         val minTop = if (message != null) max(MIN_TOP_AREA, messageHeight + MESSAGE_PAD * 2) else MIN_TOP_AREA
 
         val header = @Composable { Header(statusWord(ui), connected, headerHeight) }
@@ -242,6 +260,9 @@ fun MainScreen(
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
                 night = player?.night?.takeIf { cameraOn && player.nightAvailable },
                 onNight = { player?.let { onCommand(Command.SetNight(!it.night)) } },
+                sound = soundShown,
+                onSound = onSound,
+                compact = soundShown != null && height < TWO_CHIPS,
                 modifier = modifier,
             )
         }
@@ -258,6 +279,7 @@ fun MainScreen(
         if (codeEntry) {
             Column(Modifier.fillMaxSize().padding(horizontal = H_PAD, vertical = V_PAD), verticalArrangement = Arrangement.spacedBy(GAP)) {
                 header()
+                if (soundShown != null) SoundChip(soundShown, onSound, words = true)
                 // Every finished try is a new entry: empty, whatever states were or were not seen in between.
                 key(ui.codeTries) {
                     CodeEntry(ui.codeNote, busy = ui.pairing == PairingHint.Pairing, onCode = onCode, modifier = Modifier.weight(1f).fillMaxWidth())
@@ -266,7 +288,6 @@ fun MainScreen(
         } else if (landscape) {
             // Picture, title and Videos on the left; the control rows have a column of their own on the
             // right. The rows shrink (88 -> 72 dp) rather than scroll; the camera changes nothing here.
-            val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3
             val rightFit = (maxHeight - V_PAD * 2 - GAP * (RIGHT_ROWS - 1) - cardExtra) / RIGHT_ROWS
             val fit = min(rightFit, maxHeight - leftFixed - minTop)
             val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
@@ -295,7 +316,6 @@ fun MainScreen(
         } else {
             // Four rows of keys share what the other parts leave, keeping at least minTop for the picture
             // (and the message in it); they shrink (88 -> 72 dp) rather than scroll.
-            val fixed = V_PAD * 2 + headerHeight + titleHeight + cardExtra + GAP * 6
             val fit = (maxHeight - fixed - minTop) / PORTRAIT_ROWS
             // With the camera on (as the Android reports it, not whether a frame is in), the rows give the
             // picture all they can: their floor. Following the frames would make them jump at every stall.
@@ -464,7 +484,9 @@ private fun Meter(filled: Int, segments: Int) {
 /**
  * The camera picture, the video's thumbnail, or (not connected) the message. A tap anywhere turns the
  * camera on or off; the Camera chip in the corner does the same, visibly. The Night chip is there while
- * [night] is known: with the camera on, and one that has a night setting.
+ * [night] is known: with the camera on, and one that has a night setting. The Sound chip is there while
+ * [sound] is known, over a message too. In a [compact] area the chips are one row, and
+ * three of them lose their words.
  */
 @Composable
 private fun PictureArea(
@@ -478,9 +500,13 @@ private fun PictureArea(
     onTap: () -> Unit,
     night: Boolean?,
     onNight: () -> Unit,
+    sound: SoundStatus?,
+    onSound: (Boolean) -> Unit,
+    compact: Boolean,
     modifier: Modifier,
 ) {
     val c = colors
+    val words = !compact || night == null
     // Keyed by the video: a new video starts without a picture, never with the previous one's.
     // Not fetched at all under a message (over Bluetooth there is no thumbnail to fetch).
     val thumb = if (message == null && thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
@@ -493,25 +519,33 @@ private fun PictureArea(
         contentAlignment = Alignment.Center,
     ) {
         if (message != null) {
-            StatusMessage(message, messageIcon)
+            StatusMessage(message, messageIcon, Modifier.padding(bottom = if (sound != null) CHIP_ROOM else 0.dp))
         } else {
             val video = @Composable { VideoPicture(thumb) }
             // Until the first frame has decoded, the video's thumbnail stays.
             if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
             if (enabled) {
                 // A corner each, over the picture's black sides where there are any: the child is in the middle.
-                val corner = Modifier.padding(12.dp)
+                val corner = Modifier.padding(CHIP_PAD)
                 if (night != null) {
                     PictureChip(
                         "btn_night", "Night", Glyph.Eye, night, if (night) "Night picture on" else "Night picture off",
-                        onNight, corner.align(Alignment.TopStart),
+                        onNight, corner.align(Alignment.TopStart), words = words,
                     )
                 }
                 PictureChip(
                     "btn_camera", "Camera", Glyph.Camera, cameraOn, if (cameraOn) "Camera on" else "Camera off",
-                    onTap, corner.align(Alignment.TopEnd),
+                    onTap, corner.align(Alignment.TopEnd), words = words,
                 )
             }
+        }
+        if (sound != null) {
+            val place = when {
+                !compact || message != null -> Alignment.BottomStart
+                night == null -> Alignment.TopStart
+                else -> Alignment.TopCenter
+            }
+            SoundChip(sound, onSound, words, Modifier.padding(CHIP_PAD).align(place))
         }
     }
 }
@@ -526,7 +560,23 @@ private fun VideoPicture(thumb: ImageBitmap?) {
     }
 }
 
-/** A switch on the picture: shows whether it is on (the inverse fill), as the Android reports it; a press toggles it. */
+@Composable
+private fun SoundChip(sound: SoundStatus, onSound: (Boolean) -> Unit, words: Boolean, modifier: Modifier = Modifier) {
+    val description = when (sound) {
+        SoundStatus.Off -> "Sound off"
+        SoundStatus.On -> "Sound on"
+        SoundStatus.Lost -> "Sound on, nothing heard"
+    }
+    PictureChip(
+        "btn_sound", if (sound == SoundStatus.Lost) "No sound" else "Sound", Glyph.Ear, sound != SoundStatus.Off, description,
+        onClick = { onSound(sound == SoundStatus.Off) }, modifier, words,
+    )
+}
+
+/**
+ * A switch on the picture: shows whether it is on (the inverse fill), Camera and Night as the Android
+ * reports them; a press toggles it.
+ */
 @Composable
 private fun PictureChip(
     tag: String,
@@ -536,6 +586,7 @@ private fun PictureChip(
     description: String,
     onClick: () -> Unit,
     modifier: Modifier,
+    words: Boolean,
 ) {
     val c = colors
     val fg = if (on) c.onFg else c.chipFg
@@ -543,7 +594,7 @@ private fun PictureChip(
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier
-            .height(44.dp)
+            .height(CHIP)
             .clip(RoundedCornerShape(22.dp))
             .background(if (on) (if (pressed) c.onEdge else c.onBg) else (if (pressed) c.edge else c.chipBg))
             .testTag(tag)
@@ -554,15 +605,15 @@ private fun PictureChip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         GlyphIcon(glyph, fg, 22.dp)
-        BasicText(word, style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
+        if (words) BasicText(word, style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
     }
 }
 
 @Composable
-private fun StatusMessage(message: Message, icon: Boolean) {
+private fun StatusMessage(message: Message, icon: Boolean, modifier: Modifier) {
     val c = colors
     Column(
-        Modifier.fillMaxWidth().padding(MESSAGE_PAD).testTag("status_message").semantics(mergeDescendants = true) {},
+        modifier.fillMaxWidth().padding(MESSAGE_PAD).testTag("status_message").semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MESSAGE_GAP),
     ) {

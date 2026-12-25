@@ -254,6 +254,8 @@ class BluetoothEndToEndTest {
         override suspend fun open(host: String, pairing: Pairing): Link = throw IllegalStateException("no Wi-Fi")
 
         override fun camera(host: String, pairing: Pairing): Flow<ByteArray> = emptyFlow()
+
+        override fun audio(host: String, pairing: Pairing): Flow<ByteArray> = emptyFlow()
     }
 
     /** A code that differs from [code] in its first digit. */

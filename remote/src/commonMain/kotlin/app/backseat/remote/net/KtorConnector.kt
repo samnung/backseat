@@ -6,6 +6,7 @@ import app.backseat.protocol.DEFAULT_PORT
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.Paths
 import app.backseat.protocol.PingInfo
+import app.backseat.protocol.SoundFormat
 import app.backseat.protocol.secure.Channel
 import app.backseat.protocol.secure.Pairing
 import app.backseat.protocol.secure.PairingWire
@@ -46,7 +47,7 @@ import kotlin.concurrent.Volatile
 /**
  * Plain `http://` and `ws://` on [DEFAULT_PORT]; the platform supplies the [engine]. Every socket is a
  * [MessagePipe] of binary frames: the pairing exchange on `/v3/pair`, and the session handshake, then
- * sealed messages, on `/v3/control` and `/v3/camera`.
+ * sealed messages, on `/v3/control`, `/v3/camera` and `/v3/audio`.
  */
 class KtorConnector(
     engine: HttpClientEngine,
@@ -69,6 +70,13 @@ class KtorConnector(
     /** `/v3/camera` only: the same engine, with the camera's limit: one sealed JPEG. */
     private val cameraClient = HttpClient(engine) {
         install(WebSockets) { maxFrameSize = (CAMERA_MAX_FRAME_BYTES + SEAL_TAG_BYTES).toLong() }
+        install(HttpTimeout)
+        expectSuccess = false
+    }
+
+    /** `/v3/audio` only: likewise, with one sealed piece of sound as the limit. */
+    private val audioClient = HttpClient(engine) {
+        install(WebSockets) { maxFrameSize = (SoundFormat.MAX_CHUNK_BYTES + SEAL_TAG_BYTES).toLong() }
         install(HttpTimeout)
         expectSuccess = false
     }
@@ -146,10 +154,15 @@ class KtorConnector(
      * (the player never sends one), so memory stays bounded, and when a message does not open. Nothing
      * is sent after Ready. Cancelling the collector closes the socket.
      */
-    override fun camera(host: String, pairing: Pairing): Flow<ByteArray> = flow {
-        val pipe = pipe(cameraClient, host, Paths.CAMERA)
+    override fun camera(host: String, pairing: Pairing): Flow<ByteArray> = messages(cameraClient, host, Paths.CAMERA, pairing, Channel.Camera)
+
+    /** As [camera], with a limit of one sealed [SoundFormat.MAX_CHUNK_BYTES]. */
+    override fun audio(host: String, pairing: Pairing): Flow<ByteArray> = messages(audioClient, host, Paths.AUDIO, pairing, Channel.Audio)
+
+    private fun messages(client: HttpClient, host: String, path: String, pairing: Pairing, channel: Channel): Flow<ByteArray> = flow {
+        val pipe = pipe(client, host, path)
         try {
-            val session = pipe.handshake(pairing, Channel.Camera)
+            val session = pipe.handshake(pairing, channel)
             while (true) {
                 val sealed = pipe.incoming.receiveCatching().getOrNull() ?: break
                 // One that does not open: something other than the player is talking, or one was lost.
@@ -192,6 +205,7 @@ class KtorConnector(
         ownScope.cancel()
         client.close()
         cameraClient.close()
+        audioClient.close()
     }
 
     private fun http(host: String, path: String) = "http://${authority(host, port)}$path"
