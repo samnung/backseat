@@ -29,6 +29,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Lock mode.** Touches do nothing and the child cannot leave the app. A parent unlocks from the remote, or on the phone by holding a screen corner for 3 seconds and entering a PIN.
 - **Starts with the phone.** The app is the phone's home screen, so it is there after every boot.
 - **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Picture only: no sound, and nothing is recorded.
+- **Seeing in the dark.** During Sleep the Light keys light up the child's screen in a warm white, from very dim to full; it shines only while someone is looking at the camera picture. **Night**, on the picture, lets the camera expose longer: brighter, but fewer pictures a second. It is offered only when the phone's camera can do it.
 - **Works without a remote.** Playback never depends on a connection.
 
 ### Remote (iPhone or Android, the parent's phone)

@@ -85,7 +85,7 @@ class RenderScreens {
             BackseatTheme(false) { MainScreen(locked, null, {}, {}, thumbs) }
         }
         val camera = sceneJpeg(sky = 0xFF6E7B8C.toInt(), hill = 0xFF3B4250.toInt(), width = 640, height = 480)
-        val withCamera = connected(playing(cameraOn = true, playing = true, sleeping = true, locked = true, volume = 9))
+        val withCamera = connected(playing(cameraOn = true, sleeping = true, locked = true, volume = 9, brightness = 2).copy(night = true, nightAvailable = true))
         render("main-camera-375x647-light", 375, 647, listOf("camera_view")) {
             BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs) }
         }

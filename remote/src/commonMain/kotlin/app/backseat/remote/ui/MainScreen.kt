@@ -240,6 +240,8 @@ fun MainScreen(
                 cameraOn = cameraOn,
                 enabled = pictures && player != null,
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
+                night = player?.night?.takeIf { cameraOn && player.nightAvailable },
+                onNight = { player?.let { onCommand(Command.SetNight(!it.night)) } },
                 modifier = modifier,
             )
         }
@@ -461,7 +463,8 @@ private fun Meter(filled: Int, segments: Int) {
 
 /**
  * The camera picture, the video's thumbnail, or (not connected) the message. A tap anywhere turns the
- * camera on or off; the Camera chip in the corner does the same, visibly.
+ * camera on or off; the Camera chip in the corner does the same, visibly. The Night chip is there while
+ * [night] is known: with the camera on, and one that has a night setting.
  */
 @Composable
 private fun PictureArea(
@@ -473,6 +476,8 @@ private fun PictureArea(
     cameraOn: Boolean,
     enabled: Boolean,
     onTap: () -> Unit,
+    night: Boolean?,
+    onNight: () -> Unit,
     modifier: Modifier,
 ) {
     val c = colors
@@ -493,7 +498,20 @@ private fun PictureArea(
             val video = @Composable { VideoPicture(thumb) }
             // Until the first frame has decoded, the video's thumbnail stays.
             if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
-            if (enabled) CameraChip(cameraOn, onTap, Modifier.align(Alignment.TopEnd).padding(12.dp))
+            if (enabled) {
+                // A corner each, over the picture's black sides where there are any: the child is in the middle.
+                val corner = Modifier.padding(12.dp)
+                if (night != null) {
+                    PictureChip(
+                        "btn_night", "Night", Glyph.Eye, night, if (night) "Night picture on" else "Night picture off",
+                        onNight, corner.align(Alignment.TopStart),
+                    )
+                }
+                PictureChip(
+                    "btn_camera", "Camera", Glyph.Camera, cameraOn, if (cameraOn) "Camera on" else "Camera off",
+                    onTap, corner.align(Alignment.TopEnd),
+                )
+            }
         }
     }
 }
@@ -508,9 +526,17 @@ private fun VideoPicture(thumb: ImageBitmap?) {
     }
 }
 
-/** Shows whether the camera is on (the inverse fill), as the Android reports it; a press toggles it. */
+/** A switch on the picture: shows whether it is on (the inverse fill), as the Android reports it; a press toggles it. */
 @Composable
-private fun CameraChip(on: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun PictureChip(
+    tag: String,
+    word: String,
+    glyph: Glyph,
+    on: Boolean,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
     val c = colors
     val fg = if (on) c.onFg else c.chipFg
     val interaction = remember { MutableInteractionSource() }
@@ -520,15 +546,15 @@ private fun CameraChip(on: Boolean, onClick: () -> Unit, modifier: Modifier) {
             .height(44.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(if (on) (if (pressed) c.onEdge else c.onBg) else (if (pressed) c.edge else c.chipBg))
-            .testTag("btn_camera")
-            .semantics(mergeDescendants = true) { contentDescription = if (on) "Camera on" else "Camera off" }
+            .testTag(tag)
+            .semantics(mergeDescendants = true) { contentDescription = description }
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        GlyphIcon(Glyph.Camera, fg, 22.dp)
-        BasicText("Camera", style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
+        GlyphIcon(glyph, fg, 22.dp)
+        BasicText(word, style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
     }
 }
 

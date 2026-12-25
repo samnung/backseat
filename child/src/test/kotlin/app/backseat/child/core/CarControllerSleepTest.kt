@@ -268,10 +268,9 @@ class CarControllerSleepTest {
         assertTrue(controller.now.sleeping)
     }
 
-    @Test fun brightnessFromRemoteIsIgnoredWhileSleeping() = runTest {
+    @Test fun brightnessFromRemoteWhileSleepingDoesNotChangeWhatWakingRestores() = runTest {
         val controller = sleepingWhilePlaying()
-        remote(controller, Command.BrightnessStep(3))
-        assertEquals(0, controller.now.brightness)
+        remote(controller, Command.BrightnessStep(3)) // the light during Sleep, see CarControllerNightTest
         remote(controller, Command.SetSleep(false))
         assertEquals(6, controller.now.brightness)
     }

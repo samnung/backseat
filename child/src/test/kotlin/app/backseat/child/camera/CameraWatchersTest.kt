@@ -13,7 +13,51 @@ class CameraWatchersTest {
 
     private var fired = 0
 
-    private fun TestScope.watchers() = CameraWatchers(backgroundScope, idleMs = 30_000, onIdle = { fired++ })
+    /** What was said about somebody watching, in order. */
+    private val watched = mutableListOf<Boolean>()
+
+    private fun TestScope.watchers() = CameraWatchers(
+        backgroundScope, idleMs = 30_000, awayMs = 5_000, onWatched = { watched += it }, onIdle = { fired++ },
+    )
+
+    @Test fun watchedFollowsTheFirstAndTheLastWatcher() = runTest {
+        val watchers = watchers()
+        watchers.joined()
+        watchers.joined()
+        assertEquals(listOf(true), watched)
+        watchers.left()
+        advance(60_000)
+        assertEquals(listOf(true), watched) // one still watches
+        watchers.left()
+        advance(4_999)
+        assertEquals(listOf(true), watched)
+        advance(1)
+        assertEquals(listOf(true, false), watched)
+        advance(60_000)
+        assertEquals(listOf(true, false), watched)
+    }
+
+    @Test fun aWatcherBackWithinTheGraceNeverLeft() = runTest {
+        val watchers = watchers()
+        watchers.joined()
+        watchers.left()
+        advance(4_000)
+        watchers.joined()
+        advance(60_000)
+        assertEquals(listOf(true), watched)
+        watchers.left()
+        advance(5_000)
+        assertEquals(listOf(true, false), watched)
+    }
+
+    @Test fun watchedDoesNotDependOnTheCamera() = runTest {
+        val watchers = watchers()
+        watchers.cameraStarted()
+        watchers.joined()
+        watchers.cameraStopped()
+        advance(60_000)
+        assertEquals(listOf(true), watched)
+    }
 
     /** Advances virtual time by [ms] and runs whatever is then due. */
     private fun TestScope.advance(ms: Long) {

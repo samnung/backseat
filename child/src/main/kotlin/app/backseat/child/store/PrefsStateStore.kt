@@ -56,6 +56,10 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         get() = prefs.getBoolean(BACK_CAMERA, false)
         set(value) = write { putBoolean(BACK_CAMERA, value) }
 
+    override var night: Boolean
+        get() = prefs.getBoolean(NIGHT, false)
+        set(value) = write { putBoolean(NIGHT, value) }
+
     override var sideInsetDp: Int
         get() = prefs.getInt(SIDE_INSET, DEFAULT_SIDE_INSET_DP)
         set(value) = write { putInt(SIDE_INSET, value) }
@@ -102,6 +106,7 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         const val LOCKED = "locked"
         const val PIN = "pin"
         const val BACK_CAMERA = "use_back_camera"
+        const val NIGHT = "night"
         const val LEGACY_UNPLAYABLE = "unplayable"
         const val BRIGHTNESS = "brightness"
         const val SETUP_DONE_ONCE = "setup_completed_once"

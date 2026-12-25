@@ -68,6 +68,40 @@ class MainScreenTest {
         onNodeWithTag("status_message").assertDoesNotExist()
     }
 
+    @Test fun nightIsOfferedOnlyWithThePictureOfACameraThatCan() = runComposeUiTest {
+        var player by mutableStateOf(playing(cameraOn = true).copy(nightAvailable = true))
+        var transport by mutableStateOf(Transport.WiFi)
+        setContent { Box(portrait) { MainScreen(connected(player).copy(transport = transport), jpegBytes(), {}, {}) } }
+        onNodeWithTag("btn_night").assertIsDisplayed()
+        player = player.copy(nightAvailable = false)
+        onNodeWithTag("btn_night").assertDoesNotExist()
+        player = player.copy(nightAvailable = true, cameraOn = false)
+        onNodeWithTag("btn_night").assertDoesNotExist()
+        player = player.copy(cameraOn = true)
+        transport = Transport.Bluetooth
+        onNodeWithTag("btn_night").assertDoesNotExist()
+    }
+
+    @Test fun nightTogglesAndSaysWhetherItIsOn() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        var player by mutableStateOf(playing(cameraOn = true).copy(nightAvailable = true))
+        setContent { Box(portrait) { MainScreen(connected(player), jpegBytes(), { sent += it }, {}) } }
+        onNodeWithTag("btn_night").assertContentDescriptionEquals("Night picture off")
+        onNodeWithTag("btn_night").performClick()
+        assertEquals<List<Command>>(listOf(Command.SetNight(true)), sent) // and the camera stays on
+        player = player.copy(night = true)
+        onNodeWithTag("btn_night").assertContentDescriptionEquals("Night picture on")
+        onNodeWithTag("btn_night").performClick()
+        assertEquals(Command.SetNight(false), sent.last())
+    }
+
+    @Test fun lightWorksWhileSleeping() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        setContent { Box(portrait) { MainScreen(connected(playing(sleeping = true, cameraOn = true)), jpegBytes(), { sent += it }, {}) } }
+        onNodeWithTag("btn_bright_up").performClick()
+        assertEquals<List<Command>>(listOf(Command.BrightnessStep(1)), sent)
+    }
+
     @Test fun bluetoothCopy() = runComposeUiTest {
         // The brief's wording, verbatim.
         var ui by mutableStateOf(connected().copy(transport = Transport.Bluetooth))

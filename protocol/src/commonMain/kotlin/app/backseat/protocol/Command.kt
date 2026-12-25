@@ -25,4 +25,7 @@ sealed interface Command {
     @Serializable @SerialName("SetLock") data class SetLock(val locked: Boolean) : Command
     @Serializable @SerialName("SetSleep") data class SetSleep(val sleeping: Boolean) : Command
     @Serializable @SerialName("SetCamera") data class SetCamera(val on: Boolean) : Command
+
+    /** The camera's night setting: longer exposure, fewer pictures. Remembered by the player. */
+    @Serializable @SerialName("SetNight") data class SetNight(val on: Boolean) : Command
 }

@@ -51,6 +51,8 @@ import app.backseat.child.ui.PlayerScreen
 import app.backseat.child.ui.SetupScreen
 import app.backseat.child.ui.SideMargin
 import app.backseat.child.ui.SleepOverlay
+import app.backseat.child.ui.sleepLightWindow
+import app.backseat.child.ui.DIMMEST_WINDOW
 import app.backseat.child.ui.coverOf
 import app.backseat.child.ui.screensGetBack
 import app.backseat.protocol.BRIGHTNESS_MAX
@@ -247,17 +249,23 @@ class MainActivity : ComponentActivity() {
         val controller = service.controller
         val state by controller.state.collectAsState()
 
-        LaunchedEffect(state.playing) {
-            if (state.playing) {
+        val sleepLight by controller.sleepLight.collectAsState()
+
+        LaunchedEffect(state.playing, sleepLight > 0) {
+            if (state.playing || sleepLight > 0) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
-        LaunchedEffect(state.brightness) {
-            window.attributes = window.attributes.apply {
-                screenBrightness = maxOf(0.01f, state.brightness / BRIGHTNESS_MAX.toFloat())
-            }
+        // Asleep, state.brightness is only the level asked for; the screen follows the light itself.
+        val windowBrightness = if (state.sleeping) {
+            sleepLightWindow(sleepLight)
+        } else {
+            maxOf(DIMMEST_WINDOW, state.brightness / BRIGHTNESS_MAX.toFloat())
+        }
+        LaunchedEffect(windowBrightness) {
+            window.attributes = window.attributes.apply { screenBrightness = windowBrightness }
         }
 
         // Held here, not in the library branch, so going into a video and back keeps the last
@@ -350,7 +358,7 @@ class MainActivity : ComponentActivity() {
         // or player is shown under it even if setup is incomplete (only possible with a PIN set), so a
         // locked phone never offers the setup buttons. Sleep (always locked) is the lock in black.
         when (cover) {
-            Cover.Sleep -> SleepOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
+            Cover.Sleep -> SleepOverlay(lit = sleepLight > 0, attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
             Cover.Lock -> LockOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
             else -> Unit
         }

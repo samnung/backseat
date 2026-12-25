@@ -303,7 +303,7 @@ class CarControllerPlaybackTest {
         val controller = controller()
         send(controller, Command.SeekTo(5_000), Command.SeekBy(10_000))
         assertTrue(engine.seeks.isEmpty())
-        assertEquals(PlayerState(volume = 5, volumeMax = 15, libraryRevision = 1), controller.state.value)
+        assertEquals(PlayerState(volume = 5, volumeMax = 15, nightAvailable = true, libraryRevision = 1), controller.state.value)
     }
 
     // --- Previous / Next ---
