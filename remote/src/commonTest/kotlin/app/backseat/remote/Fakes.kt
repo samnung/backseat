@@ -256,7 +256,8 @@ class FakeConnector : Connector {
 
 /** The phone's speaker: what it was given, in order. */
 class FakeSoundOutput : SoundOutput {
-    override val interrupted = MutableStateFlow(false)
+    /** False during a phone call, or when the phone gives no speaker: then nothing is heard, the beep neither. */
+    var speaking = true
     val played = recordList<Int>()
     var running = false
         private set
@@ -271,14 +272,15 @@ class FakeSoundOutput : SoundOutput {
         starts++
     }
 
-    override fun play(chunk: ByteArray) {
+    override fun play(chunk: ByteArray): Boolean {
         check(running) { "played while stopped" }
-        played += chunk.first().toInt()
+        if (speaking) played += chunk.first().toInt()
+        return speaking
     }
 
     override fun beep() {
         check(running) { "beeped while stopped" }
-        beeps++
+        if (speaking) beeps++
     }
 
     override fun stop() {

@@ -246,24 +246,35 @@ class RemoteViewModelSoundTest {
         assertEquals(SoundStatus.Off, h.vm.sound.value)
     }
 
-    @Test fun duringAPhoneCallNothingPlaysOrBeepsAndAfterItTheCountStartsAnew() = runTest {
+    @Test fun duringAPhoneCallNothingIsHeardAndAfterItTheSoundIsBackByItself() = runTest {
         val h = harness()
         h.connect()
         h.sound(true)
         h.hear(1)
-        h.output.interrupted.value = true
-        runCurrent()
-        h.hear(2)
-        h.pass(60_000)
+        h.output.speaking = false
+        h.pass(60_000, sound = true)
         assertEquals(listOf(1), h.output.played)
         assertEquals(0, h.output.beeps)
-        h.output.interrupted.value = false
-        runCurrent()
-        h.pass(9_000)
-        assertEquals(0, h.output.beeps)
+        h.output.speaking = true
         h.hear(3)
         assertEquals(listOf(1, 3), h.output.played)
-        h.pass(10_000)
+        assertEquals(SoundStatus.On, h.vm.sound.value)
+        h.pass(9_000)
+        assertEquals(0, h.output.beeps)
+        h.pass(1_000)
+        assertEquals(1, h.output.beeps)
+    }
+
+    /** Pieces that arrive are not enough: a silent phone must not look like a quiet child. */
+    @Test fun soundThatArrivesButIsNotPlayedIsNotHeard() = runTest {
+        val h = harness()
+        h.connect()
+        h.sound(true)
+        h.output.speaking = false
+        h.pass(11_000, sound = true)
+        assertEquals(SoundStatus.Lost, h.vm.sound.value)
+        h.output.speaking = true // the speaker is back, the car is not
+        h.pass(2_000)
         assertEquals(1, h.output.beeps)
     }
 
@@ -319,6 +330,24 @@ class RemoteViewModelSoundTest {
         h.push(h.state.copy(cameraOn = false))
         h.resume()
         assertEquals<List<Command>>(listOf(Command.SetCamera(true)), h.link.sent)
+    }
+
+    @Test fun backInFrontWithoutAConnectionThePictureComesBackWithIt() = runTest {
+        val h = harness()
+        h.connect(PlayerState(soundAvailable = true, cameraOn = true))
+        h.sound(true)
+        h.pause()
+        h.connector.answering = emptySet()
+        h.link.close()
+        advanceTimeBy(5_000)
+        h.resume()
+        h.pause() // a glance, and back again
+        h.resume()
+        h.state = h.state.copy(cameraOn = false)
+        h.comeBack()
+        assertEquals<List<Command>>(listOf(Command.SetCamera(true)), h.link.sent)
+        h.push(h.state) // the parent turned it off again: asked for once only
+        assertEquals(1, h.link.sent.size)
     }
 
     @Test fun backInFrontACameraThatWasOffStaysOff() = runTest {

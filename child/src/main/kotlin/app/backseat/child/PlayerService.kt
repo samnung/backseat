@@ -258,7 +258,7 @@ class PlayerService : Service() {
         }
     }
 
-    // FULL_HIGH_PERF is deprecated, but it is the only Wi-Fi lock mode that holds with the screen off.
+    // Up to Android 13 the only Wi-Fi lock mode that holds with the screen off; from Android 14 on none does.
     @Suppress("DEPRECATION")
     private fun acquireLocks() {
         val wifi = getSystemService(WifiManager::class.java)

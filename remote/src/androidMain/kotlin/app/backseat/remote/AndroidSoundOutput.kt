@@ -10,13 +10,11 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import app.backseat.protocol.SoundFormat
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The car's sound on the media stream: the volume keys set it, and the ringer's silent mode does not
  * touch it. It asks for no audio focus, so other apps' music goes on beside it. During a phone call it
- * is quiet, the beep too; Android has no "interrupted" to report then, so [interrupted] stays false.
+ * is quiet, the beep too.
  *
  * While it runs it keeps the processor and Wi-Fi awake, for a locked phone. The app must hold a
  * foreground service meanwhile, or Android stops it soon after the app is left.
@@ -26,7 +24,8 @@ class AndroidSoundOutput(context: Context) : SoundOutput {
     private val wakeLock = context.getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "backseat:sound").apply { setReferenceCounted(false) }
 
-    // FULL_HIGH_PERF is deprecated, but it is the only Wi-Fi lock mode that holds with the screen off.
+    // Up to Android 13 the only Wi-Fi lock mode that holds with the screen off. From Android 14 on none does:
+    // the system makes it FULL_LOW_LATENCY, and with the phone locked pieces may come in bursts.
     @Suppress("DEPRECATION")
     private val wifiLock = context.getSystemService(WifiManager::class.java)
         .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "backseat:sound").apply { setReferenceCounted(false) }
@@ -35,23 +34,30 @@ class AndroidSoundOutput(context: Context) : SoundOutput {
 
     /** Samples handed to [track] so far. */
     private var written = 0L
-    private val beep = beepSamples()
 
-    override val interrupted: StateFlow<Boolean> = MutableStateFlow(false)
+    /** How many of them were played when last looked at. */
+    private var played = 0L
+    private var progress = Progress()
+    private val beep = beepSamples()
 
     override fun start() {
         wakeLock.acquire()
         wifiLock.acquire()
+        progress = Progress()
     }
 
-    override fun play(chunk: ByteArray) {
-        val track = playing() ?: return
+    override fun play(chunk: ByteArray): Boolean {
+        val track = playing() ?: return false
         when (paceFor(waitingMs(track))) {
-            Pace.Skip -> return
+            Pace.Skip -> {
+                if (!progress.recent) release() // full and standing still: the next piece makes a new one
+                return progress.recent
+            }
             Pace.AfterCushion -> write(track, silence(maxOf(CUSHION_MS, START_MS - SoundFormat.CHUNK_MS)))
             Pace.Play -> Unit
         }
         write(track, samplesOf(chunk))
+        return progress.recent
     }
 
     override fun beep() {
@@ -70,7 +76,11 @@ class AndroidSoundOutput(context: Context) : SoundOutput {
     private fun silence(ms: Int) = ShortArray(samplesIn(ms))
 
     private fun waitingMs(track: AudioTrack): Int {
-        val played = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL // it counts as an unsigned int
+        val head = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL // it counts as an unsigned int
+        if (head != played) {
+            played = head
+            progress.moved()
+        }
         return ((written - played) * 1_000 / SoundFormat.SAMPLE_RATE).toInt()
     }
 
@@ -101,6 +111,7 @@ class AndroidSoundOutput(context: Context) : SoundOutput {
                     }
                     it.play()
                     written = 0
+                    played = 0
                     track = it
                 }
         } catch (e: Exception) {

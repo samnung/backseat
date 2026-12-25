@@ -26,15 +26,16 @@ enum class SoundStatus {
  * plays with the app away and the phone locked, beside other apps' sound.
  */
 interface SoundOutput {
-    /** A phone call (or the like) has taken the speaker. */
-    val interrupted: StateFlow<Boolean>
-
     fun start()
 
-    /** One piece of sound, in the protocol's `SoundFormat`. */
-    fun play(chunk: ByteArray)
+    /**
+     * One piece of sound, in the protocol's `SoundFormat`. True while the phone really plays what it is
+     * given; false when it does not: during a phone call, say, or in the first moment. Each piece and each
+     * beep is also a new try to get back a speaker that was lost.
+     */
+    fun play(chunk: ByteArray): Boolean
 
-    /** One short beep. */
+    /** One short beep, if the phone lets it be heard. */
     fun beep()
 
     fun stop()
@@ -46,7 +47,8 @@ interface SoundOutput {
  *
  * When nothing has been heard for [alarmMs], whatever the reason, the phone beeps every [beepEveryMs]
  * until sound comes or this is turned off: silence must never be mistaken for a child sleeping
- * quietly. During an interruption nothing plays, beeps or counts.
+ * quietly. Heard is what this phone played, not what arrived. During a phone call it cannot beep
+ * either, but the count goes on, so a speaker that is not given back afterwards ends in the beep too.
  */
 internal class SoundLink(
     private val connector: Connector,
@@ -77,18 +79,11 @@ internal class SoundLink(
                         }
                     }
                 }
-                launch {
-                    output.interrupted.collect { interrupted ->
-                        heardNow()
-                        if (interrupted) alarm?.cancel()
-                    }
-                }
+                heardNow()
                 targets.distinctUntilChanged().collectLatest { target ->
                     if (target == null) return@collectLatest
                     keepOpen(silenceMs, open = { connector.audio(target.host, target.pairing) }) { chunk ->
-                        if (output.interrupted.value) return@keepOpen
-                        heardNow()
-                        output.play(chunk)
+                        if (output.play(chunk)) heardNow()
                     }
                 }
             }

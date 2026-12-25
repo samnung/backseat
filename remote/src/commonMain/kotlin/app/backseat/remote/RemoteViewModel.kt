@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -170,6 +171,9 @@ class RemoteViewModel(
     private val inFront = MutableStateFlow(true)
     private var watchedWhenLeft = false
 
+    /** Brings the picture back after [resume], once there is a connection. */
+    private var returning: Job? = null
+
     private var job: Job? = null
     private var cameraJob: Job? = null
 
@@ -297,14 +301,20 @@ class RemoteViewModel(
         val wasAway = !inFront.value
         inFront.value = true
         start()
-        val player = _ui.value.player ?: return
-        if (wasAway && !player.cameraOn && (watchedWhenLeft || player.sleeping)) send(Command.SetCamera(true))
+        if (!wasAway) return
+        returning = run?.scope?.launch {
+            val player = _ui.mapNotNull { it.player }.first() // the connection may only just be coming back
+            if (!player.cameraOn && (watchedWhenLeft || player.sleeping)) send(Command.SetCamera(true))
+            watchedWhenLeft = false
+        }
     }
 
     /** The app left the front, or the phone was locked: with sound on only the sound goes on, otherwise nothing. */
     fun pause() {
         if (soundJob == null) return stop()
-        watchedWhenLeft = _ui.value.player?.cameraOn == true
+        returning?.cancel()
+        // Without a connection now, what was seen when the app was left before still holds.
+        _ui.value.player?.let { watchedWhenLeft = it.cameraOn }
         inFront.value = false
     }
 

@@ -4,6 +4,9 @@ import app.backseat.protocol.SoundFormat
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** What to do with a piece of sound that has just arrived. */
 internal enum class Pace {
@@ -24,6 +27,18 @@ internal fun paceFor(waitingMs: Int): Pace = when {
     waitingMs <= 0 -> Pace.AfterCushion
     waitingMs >= MOST_WAITING_MS -> Pace.Skip
     else -> Pace.Play
+}
+
+/** Whether a speaker really plays: it does while what was handed to it keeps getting played. */
+internal class Progress(private val time: TimeSource = TimeSource.Monotonic) {
+    private var movedAt: TimeMark? = null
+
+    /** False until something was played, and from two seconds after the last of it. */
+    val recent: Boolean get() = movedAt?.let { it.elapsedNow() < 2.seconds } == true
+
+    fun moved() {
+        movedAt = time.markNow()
+    }
 }
 
 /** The 16-bit little-endian samples in [chunk]. */

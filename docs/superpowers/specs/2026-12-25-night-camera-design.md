@@ -48,9 +48,13 @@ Two parts, each its own pull request: the picture in the dark, then sound.
   apps' sound **[decided]**. A phone call interrupts it and it resumes afterwards.
 - With the remote left, only the sound runs: the picture stops, and so does the light in the car. Both
   come back by themselves with the app **[decided]**.
-- After 10 seconds without any sound data the remote beeps, every 2 seconds, until it is back or Sound is
+- After 10 seconds in which the remote played nothing from the car it beeps, every 2 seconds, until it is back or Sound is
   turned off **[decided]**; it keeps reconnecting meanwhile. A closed app cannot beep. Quiet in the car is
-  not silence on the link: the pieces keep coming.
+  not silence on the link: the pieces keep coming. What counts is what the phone played, not what arrived,
+  so a speaker that a phone call took and did not give back ends in the beep as well.
+- Should iOS suspend the app during a call and not wake it afterwards, it can neither play nor beep until
+  it is opened. Only a system notification could tell the parent; not built, as it needs a permission.
+- The sound and the beep follow the media volume: turned all the way down, neither is heard.
 - The microphone is open only while somebody listens. Pieces Android hands over silenced, because another
   app took the microphone, are not passed on, so that too ends in the beep.
 - Uncompressed: 32 kB/s is nothing on Wi-Fi, and it needs no codec on either side.

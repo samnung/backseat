@@ -39,7 +39,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Built for a dashboard mount.** Large buttons, no thin sliders, a haptic tick on every press. The main screen never scrolls, in portrait or landscape.
 - **No setup per trip.** Open the app and it finds the player by itself, usually in about a second.
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
-- **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep once the app has been closed, by hand or by the system. Sound is off again each time the app starts.
+- **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep during a phone call, with the volume turned all the way down, or once the app has been closed, by hand or by the system. Sound is off again each time the app starts.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.

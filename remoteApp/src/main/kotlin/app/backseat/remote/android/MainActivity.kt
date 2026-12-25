@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         remote.sound.collect { sound ->
             val on = soundOn(sound)
             if (on && !running) {
-                SoundService.start(this)
+                SoundService.start(this, lost = false)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else if (on) {
                 SoundService.show(this, lost = sound == SoundStatus.Lost)
@@ -101,6 +101,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         keepAwake.set(true)
         remote.resume()
+        // Should Android have refused the service or ended it meanwhile, the sound needs it before the app is left again.
+        val sound = remote.sound.value
+        if (soundOn(sound)) SoundService.start(this, lost = sound == SoundStatus.Lost)
     }
 
     override fun onPause() {

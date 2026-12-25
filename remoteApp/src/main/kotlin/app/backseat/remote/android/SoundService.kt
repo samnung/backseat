@@ -23,7 +23,7 @@ class SoundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel(this)
-        val notification = notification(this, lost = false)
+        val notification = notification(this, lost = intent?.getBooleanExtra(EXTRA_LOST, false) == true)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -43,16 +43,19 @@ class SoundService : Service() {
     companion object {
         /** Sent by the notification's button, to this app only. */
         const val ACTION_TURN_OFF = "app.backseat.remote.TURN_SOUND_OFF"
+        private const val EXTRA_LOST = "lost"
         private const val CHANNEL = "sound"
         private const val NOTIFICATION_ID = 1
 
-        /** Call while the activity is in front. */
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, SoundService::class.java))
+        /** Call while the activity is in front; one that runs already just goes on. */
+        fun start(context: Context, lost: Boolean) {
+            context.startForegroundService(Intent(context, SoundService::class.java).putExtra(EXTRA_LOST, lost))
         }
 
         fun stop(context: Context) {
             context.stopService(Intent(context, SoundService::class.java))
+            // One shown while Android refused the service belongs to nobody and would stay.
+            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         }
 
         /** Says in the notification whether the car is heard. Without the permission for notifications nothing is shown. */

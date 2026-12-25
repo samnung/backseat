@@ -4,7 +4,10 @@ import app.backseat.protocol.SoundFormat
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TestTimeSource
 
 class SoundPacingTest {
 
@@ -30,5 +33,16 @@ class SoundPacingTest {
     @Test fun samplesAreLittleEndian() {
         assertEquals(listOf<Short>(1, -2, 256), samplesOf(byteArrayOf(1, 0, -2, -1, 0, 1)).toList())
         assertEquals(listOf<Short>(1), samplesOf(byteArrayOf(1, 0, 9)).toList()) // half a sample is nothing
+    }
+
+    @Test fun theSpeakerPlaysOnlyWhileItMovesOn() {
+        val time = TestTimeSource()
+        val playing = Progress(time)
+        assertFalse(playing.recent) // nothing has been played yet
+        playing.moved()
+        time += 1_900.milliseconds
+        assertTrue(playing.recent)
+        time += 200.milliseconds
+        assertFalse(playing.recent)
     }
 }
