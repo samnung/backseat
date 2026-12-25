@@ -28,6 +28,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Familiar controls.** Play and pause, seek bar, 10 seconds back and forward, previous and next, volume and brightness. Each video resumes where it stopped.
 - **Lock mode.** Touches do nothing and the child cannot leave the app. A parent unlocks from the remote, or on the phone by holding a screen corner for 3 seconds and entering a PIN.
 - **Starts with the phone.** The app is the phone's home screen, so it is there after every boot.
+- **Pauses with the screen.** Pressing the power button pauses the video. While locked it carries on when the screen comes back on; unlocked, it waits for a tap.
 - **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Picture only: no sound, and nothing is recorded.
 - **Works without a remote.** Playback never depends on a connection.
 
