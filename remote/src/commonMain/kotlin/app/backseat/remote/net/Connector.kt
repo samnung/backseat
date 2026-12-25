@@ -54,4 +54,7 @@ interface Connector {
      * the collector closes it.
      */
     fun camera(host: String, pairing: Pairing): Flow<ByteArray>
+
+    /** The `/v3/audio` session with [pairing], one piece of sound per item; otherwise as [camera]. */
+    fun audio(host: String, pairing: Pairing): Flow<ByteArray>
 }

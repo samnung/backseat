@@ -20,6 +20,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -236,9 +237,59 @@ class FakeConnector : Connector {
         cameras += socket
         emitAll(socket.frames)
     }
+
+    /** One per collection of [audio], in order. */
+    val sounds = recordList<FakeCamera>()
+    val soundHosts = recordList<String>()
+    val soundPairings = recordList<Pairing>()
+    val soundOpenTimes = recordList<Long>()
+
+    override fun audio(host: String, pairing: Pairing): Flow<ByteArray> = flow {
+        soundHosts += host
+        soundPairings += pairing
+        soundOpenTimes += clock()
+        val socket = FakeCamera()
+        sounds += socket
+        emitAll(socket.frames)
+    }
 }
 
-/** One `/v3/camera` socket: the test pushes frames, closes it or breaks it. */
+/** The phone's speaker: what it was given, in order. */
+class FakeSoundOutput : SoundOutput {
+    /** False during a phone call, or when the phone gives no speaker: then nothing is heard, the beep neither. */
+    var speaking = true
+    override var muted = false
+    val played = recordList<Int>()
+    var running = false
+        private set
+    var starts = 0
+        private set
+    var beeps = 0
+        private set
+
+    override fun start() {
+        check(!running) { "started twice" }
+        running = true
+        starts++
+    }
+
+    override fun play(chunk: ByteArray): Boolean {
+        check(running) { "played while stopped" }
+        if (speaking) played += chunk.first().toInt()
+        return speaking
+    }
+
+    override fun beep() {
+        check(running) { "beeped while stopped" }
+        if (speaking) beeps++
+    }
+
+    override fun stop() {
+        running = false
+    }
+}
+
+/** One `/v3/camera` or `/v3/audio` socket: the test pushes frames, closes it or breaks it. */
 class FakeCamera {
     private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
 

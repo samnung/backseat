@@ -37,6 +37,8 @@ import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.server.Nsd
 import app.backseat.child.server.RemoteServer
+import app.backseat.child.sound.AndroidRecording
+import app.backseat.child.sound.Microphone
 import app.backseat.child.store.PrefsStateStore
 import app.backseat.child.ui.Thumbnails
 import kotlinx.coroutines.CancellationException
@@ -60,9 +62,10 @@ import kotlinx.coroutines.runBlocking
  * Owns the player and the [CarController] for as long as the app runs. It is started and bound by
  * [MainActivity] and keeps playing in the foreground while the activity is away.
  *
- * It also owns the camera feed, which must keep running with the screen off. It starts in the
- * foreground as media playback only (with the camera type and no camera permission, Android 14+ throws);
- * once the permission is granted and the activity is in front, it adds the camera type.
+ * It also owns the camera feed and the microphone, which must keep running with the screen off. It
+ * starts in the foreground as media playback only (with the camera or microphone type and without its
+ * permission, Android 14+ throws); once a permission is granted and the activity is in front, it adds
+ * the type.
  */
 class PlayerService : Service() {
 
@@ -84,11 +87,11 @@ class PlayerService : Service() {
         val store: StateStore get() = this@PlayerService.store
 
         /**
-         * The activity is in front: the one moment the camera may be added to the foreground types
-         * (never from the background). Does nothing without the camera permission, or once added.
+         * The activity is in front: the one moment the camera and the microphone may be added to the
+         * foreground types (never from the background). Does nothing without their permissions, or once added.
          * Also starts Bluetooth remotes if a permission for them was granted meanwhile.
          */
-        fun appInFront() = this@PlayerService.addCameraToForeground()
+        fun appInFront() = this@PlayerService.addCaptureToForeground()
 
         /** The display's rotation while the activity is in front, so the camera knows how the phone is mounted. */
         fun displayRotation(rotation: Int) = this@PlayerService.camera.displayRotationSeen(rotation)
@@ -118,8 +121,12 @@ class PlayerService : Service() {
     private lateinit var remotes: RemoteRegistry
     private lateinit var pairing: PairingDesk
     private lateinit var camera: CameraStreamer
-    /** True once the foreground types include the camera. */
-    private var cameraInForeground = false
+
+    /** Runs only while a remote listens, and only offered once its foreground type is there. */
+    private val microphone = Microphone({ AndroidRecording() }, scope, Dispatchers.IO, log = { Log.w(TAG, it) })
+
+    /** The camera and microphone among the foreground types so far. */
+    private var captureTypes = 0
 
     /** The camera's lifecycle: resumed from [onCreate] to [onDestroy], so CameraX lets go of the camera with the service. */
     private val cameraLifecycle = object : LifecycleOwner {
@@ -212,6 +219,7 @@ class PlayerService : Service() {
             registry = remotes,
             desk = pairing,
             log = { Log.w(TAG, it) },
+            sound = microphone,
         )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {
@@ -250,7 +258,7 @@ class PlayerService : Service() {
         }
     }
 
-    // FULL_HIGH_PERF is deprecated, but it is the only Wi-Fi lock mode that holds with the screen off.
+    // Up to Android 13 the only Wi-Fi lock mode that holds with the screen off; from Android 14 on none does.
     @Suppress("DEPRECATION")
     private fun acquireLocks() {
         val wifi = getSystemService(WifiManager::class.java)
@@ -291,15 +299,23 @@ class PlayerService : Service() {
     }
 
     /** See [LocalBinder.appInFront]. */
-    private fun addCameraToForeground() {
+    private fun addCaptureToForeground() {
         blePort?.refresh() // a Bluetooth permission may have been granted meanwhile
-        if (cameraInForeground) return
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
-        cameraInForeground = true
-        if (!startInForeground()) cameraInForeground = false // stays media playback only; logged
+        addToForeground(Manifest.permission.CAMERA, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        addToForeground(Manifest.permission.RECORD_AUDIO, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        controller.onSoundAvailable(captureTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0)
     }
 
-    /** Goes (or stays) in the foreground, with the camera type once [addCameraToForeground] added it. False if refused. */
+    /** One at a time, so one that is refused does not take the other with it. */
+    private fun addToForeground(permission: String, type: Int) {
+        if (captureTypes and type != 0) return
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return
+        val before = captureTypes
+        captureTypes = before or type
+        if (!startInForeground()) captureTypes = before // stays as it was; logged
+    }
+
+    /** Goes (or stays) in the foreground, with the types [addCaptureToForeground] added. False if refused. */
     private fun startInForeground(): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -316,8 +332,7 @@ class PlayerService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .build()
-        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (cameraInForeground) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or captureTypes
         return try {
             startForeground(NOTIFICATION_ID, notification, types)
             true
@@ -328,8 +343,8 @@ class PlayerService : Service() {
             Log.e(TAG, "cannot start in the foreground", e)
             false
         } catch (e: SecurityException) {
-            // The camera type without the camera permission, or without the app in front (Android 14+).
-            Log.w(TAG, "cannot add the camera to the foreground service", e)
+            // The camera or microphone type without its permission, or without the app in front (Android 14+).
+            Log.w(TAG, "cannot add a type to the foreground service", e)
             false
         }
     }

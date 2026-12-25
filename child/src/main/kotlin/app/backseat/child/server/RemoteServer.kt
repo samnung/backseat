@@ -7,6 +7,8 @@ import app.backseat.child.core.Source
 import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.PairingMode
 import app.backseat.child.pairing.RemoteRegistry
+import app.backseat.child.sound.NoSound
+import app.backseat.child.sound.SoundFeed
 import app.backseat.protocol.CAMERA_MAX_FRAME_BYTES
 import app.backseat.protocol.Codec
 import app.backseat.protocol.DEFAULT_PORT
@@ -74,7 +76,7 @@ import app.backseat.protocol.secure.Channel as SessionChannel
  * android.* here, so it runs in plain JVM tests.
  *
  * `/v3/ping` answers anyone: the player's id, and whether pairing mode is open. `/v3/pair` carries one
- * pairing exchange of the [desk]. `/v3/control` and `/v3/camera` start with the session handshake
+ * pairing exchange of the [desk]. `/v3/control`, `/v3/camera` and `/v3/audio` start with the session handshake
  * ([SessionDoor]): until Ready verifies, a socket is sent nothing but Welcome or NotPaired, and after
  * it every message is sealed. A message that does not open ends the socket unanswered, and a socket
  * whose remote leaves the [registry], or is paired again with a new key, is closed at once.
@@ -82,7 +84,8 @@ import app.backseat.protocol.secure.Channel as SessionChannel
  * Every `/v3/control` socket has its own coroutine that sends the newest state, and its own worker that
  * answers library and thumbnail requests in turn; a socket that does not read only delays itself.
  * Every `/v3/camera` socket likewise sends the newest JPEG of [camera], one sealed message each, and
- * counts as a watcher in [watchers] from its handshake until it ends.
+ * counts as a watcher in [watchers] from its handshake until it ends. Every `/v3/audio` socket sends
+ * the pieces of [sound] in order, one sealed message each, and listens for just as long.
  *
  * Only peers on the phone's own network get an answer ([PeerRule]); any other gets 403 on every path,
  * so no socket opens. Each refused address is logged once.
@@ -110,6 +113,7 @@ class RemoteServer(
     /** Whether the socket's peer address may be answered; tests replace it. */
     private val peerAllowed: (String) -> Boolean = { PeerRule.allows(it) },
     private val log: (String) -> Unit = {},
+    private val sound: SoundFeed = NoSound,
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val sockets = AtomicInteger()
@@ -142,6 +146,7 @@ class RemoteServer(
             pair()
             control()
             camera()
+            audio()
         }
     }
 
@@ -282,6 +287,23 @@ class RemoteServer(
     }
 
     /**
+     * The sound of the car. The socket collects [SoundFeed.chunks] from its handshake until its handler
+     * ends, and that is what keeps the microphone on.
+     */
+    private fun Route.audio() {
+        webSocket(Paths.AUDIO) {
+            val link = door.open(this, SessionChannel.Audio) ?: return@webSocket end()
+            runSession(
+                link,
+                onStart = {},
+                { sound.chunks.collect { link.send(it) } },
+                { readUntilTheEnd(link) },
+            )
+            end()
+        }
+    }
+
+    /**
      * Ends this socket: a close frame if it goes out within [CLOSE_GRACE], then the connection itself,
      * so a peer that never answers the close, or never reads, is not kept.
      */
@@ -385,7 +407,7 @@ class RemoteServer(
         }
     }
 
-    /** Nothing is expected from the remote on a camera socket: this only notices the end, or a frame that does not open. */
+    /** Nothing is expected from the remote on a camera or sound socket: this only notices the end, or a frame that does not open. */
     private suspend fun DefaultWebSocketServerSession.readUntilTheEnd(link: SealedSocket) {
         for (frame in incoming) link.open(frame) ?: return
     }

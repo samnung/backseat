@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- The camera feed runs in the player's service, with the screen off too (Android 14+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- So does the microphone, and only while a remote listens. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "Display over other apps": lets the lock bring the app back to the front from the background. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -21,6 +23,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <!-- The sound of the car for the remote; asked for in setup. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
     <!-- Bluetooth remotes: the player serves and advertises the remote's service (asked for in setup,
          as one "Nearby devices" request). minSdk is 31, so the legacy Bluetooth permissions are not needed;
@@ -65,6 +72,6 @@
         <service
             android:name=".PlayerService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback|camera" />
+            android:foregroundServiceType="mediaPlayback|camera|microphone" />
     </application>
 </manifest>

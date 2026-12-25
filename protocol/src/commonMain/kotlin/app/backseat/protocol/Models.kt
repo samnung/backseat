@@ -41,5 +41,7 @@ data class PlayerState(
     val night: Boolean = false,
     /** Whether the camera in use has a night setting at all. */
     val nightAvailable: Boolean = false,
+    /** Whether the player may use its microphone, so a remote can listen on `/v3/audio`. */
+    val soundAvailable: Boolean = false,
     val libraryRevision: Int = 0,
 )

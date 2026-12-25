@@ -28,8 +28,9 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Familiar controls.** Play and pause, seek bar, 10 seconds back and forward, previous and next, volume and brightness. Each video resumes where it stopped.
 - **Lock mode.** Touches do nothing and the child cannot leave the app. A parent unlocks from the remote, or on the phone by holding a screen corner for 3 seconds and entering a PIN.
 - **Starts with the phone.** The app is the phone's home screen, so it is there after every boot.
-- **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Picture only: no sound, and nothing is recorded.
+- **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Nothing is recorded.
 - **Seeing in the dark.** During Sleep the Light keys light up the child's screen in a warm white, from very dim to full; it shines only while someone is looking at the camera picture. **Night**, on the picture, lets the camera expose longer: brighter, but fewer pictures a second. It is offered only when the phone's camera can do it.
+- **Sound from the car.** With **Sound** on, the remote plays what the player's microphone hears. Quiet sounds, such as breathing, are made louder, loud ones are not. It goes on when the parent's phone is locked or shows another app; only the picture, and with it the light in the car, rests until the remote is back. The microphone is open only while somebody listens.
 - **Works without a remote.** Playback never depends on a connection.
 
 ### Remote (iPhone or Android, the parent's phone)
@@ -38,10 +39,11 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Built for a dashboard mount.** Large buttons, no thin sliders, a haptic tick on every press. The main screen never scrolls, in portrait or landscape.
 - **No setup per trip.** Open the app and it finds the player by itself, usually in about a second.
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
+- **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep during a phone call, with the volume turned all the way down, or once the app has been closed, by hand or by the system. With the volume all the way down the Sound button says **Phone muted**. On an iPhone that is locked or shows another app, a notification says when the phone is muted, when nothing is heard, and, within a minute, when the app itself stopped running; an Android remote says the first two in its ongoing notification. Sound is off again each time the app starts.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.
-- **Bluetooth when there is no Wi-Fi.** A paired remote connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture and thumbnails need Wi-Fi.
+- **Bluetooth when there is no Wi-Fi.** A paired remote connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture, the sound and thumbnails need Wi-Fi.
 - **Reconnects quietly** after a dropped connection, and says plainly when it cannot find the player.
 
 ## How it works
@@ -74,7 +76,7 @@ The remote looks for the player in three ways at the same time:
 2. the iPhone hotspot's address range (`172.20.10.2` to `.14`); the Android remote also tries every other address of the networks it is on itself, its Wi-Fi and its own hotspot (at most two /24 networks), so it finds the player whether it joined the player's network or the player joined its hotspot;
 3. Bonjour (`_backseat._tcp`), which makes it work on any Wi-Fi both phones share.
 
-The camera is sent as a stream of JPEG stills (about 640×480) on its own socket, so a slow picture never delays a button press.
+The camera is sent as a stream of JPEG stills (about 640×480) on its own socket, so a slow picture never delays a button press. The sound has a socket of its own too: plain 16 kHz mono samples in pieces of 40 ms.
 
 ## Requirements
 
@@ -82,7 +84,7 @@ The camera is sent as a stream of JPEG stills (about 640×480) on its own socket
 |---|---|
 | **Child's phone** | Android 12 or newer. Developed on a Samsung Galaxy Note 20 with Android 13. Best on a phone given over to this use, because the app becomes its home screen. |
 | **Parent's phone** | iPhone with iOS 18 or newer, or an Android phone with Android 8.0 or newer (Bluetooth needs Android 12 or newer). |
-| **Network** | Both phones on the same Wi-Fi. In the car, the parent's phone's personal hotspot with the player joined to it. Or Bluetooth, once the remote is paired: everything but the camera picture and thumbnails. |
+| **Network** | Both phones on the same Wi-Fi. In the car, the parent's phone's personal hotspot with the player joined to it. Or Bluetooth, once the remote is paired: everything but the camera picture, the sound and thumbnails. |
 | **To build** | JDK 21 and the Android SDK (with Android SDK Platform 37.1, which the remote compiles against). For the iPhone also macOS, Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and an Apple developer team for installing on a real iPhone. |
 
 Backseat is not in the App Store or on Google Play. You build it and install it on your own phones.
@@ -104,6 +106,7 @@ Open **Backseat**. The setup screen lists what it needs, each with a button that
 | PIN | Unlocks the phone and opens parent settings |
 | Videos | Shows the videos in the `Movies` folder |
 | Camera | Lets the remote see the child |
+| Microphone | Lets the remote hear the child |
 | Display over other apps | Brings the app back if the child leaves it |
 | Home app | Starts the app when the phone starts |
 | Battery | Keeps the remote connected while the screen is off |
@@ -125,7 +128,7 @@ cd iosApp && xcodegen
 open iosApp.xcodeproj
 ```
 
-Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player, and for Bluetooth, which it needs to work without Wi-Fi. Both can be changed later in the iPhone's Settings; without Bluetooth the remote works over Wi-Fi as before and never mentions it.
+Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Network permission, which the remote needs to find the player, and for Bluetooth, which it needs to work without Wi-Fi. Both can be changed later in the iPhone's Settings; without Bluetooth the remote works over Wi-Fi as before and never mentions it. Turning Sound on for the first time asks for notifications, which warn on the lock screen when the car cannot be heard; a Focus may hold them back.
 
 **On an Android phone:** connect it with USB debugging on, then:
 
@@ -133,7 +136,7 @@ Pick your iPhone and run the `iosApp` scheme. The first launch asks for Local Ne
 ./gradlew :remote-android:installDebug
 ```
 
-Open **Backseat Remote**. On Android 12 or newer the first launch asks once for "Nearby devices", which the remote needs to work over Bluetooth; it can be changed later in the app's settings. Without it, and on Android 8 to 11, the remote works over Wi-Fi and never mentions Bluetooth. Finding the player on Wi-Fi needs no permission.
+Open **Backseat Remote**. On Android 12 or newer the first launch asks once for "Nearby devices", which the remote needs to work over Bluetooth; it can be changed later in the app's settings. Without it, and on Android 8 to 11, the remote works over Wi-Fi and never mentions Bluetooth. Finding the player on Wi-Fi needs no permission. On Android 13 or newer, turning Sound on for the first time asks for notifications: while Sound is on, a notification says so and can turn it off. Sound works without it.
 
 ### 4. Connect
 
@@ -229,6 +232,7 @@ The player listens on port `8765`. The paths carry the protocol version, so a re
 | `WS /v3/pair` | any device on the network | The pairing exchange, one at a time. Answers "closed" unless pairing mode is open |
 | `WS /v3/control` | paired remotes | Sealed requests in (commands, library, thumbnails), sealed state and replies out |
 | `WS /v3/camera` | paired remotes | Sealed camera frames, one JPEG of at most 64 KiB per message, before sealing |
+| `WS /v3/audio` | paired remotes | Sealed sound: 16-bit little-endian samples, 16 kHz, mono, at most 8 KiB per message, before sealing. The microphone runs while this is open |
 
 Over Bluetooth, the same messages run on a service with one characteristic to read, one to write and one to be notified on. The only thing a device can read without being paired is the info characteristic, which holds the same three facts as `/v3/ping` plus the Bluetooth link version.
 
@@ -240,12 +244,12 @@ The messages are defined in [`protocol/`](protocol/src/commonMain/kotlin/app/bac
 
 Backseat is made for a network you trust: your own hotspot or your home Wi-Fi. Pairing and encryption are there so that other people on that network cannot use it, not to make an open network safe.
 
-- **A remote must be paired.** Only a parent adds a remote: behind the PIN, with a code shown on the player, for 2 minutes at a time. A device that is not paired can learn that a Backseat player is there, its id, and whether pairing mode is open. It gets no state, no video list, no thumbnails, no camera picture, and it cannot send a command.
+- **A remote must be paired.** Only a parent adds a remote: behind the PIN, with a code shown on the player, for 2 minutes at a time. A device that is not paired can learn that a Backseat player is there, its id, and whether pairing mode is open. It gets no state, no video list, no thumbnails, no camera picture, no sound, and it cannot send a command.
 - **Everything between a paired remote and the player is sealed**, on Wi-Fi and on Bluetooth: encrypted and checked, with a key from the pairing that is never sent. The code is not sent either. Someone who tries to guess it gets one try per code, and a failed try makes the code worthless.
 - **Pairing is built from the phones' own system libraries.** No other cryptography is added.
 - **The keys stay on the phones.** The player keeps its remotes' keys in the app's private storage, locked with a key in the Android Keystore; the iPhone remote keeps its pairing in the Keychain, on that device only.
 - **What anyone in reach gets.** Over Wi-Fi only a device on the player's own network is answered; over Bluetooth, any device in range. Either way it learns only that a Backseat player is there, its id, whether pairing mode is open, and the version numbers (`/v3/ping`, or the Bluetooth info). Everything else needs a pairing. Nothing is sent to the internet.
-- **Nothing is stored.** The camera picture is neither recorded nor saved, and has no sound. Over Bluetooth it is never sent.
+- **Nothing is stored.** The camera picture and the sound are neither recorded nor saved. Over Bluetooth they are never sent. Android shows its own indicator on the player while the camera or the microphone is in use.
 - **Pairing and new connections can be disturbed.** A device in range that keeps starting pairing attempts can make yours fail for as long as it keeps at it; it cannot pair itself. A device on the Wi-Fi can also hold the player's 8 places for connections in their handshake, and one in Bluetooth range the 4 places for phones without a session: for as long as it does, a remote that is already paired cannot connect anew over that link. A remote whose connection is up already is not affected.
 - **No forward secrecy.** Someone who recorded the traffic and later takes the key out of an unlocked phone could read the recording.
 - **The lock is a soft lock**, sized for a toddler. The app comes back to the front if it is left, but a determined older child could get out.
@@ -258,6 +262,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 - A second iPhone joined to the same hotspot is untested.
 - Pairing and the sealed links are tested without phones. The Bluetooth link has not run on real phones yet; the iOS Simulator has no Bluetooth.
 - The Android remote has run on emulators only.
+- The sound has been heard on a real iPhone. Its return after a phone call, the beep and the notifications are untested on a real one.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
 - There is no child role on iOS.
 

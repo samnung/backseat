@@ -38,6 +38,7 @@ import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.SoundStatus
 import app.backseat.remote.Transport
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,6 +94,60 @@ class MainScreenTest {
         onNodeWithTag("btn_night").assertContentDescriptionEquals("Night picture on")
         onNodeWithTag("btn_night").performClick()
         assertEquals(Command.SetNight(false), sent.last())
+    }
+
+    @Test fun soundIsOfferedOnWiFiByAPlayerThatHasIt() = runComposeUiTest {
+        var player by mutableStateOf(playing().copy(soundAvailable = true)) // whether or not the camera is on
+        var transport by mutableStateOf(Transport.WiFi)
+        var sound by mutableStateOf<SoundStatus?>(SoundStatus.Off)
+        setContent { Box(portrait) { MainScreen(connected(player).copy(transport = transport), null, {}, {}, sound = sound) } }
+        onNodeWithTag("btn_sound").assertIsDisplayed()
+        player = player.copy(cameraOn = true)
+        onNodeWithTag("btn_sound").assertIsDisplayed()
+        player = player.copy(soundAvailable = false)
+        onNodeWithTag("btn_sound").assertDoesNotExist()
+        player = player.copy(soundAvailable = true)
+        transport = Transport.Bluetooth
+        onNodeWithTag("btn_sound").assertDoesNotExist()
+        transport = Transport.WiFi
+        sound = null // a remote without a speaker
+        onNodeWithTag("btn_sound").assertDoesNotExist()
+    }
+
+    @Test fun soundThatIsOnCanBeTurnedOffWhateverTheConnectionDoes() = runComposeUiTest {
+        val asked = mutableListOf<Boolean>()
+        var ui by mutableStateOf(connected())
+        setContent { Box(portrait) { MainScreen(ui, null, {}, {}, sound = SoundStatus.Lost, onSound = { asked += it }) } }
+        val all = statuses.map { it.ui } + connected() +
+            RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.EnterCode)
+        for (state in all) {
+            ui = state
+            onNodeWithTag("btn_sound").assertIsDisplayed().performClick()
+        }
+        assertEquals(all.map { false }, asked)
+    }
+
+    @Test fun soundTogglesAndSaysWhatItDoes() = runComposeUiTest {
+        val asked = mutableListOf<Boolean>()
+        val sent = mutableListOf<Command>()
+        var sound by mutableStateOf(SoundStatus.Off)
+        setContent {
+            Box(portrait) {
+                MainScreen(connected(playing().copy(soundAvailable = true)), null, { sent += it }, {}, sound = sound, onSound = { asked += it })
+            }
+        }
+        onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound off").performClick()
+        assertEquals(listOf(true), asked)
+        sound = SoundStatus.On
+        onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound on").performClick()
+        assertEquals(listOf(true, false), asked)
+        sound = SoundStatus.Lost
+        onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound on, nothing heard")
+        onNodeWithText("No sound", useUnmergedTree = true).assertExists()
+        sound = SoundStatus.Muted
+        onNodeWithTag("btn_sound").assertContentDescriptionEquals("Sound on, but this phone's volume is off")
+        onNodeWithText("Phone muted", useUnmergedTree = true).assertExists()
+        assertTrue(sent.isEmpty()) // the press never reaches the picture under it
     }
 
     @Test fun lightWorksWhileSleeping() = runComposeUiTest {
@@ -442,13 +497,14 @@ class MainScreenTest {
         status: Case?,
         min88: Boolean,
         picture: Boolean = false,
+        sound: SoundStatus? = null,
     ): DpRect {
-        val ui = status?.ui ?: connected(playing(cameraOn = picture))
+        val ui = status?.ui ?: connected(playing(cameraOn = picture).copy(nightAvailable = true, soundAvailable = true))
         val frame = if (picture) jpegBytes() else null
-        setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, frame, {}, {}) } }
+        setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, frame, {}, {}, sound = sound) } }
         if (picture) waitUntil(timeoutMillis = 5_000) { pictureShown() }
         val root = onNodeWithTag("root").getBoundsInRoot()
-        val where = "${w}x$h status=$status picture=$picture"
+        val where = "${w}x$h status=$status picture=$picture sound=$sound"
         fun inside(b: DpRect, tag: String) =
             assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at $where")
         val heights = mutableListOf<Float>()
@@ -490,11 +546,25 @@ class MainScreenTest {
         inside(box, "status_box")
         assertTrue(box.bottom <= top.top, "status ${box} overlaps the picture ${top} at $where")
         assertShownInFull("status_line", status?.word ?: "Connected", box)
+        if (sound != null) {
+            val chip = onNodeWithTag("btn_sound").getBoundsInRoot()
+            assertTrue(chip.top >= top.top && chip.bottom <= top.bottom && chip.left >= top.left && chip.right <= top.right, "Sound $chip outside the picture area $top at $where")
+            assertTrue(chip.height >= 44.dp && chip.width >= 44.dp, "Sound is $chip at $where")
+            for (tag in listOf("btn_camera", "btn_night", "status_headline", "status_detail")) {
+                if (onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) continue
+                val other = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+                val apart = chip.top >= other.bottom || chip.bottom <= other.top || chip.left >= other.right || chip.right <= other.left
+                assertTrue(apart, "Sound $chip over $tag $other at $where")
+            }
+        }
         if (status != null) {
             // Not connected: the message is in the picture area, in full, and every key stays below it.
             val message = onNodeWithTag("status_message").getBoundsInRoot()
             assertTrue(message.top >= top.top && message.bottom <= top.bottom && message.left >= top.left && message.right <= top.right, "message $message outside the picture area $top at $where")
             assertShownInFull("status_headline", status.headline, message)
+            val detailShown = onAllNodesWithTag("status_detail", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            // Only for the Sound key, and only where both do not fit.
+            if (sound != null && w != 393 && !detailShown) return top
             if (status.detail != null) {
                 assertShownInFull("status_detail", status.detail, message)
             } else {
@@ -517,6 +587,13 @@ class MainScreenTest {
                 val min88 = (w == 393) || (w == 375 && status == null)
                 assertMainLayout(w, h, status, min88)
             }
+        }
+    }
+
+    @Test fun soundHasAPlaceOfItsOwnOnIphoneSizes() = runComposeUiTest {
+        for ((w, h, _) in iphoneSizes) {
+            for (picture in listOf(false, true)) assertMainLayout(w, h, null, min88 = false, picture = picture, sound = SoundStatus.Lost)
+            for (status in statuses) assertMainLayout(w, h, status, min88 = false, sound = SoundStatus.Lost)
         }
     }
 

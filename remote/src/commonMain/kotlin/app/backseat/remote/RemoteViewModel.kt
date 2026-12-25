@@ -34,9 +34,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -120,7 +122,11 @@ data class RemoteUiState(
  * The library is fetched over the link in use when its revision changes (a new Wi-Fi link fetches it
  * afresh; Bluetooth, which is slow, only when the revision is not the one shown). Thumbnails ([thumb])
  * and the camera picture ([cameraFrame], over a second socket of its own, [CameraLink]) exist on
- * Wi-Fi only.
+ * Wi-Fi only, and so does the sound of the car ([sound], [SoundLink]).
+ *
+ * An app that comes and goes calls [resume] and [pause]. With sound off that is [start] and [stop]. With
+ * sound on, [pause] leaves the Wi-Fi link and the sound running, and ends the rest: nobody looks at the
+ * picture (so the light in the car goes out), and Bluetooth carries no sound.
  */
 class RemoteViewModel(
     private val connector: Connector,
@@ -131,12 +137,14 @@ class RemoteViewModel(
     private val scope: CoroutineScope,
     private val silenceTimeoutMs: Long = 6_000,
     private val bluetooth: BluetoothFinder? = null,
+    /** This phone's speaker; without one there is no [sound]. */
+    soundOutput: SoundOutput? = null,
 ) {
     private val _ui = MutableStateFlow(RemoteUiState())
     val ui: StateFlow<RemoteUiState> = _ui.asStateFlow()
 
     /** The Wi-Fi link in use, if it is the one in use. */
-    private val _wifi = MutableStateFlow<CameraTarget?>(null)
+    private val _wifi = MutableStateFlow<WifiTarget?>(null)
 
     /** The connected Android, for thumbnails; `null` unless [ConnectionStatus.Connected] over Wi-Fi. */
     val host: String? get() = _wifi.value?.host
@@ -154,8 +162,24 @@ class RemoteViewModel(
      */
     val cameraFrame: StateFlow<ByteArray?> = camera.frame
 
+    private val soundLink = soundOutput?.let { SoundLink(connector, it) }
+
+    /** The sound of the car, turned on with [setSound]; always null on a remote that has none. */
+    val sound: StateFlow<SoundStatus?> = soundLink?.status ?: MutableStateFlow(null)
+
+    /** False between [pause] and [resume] while the sound goes on. */
+    private val inFront = MutableStateFlow(true)
+    private var watchedWhenLeft = false
+
+    /** Brings the picture back after [resume], once there is a connection. */
+    private var returning: Job? = null
+
     private var job: Job? = null
     private var cameraJob: Job? = null
+
+    /** Set while sound is turned on; [soundEnding] is the last one turned off, which may still be ending. */
+    private var soundJob: Job? = null
+    private var soundEnding: Job? = null
 
     /** What one start() .. stop() knows; coroutines of an older run hold their own and change nothing. */
     private var run: Run? = null
@@ -248,13 +272,15 @@ class RemoteViewModel(
         job = runJob
         _ui.update { RemoteUiState(library = it.library, codeTries = codeTries) }
         run.scope.launch { wifiLoop(run) }
-        bluetooth?.let { finder -> run.scope.launch { bluetoothLoop(run, finder) } }
+        bluetooth?.let { finder -> run.scope.launch { inFront.collectLatest { if (it) bluetoothLoop(run, finder) } } }
         // A job of its own, beside the control loop: nothing on the camera's path can end or delay that.
         cameraJob = scope.launch { camera.follow(cameraTarget()) }
     }
 
     /** Ends everything this run started, a code being tried included. */
     fun stop() {
+        endSound()
+        inFront.value = true
         val running = job ?: return
         if (run?.pairingJob != null || run?.paired != null) codeTries++
         job = null
@@ -265,6 +291,54 @@ class RemoteViewModel(
         camera.clear()
         _wifi.value = null
         _ui.update { RemoteUiState(library = it.library, codeTries = codeTries) }
+    }
+
+    /**
+     * The app came to the front. After a [pause] that left the sound on, the picture comes back if it was
+     * watched then, or the child sleeps: the player turned its camera off when nobody watched.
+     */
+    fun resume() {
+        val wasAway = !inFront.value
+        inFront.value = true
+        start()
+        if (!wasAway) return
+        returning = run?.scope?.launch {
+            val player = _ui.mapNotNull { it.player }.first() // the connection may only just be coming back
+            if (!player.cameraOn && (watchedWhenLeft || player.sleeping)) send(Command.SetCamera(true))
+            watchedWhenLeft = false
+        }
+    }
+
+    /** The app left the front, or the phone was locked: with sound on only the sound goes on, otherwise nothing. */
+    fun pause() {
+        if (soundJob == null) return stop()
+        returning?.cancel()
+        // Without a connection now, what was seen when the app was left before still holds.
+        _ui.value.player?.let { watchedWhenLeft = it.cameraOn }
+        inFront.value = false
+    }
+
+    /**
+     * Turns the sound of the car on or off; on only while started. It stays on through lost connections
+     * until turned off or [stop]. Turned off after [pause], nothing is left to run for: everything stops.
+     */
+    fun setSound(on: Boolean) {
+        val link = soundLink ?: return
+        if (!on) {
+            endSound()
+            if (!inFront.value) stop()
+        } else if (soundJob == null && job != null) {
+            val before = soundEnding
+            soundJob = scope.launch {
+                before?.join() // the speaker is stopped before it is started again
+                link.listen(_wifi)
+            }
+        }
+    }
+
+    private fun endSound() {
+        soundEnding = soundJob?.also { it.cancel() } ?: soundEnding
+        soundJob = null
     }
 
     /** Does nothing unless [ConnectionStatus.Connected]; goes over the link in use. */
@@ -322,9 +396,9 @@ class RemoteViewModel(
         publish(run)
     }
 
-    /** The camera to show: only while connected over Wi-Fi and the Android reports the camera on. */
-    private fun cameraTarget(): Flow<CameraTarget?> = combine(_ui, _wifi) { ui, wifi ->
-        wifi.takeIf { ui.status == ConnectionStatus.Connected && ui.player?.cameraOn == true }
+    /** The camera to show: only in front, while connected over Wi-Fi and the Android reports the camera on. */
+    private fun cameraTarget(): Flow<WifiTarget?> = combine(_ui, _wifi, inFront) { ui, wifi, inFront ->
+        wifi.takeIf { inFront && ui.status == ConnectionStatus.Connected && ui.player?.cameraOn == true }
     }
 
     /**
@@ -357,7 +431,7 @@ class RemoteViewModel(
     private fun publish(run: Run) {
         if (run !== this.run) return
         val use = run.inUse()
-        _wifi.value = if (use === run.wifi) CameraTarget(run.wifi.host!!, run.wifi.pairing!!) else null
+        _wifi.value = if (use === run.wifi) WifiTarget(run.wifi.host!!, run.wifi.pairing!!) else null
         _ui.update { old ->
             when {
                 use != null -> RemoteUiState(ConnectionStatus.Connected, use.player, old.library, use.transport, codeTries = codeTries)
@@ -577,8 +651,18 @@ class RemoteViewModel(
         publish(run)
     }
 
-    /** Bluetooth links, one after another, for as long as this run lasts. */
+    /** Bluetooth links, one after another, until the app is left or this run ends; nothing of them is shown after that. */
     private suspend fun bluetoothLoop(run: Run, finder: BluetoothFinder) {
+        try {
+            bluetoothLinks(run, finder)
+        } finally {
+            run.hint = null
+            run.bleOffer = null
+            publish(run)
+        }
+    }
+
+    private suspend fun bluetoothLinks(run: Run, finder: BluetoothFinder): Nothing {
         while (true) {
             try {
                 val opened = finder.open(

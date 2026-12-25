@@ -16,6 +16,7 @@ class Pairing(val playerId: String, val remoteId: String, val key: ByteArray) {
 enum class Channel(val label: String) {
     Control("control"),
     Camera("camera"),
+    Audio("audio"),
     Ble("ble"),
 }
 

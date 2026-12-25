@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Backseat Remote</string>
+    <string name="sound_channel">Sound from the car</string>
+    <string name="sound_on">Listening to the car</string>
+    <string name="sound_muted">The volume is off: turn it up to hear the car</string>
+    <string name="sound_lost">No sound from the car</string>
+    <string name="sound_turn_off">Turn off</string>
 </resources>

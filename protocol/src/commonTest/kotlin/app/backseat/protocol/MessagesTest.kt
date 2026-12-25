@@ -49,7 +49,7 @@ class MessagesTest {
         assertEquals(
             """{"type":"State","state":{"protocolVersion":3,"videoId":"a","title":"Cars","playing":true,""" +
                 """"positionMs":5000,"durationMs":60000,"volume":7,"volumeMax":15,"brightness":10,"locked":false,""" +
-                """"sleeping":false,"cameraOn":false,"night":false,"nightAvailable":false,"libraryRevision":0}}""",
+                """"sleeping":false,"cameraOn":false,"night":false,"nightAvailable":false,"soundAvailable":false,"libraryRevision":0}}""",
             Codec.encode(Reply.State(state)).text(),
         )
     }
@@ -58,7 +58,7 @@ class MessagesTest {
         assertEquals(
             """{"type":"State","state":{"protocolVersion":3,"videoId":null,"title":null,"playing":false,""" +
                 """"positionMs":0,"durationMs":0,"volume":0,"volumeMax":0,"brightness":10,"locked":false,""" +
-                """"sleeping":false,"cameraOn":false,"night":false,"nightAvailable":false,"libraryRevision":0}}""",
+                """"sleeping":false,"cameraOn":false,"night":false,"nightAvailable":false,"soundAvailable":false,"libraryRevision":0}}""",
             Codec.encode(Reply.State(PlayerState())).text(),
         )
     }

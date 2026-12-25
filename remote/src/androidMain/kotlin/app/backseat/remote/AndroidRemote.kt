@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import app.backseat.remote.ble.BluetoothFinder
@@ -18,11 +20,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The Android remote, the counterpart of the iPhone's `MainViewController`: one view model for the
  * life of the activity, confined to the main thread. The activity calls [resume] and [pause], so the
- * remote runs only while it is in front and connects afresh every time it comes back.
+ * remote runs only while it is in front and connects afresh every time it comes back. With [sound] on
+ * the sound of the car goes on meanwhile; the activity holds a foreground service for as long as it is.
  *
  * Ktor's engine is CIO, as on desktop (and in the tests): coroutine sockets with no per-host or overall
  * cap on parallel requests worth speaking of (OkHttp's dispatcher runs 64 at once and queues the rest,
@@ -53,6 +57,7 @@ class AndroidRemote(context: Context, hostOverride: String?) {
         name = NAME,
         scope = scope,
         bluetooth = central?.let { BluetoothFinder(it, pairings, NAME, log = { Log.i(TAG, it) }) },
+        soundOutput = AndroidSoundOutput(app),
     )
 
     init {
@@ -66,28 +71,36 @@ class AndroidRemote(context: Context, hostOverride: String?) {
     fun resume() {
         Log.i(TAG, "resume, start")
         central?.refresh()
-        vm.start()
+        vm.resume()
     }
 
-    /** The app left the front: everything stops, Bluetooth too. */
+    /** The app left the front: everything stops, Bluetooth too, but for the sound of the car if it is on. */
     fun pause() {
-        Log.i(TAG, "pause, stop")
-        vm.stop()
+        Log.i(TAG, "pause")
+        vm.pause()
         central?.pause()
     }
 
+    val sound: StateFlow<SoundStatus?> get() = vm.sound
+
+    fun turnSoundOff() = vm.setSound(false)
+
     /** The activity is gone for good. */
     fun close() {
-        pause()
+        vm.stop()
         central?.close()
         scope.cancel()
         connector.close()
     }
 
+    /** [toBackground]: puts the app away without ending it, for Back while the sound is on. */
     @Composable
-    fun Content() {
+    fun Content(toBackground: () -> Unit) {
         val view = LocalView.current
         val haptics = remember(view) { ViewHaptics(view) }
+        val sound by vm.sound.collectAsState()
+        // Before Android 12, Back ends the activity, and the sound with it. The Videos screen's own handler goes first.
+        BackHandler(sound != null && sound != SoundStatus.Off, toBackground)
         // System Back on the Videos screen goes back to the main screen, as its back key does.
         RemoteApp(vm, haptics, systemBack = { enabled, onBack -> BackHandler(enabled, onBack) })
     }
