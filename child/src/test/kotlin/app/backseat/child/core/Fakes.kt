@@ -136,6 +136,7 @@ class FakeStore : StateStore {
             pinWrites++
         }
     override var useBackCamera: Boolean = false
+    override var night: Boolean = false
     override var sideInsetDp: Int = 96
     override var brightness: Int = BRIGHTNESS_MAX
     override var setupCompletedOnce: Boolean = false
@@ -170,7 +171,22 @@ class FakeCamera : CameraFeed {
     /** When set, the next [start] throws it: a failure the feed did not expect (a bug, a CameraX surprise). */
     @Volatile var nextStartError: Exception? = null
 
-    override fun start(useBackCamera: Boolean) {
+    /** The night setting now; null while stopped. */
+    @Volatile var night: Boolean? = null
+        private set
+
+    /** Whether each camera can do night: the front one, the back one. */
+    var frontNight = true
+    var backNight = true
+
+    override fun nightAvailable(useBackCamera: Boolean): Boolean = if (useBackCamera) backNight else frontNight
+
+    override fun setNight(on: Boolean) {
+        check(running) { "setNight while stopped" }
+        night = on
+    }
+
+    override fun start(useBackCamera: Boolean, night: Boolean) {
         nextStartError?.let {
             nextStartError = null
             throw it
@@ -182,6 +198,7 @@ class FakeCamera : CameraFeed {
         starts++
         running = true
         backCamera = useBackCamera
+        this.night = night
     }
 
     override fun stop() {

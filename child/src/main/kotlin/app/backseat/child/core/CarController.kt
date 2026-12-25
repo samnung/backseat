@@ -39,9 +39,9 @@ import kotlinx.coroutines.launch
  * on the device: no PIN matches, `SetLock(true)` and `SetSleep(true)` are ignored, and a saved lock
  * is dropped at start.
  *
- * Sleep pauses, blacks the screen out (brightness 0), locks and turns the camera on; the brightness
- * and lock from before are kept here only (not in the store), and restored when Sleep ends: by
- * `SetSleep(false)`, by a remote command that plays or stops, or by the right PIN on the phone (which
+ * Sleep pauses, blacks the screen out (a remote can light it up again, see [sleepLight]), locks and
+ * turns the camera on; the brightness and lock from before are kept here only (not in the store), and
+ * restored when Sleep ends: by `SetSleep(false)`, by a remote command that plays or stops, or by the right PIN on the phone (which
  * also unlocks). While sleeping, nothing starts playing unless a remote asks. The camera is turned on
  * and off only here; [cameraWatchers] turns it off through the queue when nobody has watched for a while.
  */
@@ -57,7 +57,9 @@ class CarController(
     cameraIdleMs: Long = CameraWatchers.IDLE_MS,
 ) {
     /** The `/v3/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
-    val cameraWatchers = CameraWatchers(scope, cameraIdleMs) { handle(Command.SetCamera(false), Source.Remote) }
+    val cameraWatchers = CameraWatchers(scope, cameraIdleMs, onWatched = { inbox.trySend(Input.Watched(it)) }) {
+        handle(Command.SetCamera(false), Source.Remote)
+    }
 
     private val _state = MutableStateFlow(
         PlayerState(
@@ -65,9 +67,18 @@ class CarController(
             volumeMax = device.volumeMax,
             brightness = store.brightness.coerceIn(0, BRIGHTNESS_MAX),
             locked = startsLocked(),
+            night = store.night,
+            nightAvailable = camera.nightAvailable(store.useBackCamera),
         ),
     )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private val _sleepLight = MutableStateFlow(0)
+    /**
+     * How strongly the screen should shine during Sleep, 0 (black) to [BRIGHTNESS_MAX], so the camera
+     * sees the child: the level a remote set, but only while somebody is looking at the picture.
+     */
+    val sleepLight: StateFlow<Int> = _sleepLight.asStateFlow()
 
     private val _wakeRequests = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
@@ -75,7 +86,7 @@ class CarController(
     )
     /**
      * One item for each `Play`, `TogglePlay` and `PlayVideo`, and for each remote command that ends
-     * Sleep: the screen should turn on.
+     * Sleep or lights it up during Sleep: the screen should turn on.
      */
     val wakeRequests: SharedFlow<Unit> = _wakeRequests.asSharedFlow()
 
@@ -88,6 +99,7 @@ class CarController(
         data class Scanned(val files: List<VideoFile>, val applied: CompletableDeferred<Unit>) : Input
         data class Pin(val request: PinRequest, val pin: String, val answer: CompletableDeferred<Boolean>) : Input
         data object RemoteConnected : Input
+        data class Watched(val watched: Boolean) : Input
         data object CameraFailed : Input
     }
 
@@ -114,6 +126,8 @@ class CarController(
     private var playRequested = false
     /** While sleeping: what to restore when Sleep ends. Null while awake. */
     private var beforeSleep: BeforeSleep? = null
+    /** Somebody is looking at the camera picture, or was a moment ago. */
+    private var watched = false
     /**
      * The loaded video was reached by moving on from a failed one, and nothing has really played since.
      * Another failure now is the second in a row: it ends on the library and marks nothing.
@@ -228,6 +242,10 @@ class CarController(
                 }
             }
             Input.RemoteConnected -> if (beforeSleep != null) setCamera(true)
+            is Input.Watched -> {
+                watched = input.watched
+                refreshSleepLight()
+            }
             Input.CameraFailed -> if (_state.value.cameraOn) setCamera(false)
         }
     }
@@ -264,14 +282,19 @@ class CarController(
                 device.setVolume(volume)
                 update { copy(volume = volume) }
             }
-            is Command.BrightnessStep -> if (beforeSleep == null) {
+            is Command.BrightnessStep -> {
                 val brightness = (_state.value.brightness + command.delta).coerceIn(0, BRIGHTNESS_MAX)
-                store.brightness = brightness // a parent's choice; Sleep's black never gets here
+                if (beforeSleep == null) store.brightness = brightness // a parent's choice; Sleep's light is not kept
                 update { copy(brightness = brightness) }
+                val lit = _sleepLight.value > 0
+                refreshSleepLight()
+                // More light asked for, and the screen may have gone off since it was lit.
+                if (lit && command.delta > 0 && _sleepLight.value > 0) wake()
             }
             is Command.SetLock -> setLocked(command.locked)
             is Command.SetSleep -> if (command.sleeping) sleep() else leaveSleep()
             is Command.SetCamera -> setCamera(command.on)
+            is Command.SetNight -> setNight(command.on)
         }
     }
 
@@ -336,7 +359,7 @@ class CarController(
         if (beforeSleep != null || store.pin == null) return
         val now = _state.value
         beforeSleep = BeforeSleep(now.brightness, now.locked)
-        update { copy(sleeping = true, locked = true, brightness = 0) }
+        update { copy(sleeping = true, locked = true, brightness = 0) } // black until a remote asks for light
         setCamera(true)
         pause()
     }
@@ -346,7 +369,17 @@ class CarController(
         val asleep = beforeSleep ?: return
         beforeSleep = null
         update { copy(sleeping = false, locked = asleep.locked, brightness = asleep.brightness) }
+        refreshSleepLight()
         setCamera(false)
+    }
+
+    /** Works out [sleepLight] again after anything it depends on changed; lighting up turns the screen on. */
+    private fun refreshSleepLight() {
+        val now = _state.value
+        val light = if (beforeSleep != null && watched && now.cameraOn) now.brightness else 0
+        val before = _sleepLight.value
+        _sleepLight.value = light
+        if (before == 0 && light > 0) wake()
     }
 
     // --- Camera ---
@@ -361,7 +394,7 @@ class CarController(
         if (on) {
             val back = store.useBackCamera
             try {
-                camera.start(back)
+                camera.start(back, _state.value.night)
             } catch (e: SecurityException) {
                 return
             } catch (e: CancellationException) {
@@ -371,13 +404,21 @@ class CarController(
                 reportingErrors { camera.stop() }
                 return
             }
-            update { copy(cameraOn = true) }
+            update { copy(cameraOn = true, nightAvailable = camera.nightAvailable(back)) }
             cameraWatchers.cameraStarted()
         } else {
             cameraWatchers.cameraStopped()
             update { copy(cameraOn = false) }
             camera.stop() // after a failure too, so the feed and the state agree whatever came first
         }
+        refreshSleepLight()
+    }
+
+    private fun setNight(on: Boolean) {
+        if (_state.value.night == on) return
+        store.night = on
+        update { copy(night = on) }
+        if (_state.value.cameraOn) camera.setNight(on)
     }
 
     private fun onEngineEvent(event: EngineEvent) {

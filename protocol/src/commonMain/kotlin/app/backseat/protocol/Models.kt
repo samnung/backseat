@@ -32,9 +32,14 @@ data class PlayerState(
     val durationMs: Long = 0,
     val volume: Int = 0,
     val volumeMax: Int = 0,
+    /** The screen's brightness; while sleeping, the level of the light on the otherwise black screen (0 at first). */
     val brightness: Int = BRIGHTNESS_MAX,
     val locked: Boolean = false,
     val sleeping: Boolean = false,
     val cameraOn: Boolean = false,
+    /** The camera's night setting, whether or not the camera is on. */
+    val night: Boolean = false,
+    /** Whether the camera in use has a night setting at all. */
+    val nightAvailable: Boolean = false,
     val libraryRevision: Int = 0,
 )

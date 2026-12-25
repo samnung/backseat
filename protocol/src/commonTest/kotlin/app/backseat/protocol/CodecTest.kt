@@ -11,7 +11,7 @@ class CodecTest {
             Command.Play, Command.Pause, Command.TogglePlay, Command.Next, Command.Previous, Command.Stop,
             Command.SeekTo(12_000), Command.SeekBy(-SEEK_STEP_MS), Command.PlayVideo("abc"),
             Command.VolumeStep(1), Command.BrightnessStep(-1),
-            Command.SetLock(true), Command.SetSleep(true), Command.SetCamera(false),
+            Command.SetLock(true), Command.SetSleep(true), Command.SetCamera(false), Command.SetNight(true),
         ).forEach { assertEquals(Request.Cmd(it), Codec.decodeRequest(Codec.encode(Request.Cmd(it)))) }
     }
 
@@ -27,7 +27,8 @@ class CodecTest {
     }
 
     @Test fun versionIsThree() {
-        // 3 since the pairing and the encrypted link; bump it with every new command or state field.
+        // 3 since the pairing and the encrypted link; bump it with every new command or state field once an
+        // app with 3 is out (the night setting came before that).
         assertEquals(3, PROTOCOL_VERSION)
     }
 

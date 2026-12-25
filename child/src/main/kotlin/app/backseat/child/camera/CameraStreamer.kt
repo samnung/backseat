@@ -4,12 +4,21 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.view.Display
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -37,13 +46,14 @@ import kotlinx.coroutines.flow.asSharedFlow
  * [CameraFeed] on CameraX image analysis: about 640×480 (the nearest size the camera has), the newest
  * frame only, at most one every [FRAME_INTERVAL_MS], JPEG at the first of [FRAME_QUALITIES] that keeps
  * it within [CAMERA_MAX_FRAME_BYTES] ([fitFrame]), upright for the display rotation when the feed
- * starts ([feedRotation]). No preview, no audio, nothing written to
+ * starts ([feedRotation]). The night setting changes only how long the camera exposes ([NightMode]). No preview, no audio, nothing written to
  * disk: each frame is encoded in memory and handed to [frames].
  *
  * [start] and [stop] run on the main thread (the controller's); frames are converted on a thread of
  * their own. The camera is bound to [lifecycleOwner], the service's, so it is released when the service
  * goes even if [stop] was never called. Call [close] when the service is destroyed.
  */
+@OptIn(ExperimentalCamera2Interop::class)
 class CameraStreamer(private val context: Context, private val lifecycleOwner: LifecycleOwner) : CameraFeed {
 
     private val _frames = MutableSharedFlow<ByteArray>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -57,6 +67,9 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
     private val mainExecutor = ContextCompat.getMainExecutor(context)
 
     // Main thread only.
+    private var night = false
+    /** What each camera (true: the back one) can do at night, once it could be read. */
+    private val nightModes = mutableMapOf<Boolean, NightMode?>()
     /** Bumped by every [start] and [stop]: a provider that arrives for an older session is not used. */
     private var session = 0
     private var bound: Bound? = null
@@ -69,10 +82,15 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
         val encoder: Encoder,
         val camera: Camera,
         val stateObserver: Observer<CameraState>,
-    )
+        val back: Boolean,
+    ) {
+        /** The camera has exposure options of ours that must be cleared again. */
+        var nightApplied = false
+    }
 
-    override fun start(useBackCamera: Boolean) {
+    override fun start(useBackCamera: Boolean, night: Boolean) {
         stop()
+        this.night = night
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "camera: no camera permission; the camera stays off")
             throw SecurityException("no camera permission")
@@ -103,6 +121,77 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
         was.camera.cameraInfo.cameraState.removeObserver(was.stateObserver)
         was.analysis.clearAnalyzer()
         was.provider.unbind(was.analysis)
+    }
+
+    override fun setNight(on: Boolean) {
+        night = on
+        bound?.let(::applyNight) // else [bind] is still to come, and does it
+    }
+
+    override fun nightAvailable(useBackCamera: Boolean): Boolean = nightModeOf(useBackCamera) != null
+
+    private fun nightModeOf(back: Boolean): NightMode? {
+        if (back in nightModes) return nightModes[back]
+        try {
+            val manager = context.getSystemService(CameraManager::class.java)
+            val facing = if (back) CameraMetadata.LENS_FACING_BACK else CameraMetadata.LENS_FACING_FRONT
+            val camera = manager.cameraIdList.map(manager::getCameraCharacteristics)
+                .firstOrNull { it[CameraCharacteristics.LENS_FACING] == facing } ?: return null
+            val mode = nightMode(
+                manualSensor = camera[CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES]
+                    ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true,
+                exposureNs = camera[CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE]?.let { it.lower..it.upper },
+                iso = camera[CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE]?.let { it.lower..it.upper },
+                fps = camera[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty().map { it.lower..it.upper },
+            )
+            nightModes[back] = mode
+            Log.i(TAG, "camera: night on the ${if (back) "back" else "front"} camera: ${mode ?: "none"}")
+            return mode
+        } catch (e: Exception) {
+            Log.w(TAG, "camera: cannot read what the camera can do", e)
+            return null
+        }
+    }
+
+    /** Gives the running camera its night exposure, or its usual one back. */
+    private fun applyNight(to: Bound) {
+        when (val mode = if (night) nightModeOf(to.back) else null) {
+            null -> {
+                if (!to.nightApplied) return
+                to.nightApplied = false
+                to.encoder.meter = null
+                Camera2CameraControl.from(to.camera.cameraControl).clearCaptureRequestOptions()
+            }
+            is NightMode.SlowAuto -> {
+                to.nightApplied = true
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(mode.fps.first, mode.fps.last))
+                    .build()
+                Camera2CameraControl.from(to.camera.cameraControl).setCaptureRequestOptions(options)
+            }
+            is NightMode.Manual -> {
+                val meter = NightMeter(mode.limits)
+                expose(to, meter.exposure)
+                to.encoder.meter = meter
+            }
+        }
+    }
+
+    private fun expose(to: Bound, exposure: NightExposure) {
+        to.nightApplied = true
+        val options = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.timeNs)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, exposure.iso)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(exposure.timeNs, FRAME_INTERVAL_MS * 1_000_000))
+            .build()
+        Camera2CameraControl.from(to.camera.cameraControl).setCaptureRequestOptions(options)
+    }
+
+    /** The [meter] asks for another exposure; called on [worker]. */
+    private fun remeter(meter: NightMeter, exposure: NightExposure) = mainExecutor.execute {
+        val now = bound ?: return@execute
+        if (now.encoder.meter === meter) expose(now, exposure) // else night, or this feed, is over
     }
 
     /**
@@ -145,7 +234,9 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
             if (error.code == CameraState.ERROR_OTHER_RECOVERABLE_ERROR) return@Observer
             fail("camera: stopped, error ${error.code} (${errorName(error.code)})", error.cause)
         }
-        bound = Bound(provider, analysis, encoder, camera, observer)
+        val now = Bound(provider, analysis, encoder, camera, observer, back)
+        bound = now
+        applyNight(now)
         camera.cameraInfo.cameraState.observe(lifecycleOwner, observer)
     }
 
@@ -170,6 +261,8 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
      */
     private inner class Encoder : ImageAnalysis.Analyzer {
         @Volatile var active = true
+        /** Set while night is steered by hand. */
+        @Volatile var meter: NightMeter? = null
         private var lastAt = 0L
         private var bitmap: Bitmap? = null
         private val out = ByteArrayOutputStream(OUT_BUFFER_BYTES)
@@ -180,6 +273,10 @@ class CameraStreamer(private val context: Context, private val lifecycleOwner: L
                 val now = SystemClock.elapsedRealtime()
                 if (!active || now - lastAt < FRAME_INTERVAL_MS) return
                 lastAt = now
+                meter?.let { meter ->
+                    val plane = it.planes[0]
+                    meter.onFrame(meanLuma(plane.buffer, it.width, it.height, plane.rowStride))?.let { next -> remeter(meter, next) }
+                }
                 val picture = toBitmap(it)
                 val frame = fitFrame { quality ->
                     out.reset()

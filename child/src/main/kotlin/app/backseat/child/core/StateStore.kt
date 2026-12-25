@@ -14,13 +14,16 @@ interface StateStore {
     var pin: String?
     var useBackCamera: Boolean
 
+    /** The camera's night setting, as a remote left it. */
+    var night: Boolean
+
     /** Space kept clear at each side of the screen, in dp (the zip ties holding the phone cross the display there). */
     var sideInsetDp: Int
 
     /** Setup has had every row done at least once; from then on only a missing PIN or video permission brings it back. */
     var setupCompletedOnce: Boolean
 
-    /** The window brightness a parent chose, 0..[app.backseat.protocol.BRIGHTNESS_MAX]; Sleep's black is never stored. */
+    /** The window brightness a parent chose, 0..[app.backseat.protocol.BRIGHTNESS_MAX]; Sleep's black and its light are never stored. */
     var brightness: Int
 
     /** The remotes paired with a code, in the order added; see [app.backseat.child.pairing.RemoteRegistry]. */
