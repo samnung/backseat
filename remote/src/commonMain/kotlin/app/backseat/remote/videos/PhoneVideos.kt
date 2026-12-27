@@ -74,6 +74,14 @@ class PhoneVideos(
 
     suspend fun refresh() = withContext(work) { lock.withLock { scan() } }
 
+    /** [refresh], for showing: a folder that cannot be read now leaves the list as it was. */
+    suspend fun tryRefresh() {
+        try {
+            refresh()
+        } catch (_: IOException) {
+        }
+    }
+
     private suspend fun scan() {
         files.createDirectories(root)
         files.createDirectories(parts)
@@ -114,11 +122,15 @@ class PhoneVideos(
 
     suspend fun thumb(video: PhoneVideo): ByteArray? = probe.thumb(video.path)
 
-    suspend fun delete(video: PhoneVideo) = withContext(work) {
-        lock.withLock {
-            files.delete(video.path.toPath(), mustExist = false)
-            scan()
+    suspend fun delete(video: PhoneVideo) {
+        withContext(work) {
+            try {
+                files.delete(video.path.toPath(), mustExist = false)
+            } catch (_: IOException) {
+                // Still there: the list goes on showing it.
+            }
         }
+        tryRefresh()
     }
 
     // --- Copies under way ---

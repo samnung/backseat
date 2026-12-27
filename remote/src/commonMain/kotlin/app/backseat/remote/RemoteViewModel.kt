@@ -282,6 +282,7 @@ class RemoteViewModel(
         // A job of its own, beside the control loop: nothing on the camera's path can end or delay that.
         cameraJob = scope.launch { camera.follow(cameraTarget()) }
         videoSync?.let { sync ->
+            run.scope.launch { sync.phone.tryRefresh() }
             run.scope.launch {
                 inFront.collectLatest { if (it) sync.run(syncGates(sync)) }
             }

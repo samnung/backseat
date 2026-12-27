@@ -66,6 +66,7 @@ internal class Glyph private constructor(data: List<String>, val stroke: Float?)
         val Phone = stroked(2f, rrect(7f, 3f, 10f, 18f, 2.4f), "M11 17.5h2")
         val Backspace = stroked(2.2f, "M9 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-6-6z", "M12.5 9.5l5 5M17.5 9.5l-5 5")
         val Back = stroked(2.6f, "M14.5 5.5L8 12l6.5 6.5")
+        val Cross = stroked(2.4f, "M6.5 6.5l11 11M17.5 6.5l-11 11")
         val Check = stroked(2.6f, "M5 12.5l4.5 4.5L19 7.5")
 
         /** The battery's outline and terminal; [BatteryIcon] adds the fill and the bolt. */

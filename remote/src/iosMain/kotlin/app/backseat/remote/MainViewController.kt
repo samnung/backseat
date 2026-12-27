@@ -52,7 +52,7 @@ fun MainViewController(secrets: SecretStore): UIViewController {
     } else {
         null
     }
-    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth, soundOutput = IosSoundOutput())
+    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth, soundOutput = IosSoundOutput(), videoSync = iosVideoSync(connector))
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 
@@ -73,6 +73,8 @@ fun MainViewController(secrets: SecretStore): UIViewController {
         keepAwake.set(false)
     }
 
+    var self: UIViewController? = null
+    val videoPlayer = SystemVideoPlayer(host = { self }, soundIsOn = { vm.sound.value.let { it != null && it != SoundStatus.Off } })
     return ComposeUIViewController {
         DisposableEffect(Unit) {
             val center = NSNotificationCenter.defaultCenter
@@ -91,6 +93,6 @@ fun MainViewController(secrets: SecretStore): UIViewController {
                 connector.close()
             }
         }
-        RemoteApp(vm, haptics)
-    }
+        RemoteApp(vm, haptics, videoPlayer = videoPlayer)
+    }.also { self = it }
 }

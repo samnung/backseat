@@ -76,6 +76,8 @@ fun VideosScreen(
     onBack: () -> Unit,
     onBackButton: () -> Unit = onBack,
     thumbs: Thumbs = rememberOwnThumbs(thumb),
+    /** The switch to the videos of this phone, where it can have any. */
+    places: (@Composable () -> Unit)? = null,
 ) {
     val c = colors
     val player = ui.player
@@ -84,12 +86,8 @@ fun VideosScreen(
         Modifier.fillMaxSize().background(c.ground).windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = PAD, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            BigButton("btn_back", Modifier.size(width = BUTTON_HEIGHT, height = BUTTON_MIN_HEIGHT), "Back", radius = 20.dp, onClick = onBackButton) {
-                GlyphIcon(Glyph.Back, it, 30.dp)
-            }
-            BasicText("Videos", style = textStyle(26f, FontWeight.Bold))
-        }
+        VideosHeader(onBackButton)
+        places?.invoke()
         if (player?.videoId != null) {
             NowPlaying(player, thumbs) { onCommand(Command.SeekTo(it)) }
         }
@@ -125,6 +123,16 @@ fun VideosScreen(
 }
 
 @Composable
+internal fun VideosHeader(onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        BigButton("btn_back", Modifier.size(width = BUTTON_HEIGHT, height = BUTTON_MIN_HEIGHT), "Back", radius = 20.dp, onClick = onBack) {
+            GlyphIcon(Glyph.Back, it, 30.dp)
+        }
+        BasicText("Videos", style = textStyle(26f, FontWeight.Bold))
+    }
+}
+
+@Composable
 private fun rememberOwnThumbs(thumb: suspend (String) -> ByteArray?): Thumbs {
     val thumbs = remember(thumb) { Thumbs(thumb) }
     DisposableEffect(thumbs) { onDispose { thumbs.close() } }
@@ -132,7 +140,7 @@ private fun rememberOwnThumbs(thumb: suspend (String) -> ByteArray?): Thumbs {
 }
 
 @Composable
-private fun Thumb(image: ImageBitmap?, width: Dp, height: Dp, id: String, playable: Boolean) {
+internal fun Thumb(image: ImageBitmap?, width: Dp, height: Dp, id: String, playable: Boolean) {
     // The placeholder in a colour that shows on the row's own (enabled or dimmed) in both themes.
     val ground = if (playable) colors.media else colors.track
     Box(Modifier.size(width = width, height = height).clip(RoundedCornerShape(10.dp)).background(ground)) {

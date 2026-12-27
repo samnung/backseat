@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import app.backseat.protocol.Command
 import app.backseat.remote.ConnectionStatus
@@ -14,6 +15,8 @@ import app.backseat.remote.Haptics
 import app.backseat.remote.RemoteViewModel
 import app.backseat.remote.Transport
 import androidx.compose.runtime.collectAsState
+import app.backseat.remote.videos.VideoSync
+import kotlinx.coroutines.launch
 
 /**
  * Both screens and the move between them. The platform host calls `vm.start()` and `vm.stop()`;
@@ -29,21 +32,28 @@ fun RemoteApp(
     vm: RemoteViewModel,
     haptics: Haptics,
     dark: Boolean = isSystemInDarkTheme(),
+    /** Plays the videos of `vm.videoSync`; needed wherever the view model has one. */
+    videoPlayer: VideoPlayer = VideoPlayer {},
     systemBack: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
 ) {
-    BackseatTheme(dark) { Screens(vm, haptics, systemBack) }
+    BackseatTheme(dark) { Screens(vm, haptics, videoPlayer, systemBack) }
 }
 
 @Composable
-private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composable (Boolean, () -> Unit) -> Unit) {
+private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPlayer, systemBack: @Composable (Boolean, () -> Unit) -> Unit) {
     val ui by vm.ui.collectAsState()
     val cameraFrame by vm.cameraFrame.collectAsState()
     val sound by vm.sound.collectAsState()
     var onVideos by remember { mutableStateOf(false) }
     val connected = ui.status == ConnectionStatus.Connected
 
-    // Leaving Connected while the list is open goes back to the driving screen.
-    LaunchedEffect(connected) { if (!connected) onVideos = false }
+    /** The Videos screen shows this phone's videos rather than the player's; without a connection it always does. */
+    var phoneChosen by remember { mutableStateOf(false) }
+    val sync = vm.videoSync
+    val onPhone = sync != null && (phoneChosen || !connected)
+
+    // Leaving Connected while the player's list is open goes back to the driving screen.
+    LaunchedEffect(connected) { if (!connected && !phoneChosen) onVideos = false }
 
     val send: (Command) -> Unit = { haptics.tick(); vm.send(it) }
 
@@ -58,9 +68,16 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composab
     DisposableEffect(noThumbs) { onDispose { noThumbs.close() } }
     val thumbs = if (ui.transport == Transport.Bluetooth) noThumbs else wifiThumbs
 
-    systemBack(onVideos && connected) { onVideos = false }
+    val showsVideos = onVideos && (connected || sync != null)
+    systemBack(showsVideos) { onVideos = false }
 
-    if (onVideos && connected) {
+    val places: (@Composable () -> Unit)? = if (sync == null || !connected) null else ({
+        VideoPlaces(onPhone) { haptics.tick(); phoneChosen = it }
+    })
+
+    if (showsVideos && sync != null && onPhone) {
+        PhoneVideos(sync, haptics, videoPlayer, places, onBack = { haptics.tick(); onVideos = false })
+    } else if (showsVideos) {
         VideosScreen(
             ui = ui,
             thumb = { vm.thumb(it) },
@@ -68,19 +85,42 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, systemBack: @Composab
             onBack = { onVideos = false }, // after a row tap: that press already ticked in `send`
             onBackButton = { haptics.tick(); onVideos = false },
             thumbs = thumbs,
+            places = places,
         )
     } else {
         MainScreen(
             ui = ui,
             cameraFrame = cameraFrame,
             onCommand = send,
-            onVideos = { haptics.tick(); onVideos = true },
+            onVideos = { haptics.tick(); phoneChosen = !connected; onVideos = true },
             thumbs = thumbs, // the same cache as the Videos screen
             onCode = { haptics.tick(); vm.submitCode(it) },
             sound = sound,
             onSound = { haptics.tick(); vm.setSound(it) },
+            ownVideos = sync != null,
         )
     }
+}
+
+@Composable
+private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, places: (@Composable () -> Unit)?, onBack: () -> Unit) {
+    val videos by sync.phone.videos.collectAsState()
+    val status by sync.status.collectAsState()
+    val scope = rememberCoroutineScope()
+    val thumbs = remember(sync) { Thumbs(fetch = { path -> sync.phone.videos.value?.find { it.path == path }?.let { sync.phone.thumb(it) } }) }
+    DisposableEffect(thumbs) { onDispose { thumbs.close() } }
+    LaunchedEffect(sync) { sync.phone.tryRefresh() } // the Files app may have changed the folder
+    PhoneVideosScreen(
+        videos = videos,
+        status = status,
+        thumbs = thumbs,
+        onPlay = { haptics.tick(); player.play(it.path) },
+        onRemove = { haptics.tick(); scope.launch { sync.phone.delete(it) } },
+        onSync = { haptics.tick(); sync.choose(it) },
+        onCopyNow = { haptics.tick(); sync.copyNow() },
+        onBackButton = onBack,
+        places = places,
+    )
 }
 
 /** The last host that was connected; written during composition, the same value whenever it runs again. */

@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.backseat.remote.videos.SyncStatus
+import app.backseat.remote.videos.SyncWait
 import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
@@ -169,6 +171,24 @@ class RenderScreens {
         render("main-battery-100-bluetooth-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(full, null, {}, {}, thumbs) } }
         render("main-battery-100-landscape-dark-734x372", 734, 372, listOf("top_thumb")) {
             BackseatTheme(true) { MainScreen(full.copy(transport = Transport.WiFi), null, {}, {}, thumbs) }
+        }
+        val own = listOf(phoneVideo("Holiday.mp4"), phoneVideo("Farm animals 03.mp4", "Animals"), phoneVideo("Old film.mkv", "Animals", playable = false))
+        for ((name, status) in mapOf(
+            "ask" to SyncStatus.Ask(7, 3_240_000_000), "copying" to SyncStatus.Copying(2, 7, 1_100_000_000, 3_240_000_000),
+            "same" to SyncStatus.Same, "full" to SyncStatus.NoRoom(1_250_000_000), "hotspot" to SyncStatus.Waiting(SyncWait.Hotspot),
+        )) for (dark in listOf(false, true)) {
+            render("phone-$name-${if (dark) "dark" else "light"}", 393, 759, listOf("thumb_image_/m//Holiday.mp4")) {
+                BackseatTheme(dark) { PhoneVideosScreen(own, status, thumbs, {}, {}, {}, {}, {}) { VideoPlaces(true) {} } }
+            }
+        }
+        render("phone-copying-landscape-light-667x375", 667, 375) {
+            BackseatTheme(false) { PhoneVideosScreen(own, SyncStatus.Copying(2, 7, 1_100_000_000, 3_240_000_000), thumbs, {}, {}, {}, {}, {}) { VideoPlaces(true) {} } }
+        }
+        render("phone-hotspot-light-320x568", 320, 568) {
+            BackseatTheme(false) { PhoneVideosScreen(emptyList(), SyncStatus.Waiting(SyncWait.Hotspot), thumbs, {}, {}, {}, {}, {}) { VideoPlaces(true) {} } }
+        }
+        render("videos-places-light", 393, 759, listOf("thumb_image_v1")) {
+            BackseatTheme(false) { VideosScreen(videosState(), { scene }, {}, {}, thumbs = thumbs, places = { VideoPlaces(false) {} }) }
         }
         render("videos-bluetooth-light", 393, 759) {
             BackseatTheme(false) { VideosScreen(videosState().copy(transport = Transport.Bluetooth), { null }, {}, {}) }
