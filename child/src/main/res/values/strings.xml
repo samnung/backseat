@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Czech has only what the child is shown (values-cs); the rest falls back to English. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_name">Backseat</string>
+<resources>
+    <string name="app_name" translatable="false">Backseat</string>
     <string name="notification_channel">Playback</string>
     <string name="empty_library">No videos yet. Copy videos into the Movies folder.</string>
     <string name="section_root">Videos</string>

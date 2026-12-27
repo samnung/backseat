@@ -59,7 +59,7 @@ fun MainViewController(secrets: SecretStore): UIViewController {
 
     /** Not merely inactive, as under Control Center: only a notification to an app in the background is shown. */
     val inBackground = MutableStateFlow(false)
-    scope.launch { tellAboutSound(vm.sound, inBackground, IosSoundNotifier()) }
+    scope.launch { tellAboutSound(vm.sound, inBackground, IosSoundNotifier(noticeTexts())) }
 
     fun activate() {
         NSLog("backseat: active, start")

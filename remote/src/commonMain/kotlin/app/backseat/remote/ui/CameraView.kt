@@ -18,12 +18,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import app.backseat.remote.resources.Res
+import app.backseat.remote.resources.camera
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The camera picture: the newest [frame] that decodes, fitted into the space (never cropped or
@@ -66,7 +69,7 @@ internal fun CameraView(
         placeholder()
     } else {
         Box(modifier.fillMaxSize().background(Color.Black).testTag("camera_view"), contentAlignment = Alignment.Center) {
-            Image(shown, contentDescription = "Camera", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Image(shown, contentDescription = stringResource(Res.string.camera), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
     }
 }

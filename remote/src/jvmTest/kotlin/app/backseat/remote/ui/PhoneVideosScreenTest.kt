@@ -173,9 +173,10 @@ class PhoneVideosScreenTest {
         }
     }
 
-    @Test fun sizesReadAsPhonesCountThem() {
-        assertEquals(listOf("1 MB", "1 MB", "450 MB", "999 MB", "1.0 GB", "3.2 GB", "12.0 GB"),
-            listOf(0L, 700_000, 450_000_000, 999_400_000, 999_600_000, 3_240_000_000, 11_960_000_000).map(::formatBytes))
+    @Test fun sizesReadAsPhonesCountThem() = runComposeUiTest {
+        var shown = emptyList<String>()
+        setContent { shown = listOf(0L, 700_000, 450_000_000, 999_400_000, 999_600_000, 3_240_000_000, 11_960_000_000).map { formatBytes(it) } }
+        assertEquals(listOf("1 MB", "1 MB", "450 MB", "999 MB", "1.0 GB", "3.2 GB", "12.0 GB"), shown)
     }
 
     // --- In the app ---

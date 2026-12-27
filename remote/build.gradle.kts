@@ -89,3 +89,6 @@ compose.desktop {
         mainClass = "app.backseat.remote.MainKt"
     }
 }
+
+// The tests read the screens' English texts, whatever language the computer is set to; the language tests set their own.
+tasks.withType<Test>().configureEach { systemProperties("user.language" to "en", "user.country" to "US") }

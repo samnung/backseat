@@ -1,6 +1,6 @@
 # Backseat in eight languages: design
 
-Issue #43. **Draft, waiting for the owner's approval.** Builds on the branch `episode-limit` (#44).
+Issue #43. Approved by the owner on 2026-12-27, the Czech words included. Builds on the branch `episode-limit` (#44).
 
 ## Why
 
@@ -11,7 +11,7 @@ of their own, above all parents reading a warning and somebody setting up the pl
 
 - All major languages now, not only Czech.
 
-Everything else is a proposal.
+Everything else was proposed with the design and approved with it.
 
 ## Approaches
 
