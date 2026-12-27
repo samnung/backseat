@@ -1,5 +1,13 @@
 package app.backseat.remote
 
+import app.backseat.remote.resources.Res
+import app.backseat.remote.resources.notice_nothing_heard
+import app.backseat.remote.resources.notice_nothing_heard_detail
+import app.backseat.remote.resources.notice_stopped
+import app.backseat.remote.resources.notice_stopped_detail
+import app.backseat.remote.resources.notice_volume_off
+import app.backseat.remote.resources.notice_volume_off_detail
+import org.jetbrains.compose.resources.getString
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNMutableNotificationContent
@@ -11,8 +19,11 @@ import platform.UserNotifications.UNUserNotificationCenter
 /**
  * Notifications on the lock screen, with the phone's own notification sound: that one follows the
  * ringer, not the media volume that the car and the beep follow. A Focus may hold them back.
+ *
+ * [texts] are loaded beforehand ([noticeTexts]): loading suspends, and a notice that came to its words only
+ * after it was cancelled would be shown all the same.
  */
-internal class IosSoundNotifier : SoundNotifier {
+internal class IosSoundNotifier(private val texts: Map<SoundNotice, NoticeText>) : SoundNotifier {
     private val center = UNUserNotificationCenter.currentNotificationCenter()
 
     override fun ask() = center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { allowed, _ ->
@@ -30,20 +41,9 @@ internal class IosSoundNotifier : SoundNotifier {
 
     private fun add(id: String, notice: SoundNotice, trigger: UNTimeIntervalNotificationTrigger?) {
         val content = UNMutableNotificationContent()
-        content.setTitle(
-            when (notice) {
-                SoundNotice.VolumeOff -> "This phone's volume is off"
-                SoundNotice.NothingHeard -> "No sound from the car"
-                SoundNotice.Stopped -> "Not listening to the car any more"
-            },
-        )
-        content.setBody(
-            when (notice) {
-                SoundNotice.VolumeOff -> "You can hear neither the car nor the alarm. Turn the volume up."
-                SoundNotice.NothingHeard -> "Backseat Remote keeps trying. Open it to see more."
-                SoundNotice.Stopped -> "Open Backseat Remote and turn Sound on again."
-            },
-        )
+        val words = texts.getValue(notice)
+        content.setTitle(words.title)
+        content.setBody(words.body)
         content.setSound(UNNotificationSound.defaultSound)
         center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, trigger)) { error ->
             if (error != null) iosLog("backseat: sound, no notification: ${error.localizedDescription}")
@@ -53,5 +53,16 @@ internal class IosSoundNotifier : SoundNotifier {
     private companion object {
         const val NOW = "sound"
         const val PLANNED = "sound-stopped"
+    }
+}
+
+internal class NoticeText(val title: String, val body: String)
+
+/** The words of every notice, in the phone's language; iOS starts the app anew when that changes. */
+internal suspend fun noticeTexts(): Map<SoundNotice, NoticeText> = SoundNotice.entries.associateWith {
+    when (it) {
+        SoundNotice.VolumeOff -> NoticeText(getString(Res.string.notice_volume_off), getString(Res.string.notice_volume_off_detail))
+        SoundNotice.NothingHeard -> NoticeText(getString(Res.string.notice_nothing_heard), getString(Res.string.notice_nothing_heard_detail))
+        SoundNotice.Stopped -> NoticeText(getString(Res.string.notice_stopped), getString(Res.string.notice_stopped_detail))
     }
 }

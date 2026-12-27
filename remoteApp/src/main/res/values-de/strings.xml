@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sound_channel">Ton aus dem Auto</string>
+    <string name="sound_on">Das Auto wird abgehört</string>
+    <string name="sound_muted">Die Lautstärke ist aus: Stellen Sie lauter, um das Auto zu hören</string>
+    <string name="sound_lost">Kein Ton aus dem Auto</string>
+    <string name="sound_turn_off">Ausschalten</string>
+</resources>

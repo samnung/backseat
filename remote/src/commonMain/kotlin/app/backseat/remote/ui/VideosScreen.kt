@@ -54,11 +54,21 @@ import app.backseat.protocol.Command
 import app.backseat.protocol.PlayerState
 import app.backseat.protocol.VideoItem
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.resources.Res
+import app.backseat.remote.resources.back
+import app.backseat.remote.resources.cant_play
+import app.backseat.remote.resources.drag_to_seek
+import app.backseat.remote.resources.getting_videos
+import app.backseat.remote.resources.no_videos_player
+import app.backseat.remote.resources.nothing_playing
+import app.backseat.remote.resources.partly_watched
+import app.backseat.remote.resources.playing_mark
+import app.backseat.remote.resources.seek_bar
+import app.backseat.remote.resources.videos
+import org.jetbrains.compose.resources.stringResource
 
 private val ROW_MIN_HEIGHT = 76.dp
 private val PAD = 16.dp
-
-internal const val CANT_PLAY = "Can’t play this file"
 
 /**
  * [onBack] is called after a row was tapped (the press that matters already sent `PlayVideo`);
@@ -94,11 +104,11 @@ fun VideosScreen(
         if (ui.library == null) {
             // Not fetched yet (or the fetch is being retried): never an empty list that looks like no videos.
             Box(Modifier.fillMaxSize().testTag("library_loading").semantics(mergeDescendants = true) {}, contentAlignment = Alignment.Center) {
-                Label("Getting the videos from the child's phone…", c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.padding(24.dp))
+                Label(stringResource(Res.string.getting_videos), c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.padding(24.dp))
             }
         } else if (sections.isEmpty()) {
             Box(Modifier.fillMaxSize().testTag("empty_library").semantics(mergeDescendants = true) {}, contentAlignment = Alignment.Center) {
-                Label("No videos on the child's phone yet.", c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.padding(24.dp))
+                Label(stringResource(Res.string.no_videos_player), c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.padding(24.dp))
             }
         } else {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
@@ -125,10 +135,10 @@ fun VideosScreen(
 @Composable
 internal fun VideosHeader(onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        BigButton("btn_back", Modifier.size(width = BUTTON_HEIGHT, height = BUTTON_MIN_HEIGHT), "Back", radius = 20.dp, onClick = onBack) {
+        BigButton("btn_back", Modifier.size(width = BUTTON_HEIGHT, height = BUTTON_MIN_HEIGHT), stringResource(Res.string.back), radius = 20.dp, onClick = onBack) {
             GlyphIcon(Glyph.Back, it, 30.dp)
         }
-        BasicText("Videos", style = textStyle(26f, FontWeight.Bold))
+        BasicText(stringResource(Res.string.videos), style = textStyle(26f, FontWeight.Bold))
     }
 }
 
@@ -169,8 +179,8 @@ private fun VideoRow(video: VideoItem, thumbs: Thumbs, current: Boolean, onClick
             Thumb(image, 100.dp, 56.dp, video.id, video.playable)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 BasicText(video.title, style = textStyle(18f, FontWeight.SemiBold, ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val sub = if (video.playable) formatTime(video.durationMs) else CANT_PLAY
-                BasicText(sub, style = textStyle(15f, FontWeight.Medium, if (video.playable) c.muted else ink), maxLines = 1)
+                val sub = if (video.playable) formatTime(video.durationMs) else stringResource(Res.string.cant_play)
+                BasicText(sub, style = textStyle(15f, FontWeight.Medium, if (video.playable) c.muted else ink), maxLines = 2)
             }
             when {
                 !video.playable -> Unit
@@ -188,7 +198,7 @@ private fun PlayingMark(modifier: Modifier) {
         modifier.height(30.dp).clip(RoundedCornerShape(15.dp)).background(Amber).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText("Playing", style = textStyle(15f, FontWeight.SemiBold, OnAmber), maxLines = 1)
+        BasicText(stringResource(Res.string.playing_mark), style = textStyle(15f, FontWeight.SemiBold, OnAmber), maxLines = 1)
     }
 }
 
@@ -197,7 +207,8 @@ private fun PlayingMark(modifier: Modifier) {
 private fun PartlyWatchedMark(positionMs: Long, durationMs: Long, modifier: Modifier) {
     val c = colors
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0.08f, 1f) else 0.5f
-    Canvas(modifier.size(width = 56.dp, height = 8.dp).semantics { text = AnnotatedString("partly watched") }) {
+    val spoken = stringResource(Res.string.partly_watched)
+    Canvas(modifier.size(width = 56.dp, height = 8.dp).semantics { text = AnnotatedString(spoken) }) {
         val r = CornerRadius(size.height / 2)
         drawRoundRect(c.segOff, cornerRadius = r) // the meter's colours: the track would vanish on a dark row
         drawRoundRect(c.segOn, size = Size(size.width * fraction, size.height), cornerRadius = r)
@@ -219,8 +230,8 @@ private fun NowPlaying(player: PlayerState, thumbs: Thumbs, onSeek: (Long) -> Un
                 if (image != null) Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BasicText(player.title ?: NOTHING_PLAYING, style = textStyle(18f, FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                BasicText("Drag the bar to seek", style = textStyle(15f, FontWeight.Medium, c.muted), maxLines = 1)
+                BasicText(player.title ?: stringResource(Res.string.nothing_playing), style = textStyle(18f, FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                BasicText(stringResource(Res.string.drag_to_seek), style = textStyle(15f, FontWeight.Medium, c.muted), maxLines = 2)
             }
         }
         SeekBar(player.positionMs, player.durationMs, onSeek)
@@ -236,6 +247,7 @@ private fun NowPlaying(player: PlayerState, thumbs: Thumbs, onSeek: (Long) -> Un
 private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
     val c = colors
     var dragged by remember { mutableStateOf<Float?>(null) }
+    val seekBar = stringResource(Res.string.seek_bar)
     val currentDuration by rememberUpdatedState(durationMs)
     val currentOnSeek by rememberUpdatedState(onSeek)
     val fraction = dragged
@@ -247,7 +259,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) 
                 .fillMaxWidth()
                 .height(48.dp) // the bar is drawn thinner; the finger gets all of this
                 .testTag("seek_bar")
-                .semantics { contentDescription = "Seek bar" }
+                .semantics { contentDescription = seekBar }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()

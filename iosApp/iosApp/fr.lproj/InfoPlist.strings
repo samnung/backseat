@@ -1,0 +1,2 @@
+"NSLocalNetworkUsageDescription" = "Se connecte au téléphone de l’enfant via votre partage de connexion ou votre Wi-Fi.";
+"NSBluetoothAlwaysUsageDescription" = "Backseat Remote utilise le Bluetooth pour commander le lecteur quand les téléphones ne sont pas sur le même Wi-Fi.";

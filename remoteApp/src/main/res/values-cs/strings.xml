@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sound_channel">Zvuk z auta</string>
+    <string name="sound_on">Poslouchám auto</string>
+    <string name="sound_muted">Hlasitost je vypnutá: zesilte ji, abyste auto slyšeli</string>
+    <string name="sound_lost">Z auta není nic slyšet</string>
+    <string name="sound_turn_off">Vypnout</string>
+</resources>
