@@ -3,6 +3,7 @@ package app.backseat.remote.net
 import app.backseat.protocol.CAMERA_MAX_FRAME_BYTES
 import app.backseat.protocol.Codec
 import app.backseat.protocol.DEFAULT_PORT
+import app.backseat.protocol.FILE_MAX_MESSAGE_BYTES
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.Paths
 import app.backseat.protocol.PingInfo
@@ -47,7 +48,7 @@ import kotlin.concurrent.Volatile
 /**
  * Plain `http://` and `ws://` on [DEFAULT_PORT]; the platform supplies the [engine]. Every socket is a
  * [MessagePipe] of binary frames: the pairing exchange on `/v3/pair`, and the session handshake, then
- * sealed messages, on `/v3/control`, `/v3/camera` and `/v3/audio`.
+ * sealed messages, on `/v3/control`, `/v3/camera`, `/v3/audio` and `/v3/files`.
  */
 class KtorConnector(
     engine: HttpClientEngine,
@@ -77,6 +78,13 @@ class KtorConnector(
     /** `/v3/audio` only: likewise, with one sealed piece of sound as the limit. */
     private val audioClient = HttpClient(engine) {
         install(WebSockets) { maxFrameSize = (SoundFormat.MAX_CHUNK_BYTES + SEAL_TAG_BYTES).toLong() }
+        install(HttpTimeout)
+        expectSuccess = false
+    }
+
+    /** `/v3/files` only: likewise, with one listing or one piece of a video. */
+    private val filesClient = HttpClient(engine) {
+        install(WebSockets) { maxFrameSize = (FILE_MAX_MESSAGE_BYTES + SEAL_TAG_BYTES).toLong() }
         install(HttpTimeout)
         expectSuccess = false
     }
@@ -159,6 +167,17 @@ class KtorConnector(
     /** As [camera], with a limit of one sealed [SoundFormat.MAX_CHUNK_BYTES]. */
     override fun audio(host: String, pairing: Pairing): Flow<ByteArray> = messages(audioClient, host, Paths.AUDIO, pairing, Channel.Audio)
 
+    override suspend fun files(host: String, pairing: Pairing): FileLink {
+        val pipe = pipe(filesClient, host, Paths.FILES)
+        val session = try {
+            pipe.handshake(pairing, Channel.Files)
+        } catch (e: Throwable) {
+            pipe.close()
+            throw e
+        }
+        return SealedFileLink(pipe, session)
+    }
+
     private fun messages(client: HttpClient, host: String, path: String, pairing: Pairing, channel: Channel): Flow<ByteArray> = flow {
         val pipe = pipe(client, host, path)
         try {
@@ -206,6 +225,7 @@ class KtorConnector(
         client.close()
         cameraClient.close()
         audioClient.close()
+        filesClient.close()
     }
 
     private fun http(host: String, path: String) = "http://${authority(host, port)}$path"

@@ -105,3 +105,9 @@ private fun BigInteger.toFixed(): ByteArray {
         else -> ByteArray(COORDINATE_BYTES - bytes.size) + bytes
     }
 }
+
+internal actual fun systemSha256(): Sha256 = object : Sha256 {
+    private val sha = MessageDigest.getInstance("SHA-256")
+    override fun add(data: ByteArray) = sha.update(data)
+    override fun digest(): ByteArray = sha.digest()
+}

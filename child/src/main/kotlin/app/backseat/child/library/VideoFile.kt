@@ -7,4 +7,7 @@ data class VideoFile(
     val displayName: String,
     val durationMs: Long,
     val playable: Boolean,
+    val bytes: Long = 0,
+    /** When the file last changed, in seconds; only ever compared with itself. */
+    val changedS: Long = 0,
 )

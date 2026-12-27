@@ -1,6 +1,6 @@
 # The same videos on both phones: design
 
-Issue #33. **Draft, waiting for the owner's approval.** Builds on the branch `car-battery` (#38).
+Issue #33. Approved by the owner on 2026-12-27. Builds on the branch `car-battery` (#38).
 
 ## Why
 
@@ -13,11 +13,11 @@ have the same videos and play them itself.
 - Additive only, for now: syncing never deletes anything.
 - The videos are MP4, a few GB in all.
 
-Everything else below is a proposal.
+Everything else below was proposed with the design and approved with it.
 
 ## Approaches to the copying
 
-- **The existing sealed link, a new path `/v3/files`. [proposed]** Same pairing, same encryption, same
+- **The existing sealed link, a new path `/v3/files`. [decided]** Same pairing, same encryption, same
   discovery; nothing new to set up. iOS suspends the app soon after it leaves the screen, so copying
   goes on only while the remote is open.
 - **System downloads (`URLSession` in the background).** They would go on with the iPhone locked, but
