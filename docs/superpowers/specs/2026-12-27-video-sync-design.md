@@ -64,7 +64,8 @@ All of these hold, otherwise it waits and says why:
 
 - The remote leads, as in everything else: it lists the player's videos with their fingerprints, works
   out what each side misses, and copies one video at a time, smallest first.
-- One sealed socket, `/v3/files`: list, get from an offset, put from an offset, in pieces of 256 KiB.
+- One sealed socket, `/v3/files`: list, get from an offset in pieces of 256 KiB, put from an offset in
+  pieces of 48 KiB (they stay under the 64 KiB the player takes in one message from anyone).
   The receiver acknowledges, so neither phone piles up data in memory.
 - An interrupted copy goes on where it stopped. A file is shown and playable only when it is whole and
   the SHA-256 of all of it agrees; one that does not agree is thrown away and copied again once.
@@ -73,6 +74,9 @@ All of these hold, otherwise it waits and says why:
 - **On the iPhone** it goes to the app's documents, left out of the iCloud backup.
 - The player tells in its state that it can sync (a field with a default). The protocol's version stays,
   and an older player simply gets no sync.
+- The player takes a video from one remote at a time. A video on its way in is a pending entry of the media
+  store; Android itself clears one away that nobody finished within a week.
+- A video removed on the iPhone comes back when the phones next compare, not the moment it is removed.
 - Only names inside `Movies` are accepted: no `..`, no absolute path, video files only.
 
 ## Not now

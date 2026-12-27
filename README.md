@@ -43,7 +43,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep during a phone call, with the volume turned all the way down, or once the app has been closed, by hand or by the system. With the volume all the way down the Sound button says **Phone muted**. On an iPhone that is locked or shows another app, a notification says when the phone is muted, when nothing is heard, and, within a minute, when the app itself stopped running; an Android remote says the first two in its ongoing notification. Sound is off again each time the app starts.
 - **The player's battery.** How much charge the child's phone has left and whether it is plugged in, next to the connection's status; in the warning colour at 20 % or less while it is not charging.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
-- **The videos on the iPhone too.** For when the player is not at hand: the iPhone copies the player's videos and plays them itself, without any connection. It asks before the first copy, and from then on copies new ones by itself while both phones are on the same Wi-Fi and the remote is open. It waits while a video plays, during Sleep, and while the camera or Sound is on; on the hotspot it waits until told to. Nothing is ever deleted by copying. (iPhone only, and only from the player to the iPhone so far.)
+- **The same videos on both phones.** For when the player is not at hand: the iPhone keeps the player's videos too and plays them itself, without any connection. Videos are added on either phone, on the iPhone from Photos or Files, and copied to the other. It asks before the first copy, and from then on copies by itself while both phones are on the same Wi-Fi and the remote is open. It waits while a video plays, during Sleep, and while the camera or Sound is on; on the hotspot it waits until told to. Nothing is ever deleted by copying, so a video to be rid of has to be removed on both phones. (iPhone only so far.)
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.
 - **Bluetooth when there is no Wi-Fi.** A paired remote connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture, the sound and thumbnails need Wi-Fi.
@@ -119,7 +119,7 @@ Restart the phone once after setup. The phone should have no lock-screen PIN or 
 
 ### 2. Add videos
 
-Copy video files into the phone's `Movies` folder, over USB or with any file manager. Subfolders become sections. Backseat plays what Android's own decoders can play, which covers MP4, MKV and WebM with common codecs.
+Copy video files into the phone's `Movies` folder, over USB or with any file manager. Subfolders become sections. Backseat plays what Android's own decoders can play, which covers MP4, MKV and WebM with common codecs. Videos can also be added on an iPhone remote, which copies them here; an iPhone itself plays MP4 and MOV, not MKV or WebM.
 
 ### 3. Install the remote
 
@@ -235,7 +235,7 @@ The player listens on port `8765`. The paths carry the protocol version, so a re
 | `WS /v3/pair` | any device on the network | The pairing exchange, one at a time. Answers "closed" unless pairing mode is open |
 | `WS /v3/control` | paired remotes | Sealed requests in (commands, library, thumbnails), sealed state and replies out |
 | `WS /v3/camera` | paired remotes | Sealed camera frames, one JPEG of at most 64 KiB per message, before sealing |
-| `WS /v3/files` | paired remotes | Sealed requests in and one sealed reply to each: the list of videos, a piece of a video of at most 256 KiB, or the SHA-256 of a whole one |
+| `WS /v3/files` | paired remotes | Sealed requests in and one sealed reply to each: the list of videos, a piece of a video of at most 256 KiB, or the SHA-256 of a whole one; and the other way, a video to take in, in pieces of at most 48 KiB |
 | `WS /v3/audio` | paired remotes | Sealed sound: 16-bit little-endian samples, 16 kHz, mono, at most 8 KiB per message, before sealing. The microphone runs while this is open |
 
 Over Bluetooth, the same messages run on a service with one characteristic to read, one to write and one to be notified on. The only thing a device can read without being paired is the info characteristic, which holds the same three facts as `/v3/ping` plus the Bluetooth link version.
@@ -268,7 +268,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 - The Android remote has run on emulators only.
 - The sound has been heard on a real iPhone. Its return after a phone call, the beep and the notifications are untested on a real one.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
-- Copying videos to the iPhone has run in the iOS Simulator against an emulator, not yet on real phones.
+- Copying videos between the phones has run in the iOS Simulator against emulators, not yet on real phones.
 - There is no child role on iOS: the iPhone plays the videos but does not lock. For that, iOS has Guided Access (Settings, Accessibility).
 
 The design, with the reasoning behind these choices, is in [`docs/superpowers/specs/2026-12-07-backseat-design.md`](docs/superpowers/specs/2026-12-07-backseat-design.md).
