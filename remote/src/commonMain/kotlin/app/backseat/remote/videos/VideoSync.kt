@@ -25,6 +25,14 @@ import kotlin.coroutines.CoroutineContext
 /** Whether the parent wants the videos copied; [wanted] is null until they were asked. Kept between runs. */
 interface SyncChoice {
     var wanted: Boolean?
+
+    /** The marks of the videos that are not to be copied to this phone. */
+    var skipped: Set<String>
+}
+
+/** A video the player has and this phone has not; [skipped]: nor is it to have it. */
+data class PlayerVideo(val id: String, val mark: String, val folder: String, val name: String, val bytes: Long, val skipped: Boolean) {
+    val title: String get() = name.substringBeforeLast('.').ifEmpty { name }
 }
 
 /** Why nothing is being copied now. */
@@ -62,8 +70,8 @@ sealed interface SyncStatus {
     /** The [number]th of [of] videos, both ways together, [copied] of [bytes] of all of them; this one [toPlayer] or from it. */
     data class Copying(val number: Int, val of: Int, val copied: Long, val bytes: Long, val toPlayer: Boolean = false) : SyncStatus
 
-    /** Both phones have the same videos. */
-    data object Same : SyncStatus
+    /** Both phones have the same videos, but for [skipped] of the player's that are not wanted here. */
+    data class Same(val skipped: Int = 0) : SyncStatus
 
     /** The next video would leave this phone, or the player, without room to work; [missing] bytes more are needed. */
     data class NoRoom(val missing: Long, val onPlayer: Boolean = false) : SyncStatus
@@ -134,6 +142,18 @@ class VideoSync(
     /** Null until the parent was asked. */
     val wanted: StateFlow<Boolean?> = _wanted.asStateFlow()
 
+    private val skipped = MutableStateFlow(choice.skipped)
+
+    /** What the player had when it was last asked, in its own order; null before that. */
+    private val there = MutableStateFlow<List<FileEntry>?>(null)
+
+    /** The player's videos that are not on this phone, as far as is known; to choose from ([skip]). */
+    val playerOnly: Flow<List<PlayerVideo>> = combine(there, phone.videos, skipped) { there, here, skipped ->
+        val marksHere = here.orEmpty().mapTo(HashSet()) { it.mark }
+        there.orEmpty().filter { it.mark !in marksHere && isSafeVideoPath(it.folder, it.name) }.distinctBy { it.mark }
+            .map { PlayerVideo(it.id, it.mark, it.folder, it.name, it.bytes, skipped = it.mark in skipped) }
+    }.distinctUntilChanged()
+
     private val _now = MutableStateFlow(false)
 
     /** The parent asked for a copy over the hotspot; for this run only. */
@@ -142,6 +162,26 @@ class VideoSync(
     fun choose(on: Boolean) {
         choice.wanted = on
         _wanted.value = on
+    }
+
+    /**
+     * Whether the videos of [marks] are to stay off this phone. What was copied of them already is dropped;
+     * a whole one stays until it is removed ([remove]).
+     */
+    fun skip(marks: Collection<String>, on: Boolean) {
+        val next = if (on) skipped.value + marks else skipped.value - marks.toSet()
+        if (next == skipped.value) return
+        choice.skipped = next
+        skipped.value = next
+    }
+
+    /** Takes [video] away from this phone for good: it is not copied here again unless the parent asks. */
+    suspend fun remove(video: PhoneVideo) {
+        // Remembered before the file goes, but looked at again only after: then the video is among the skipped ones.
+        val next = skipped.value + video.mark
+        choice.skipped = next
+        phone.delete(video)
+        skipped.value = next
     }
 
     fun copyNow() {
@@ -154,11 +194,12 @@ class VideoSync(
      */
     internal suspend fun run(gate: Flow<SyncGate>, revision: Flow<Int?>) {
         try {
-            combine(gate, wanted) { g, w -> g to w }.distinctUntilChanged().collectLatest { (gate, wanted) ->
+            // A changed choice starts over: the copy under way may be the one no longer wanted, and any other goes on where it was.
+            combine(gate, wanted, skipped, ::Triple).distinctUntilChanged().collectLatest { (gate, wanted, skipped) ->
                 when {
                     wanted == false -> _status.value = SyncStatus.Off
                     gate is SyncGate.Closed -> _status.value = SyncStatus.Waiting(gate.why)
-                    gate is SyncGate.Open -> copyFrom(gate, agreed = wanted == true, revision)
+                    gate is SyncGate.Open -> copyFrom(gate, agreed = wanted == true, skipped, revision)
                 }
             }
         } finally {
@@ -170,14 +211,14 @@ class VideoSync(
     /** What there was to look at when it was last looked at. */
     private class Looked(val revision: Int?, val marks: Set<String>)
 
-    private suspend fun copyFrom(open: SyncGate.Open, agreed: Boolean, revision: Flow<Int?>) {
+    private suspend fun copyFrom(open: SyncGate.Open, agreed: Boolean, skipped: Set<String>, revision: Flow<Int?>) {
         /** Videos whose copy came out wrong twice, or that the player refused; left alone until the gate opens anew. */
         val hopeless = HashSet<String>()
         while (true) {
             if (_status.value !is SyncStatus.NoRoom) _status.value = SyncStatus.Looking
             val looked = Looked(revision.first(), marksHere())
             val pause = try {
-                withContext(work) { copyAll(open, agreed, hopeless) }
+                withContext(work) { copyAll(open, agreed, skipped, hopeless) }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 _status.value = SyncStatus.Trouble
@@ -189,7 +230,7 @@ class VideoSync(
 
     private fun marksHere(): Set<String> = phone.videos.value.orEmpty().mapTo(HashSet()) { it.mark }
 
-    /** A video taken away here is not something new: it comes back when the phones next meet, not at once. */
+    /** A video taken away here is not something new. */
     private suspend fun somethingNew(revision: Flow<Int?>, looked: Looked) {
         combine(revision, phone.videos) { r, videos -> r != looked.revision || videos.orEmpty().any { it.mark !in looked.marks } }.first { it }
     }
@@ -210,20 +251,22 @@ class VideoSync(
     }
 
     /** How long to wait before looking again; null when there is nothing left to do until something is new. */
-    private suspend fun copyAll(open: SyncGate.Open, agreed: Boolean, hopeless: MutableSet<String>): Long? {
+    private suspend fun copyAll(open: SyncGate.Open, agreed: Boolean, skipped: Set<String>, hopeless: MutableSet<String>): Long? {
         val link = connector.files(open.target.host, open.target.pairing)
         try {
             val there = link.list()
             phone.refresh()
+            this.there.value = there
             val here = phone.videos.value.orEmpty()
             val marksThere = there.mapTo(HashSet()) { it.mark }
             val marksHere = here.mapTo(HashSet()) { it.mark }
-            phone.discardOthers(marksThere)
-            val fetch = there.filter { it.mark !in marksHere && isSafeVideoPath(it.folder, it.name) }.distinctBy { it.mark }.map { Task.Fetch(it) }
+            phone.discardOthers(marksThere - skipped)
+            val lacking = there.filter { it.mark !in marksHere && isSafeVideoPath(it.folder, it.name) }.distinctBy { it.mark }
+            val fetch = lacking.filter { it.mark !in skipped }.map { Task.Fetch(it) }
             val send = if (open.takes) here.filter { it.mark !in marksThere && it.bytes > 0 }.distinctBy { it.mark }.map { Task.Send(it) } else emptyList()
             val tasks = (fetch + send).filter { it.mark !in hopeless }.sortedBy { it.bytes }
             if (tasks.isEmpty()) {
-                _status.value = if (hopeless.isEmpty()) SyncStatus.Same else SyncStatus.Trouble
+                _status.value = if (hopeless.isEmpty()) SyncStatus.Same(lacking.size - fetch.size) else SyncStatus.Trouble
                 return null
             }
             if (!agreed) {

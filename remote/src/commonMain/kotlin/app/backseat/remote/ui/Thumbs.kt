@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -85,9 +86,20 @@ class Thumbs(
     }
 }
 
-/** The thumbnail of [id], or `null` while loading or when there is none. */
+/**
+ * The thumbnail of [id], or `null` while loading or when there is none. None may only mean that the
+ * connection was gone for a moment, so it is asked for a few times more while it is on the screen.
+ */
 @Composable
 internal fun rememberThumb(thumbs: Thumbs, id: String): ImageBitmap? {
-    val image by produceState<ImageBitmap?>(null, thumbs, id) { value = thumbs.get(id) }
+    val image by produceState<ImageBitmap?>(null, thumbs, id) {
+        for (wait in THUMB_RETRIES_MS) {
+            value = thumbs.get(id)
+            if (value != null) break
+            delay(wait)
+        }
+    }
     return image
 }
+
+private val THUMB_RETRIES_MS = listOf(2_000L, 5_000L, 15_000L, 0L)

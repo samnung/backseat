@@ -78,7 +78,7 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPla
     })
 
     if (showsVideos && sync != null && onPhone) {
-        PhoneVideos(sync, haptics, videoPlayer, videoAdder, places, onBack = { haptics.tick(); onVideos = false })
+        PhoneVideos(sync, haptics, videoPlayer, videoAdder, thumbs, places, onBack = { haptics.tick(); onVideos = false })
     } else if (showsVideos) {
         VideosScreen(
             ui = ui,
@@ -105,9 +105,10 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPla
 }
 
 @Composable
-private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, adder: VideoAdder?, places: (@Composable () -> Unit)?, onBack: () -> Unit) {
+private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, adder: VideoAdder?, playerThumbs: Thumbs, places: (@Composable () -> Unit)?, onBack: () -> Unit) {
     val videos by sync.phone.videos.collectAsState()
     val status by sync.status.collectAsState()
+    val playerOnly by sync.playerOnly.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     val thumbs = remember(sync) { Thumbs(fetch = { path -> sync.phone.videos.value?.find { it.path == path }?.let { sync.phone.thumb(it) } }) }
     DisposableEffect(thumbs) { onDispose { thumbs.close() } }
@@ -117,12 +118,15 @@ private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, 
         status = status,
         thumbs = thumbs,
         onPlay = { haptics.tick(); player.play(it.path) },
-        onRemove = { haptics.tick(); scope.launch { sync.phone.delete(it) } },
+        onRemove = { haptics.tick(); scope.launch { sync.remove(it) } },
         onSync = { haptics.tick(); sync.choose(it) },
         onCopyNow = { haptics.tick(); sync.copyNow() },
         onBackButton = onBack,
         places = places,
         adder = adder,
+        playerOnly = playerOnly,
+        playerThumbs = playerThumbs,
+        onSkip = { marks, skip -> haptics.tick(); sync.skip(marks, skip) },
     )
 }
 

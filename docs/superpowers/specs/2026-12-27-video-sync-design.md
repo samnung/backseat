@@ -12,6 +12,7 @@ have the same videos and play them itself.
 - Videos sync automatically between the two phones: what is on one is copied to the other.
 - Additive only, for now: syncing never deletes anything.
 - The videos are MP4, a few GB in all.
+- Some videos can be marked not to be sent to the parent's phone, so they do not fill its storage.
 
 Everything else below was proposed with the design and approved with it.
 
@@ -35,7 +36,9 @@ Everything else below was proposed with the design and approved with it.
   No progress on the main screen, which is for driving.
 - A switch, **Keep both phones the same**, on by default once the first copy is confirmed: the first
   time, the remote says how many videos and how much space, and asks.
-- Removing a video from this phone says that it comes back as long as the player has it.
+- Below the videos of this phone is **Only on the player**: each video with its size and a box to tick, and a
+  key for a whole folder. One without a tick stays on the player. It can be chosen before the first copy.
+- A video removed from this phone loses its tick, so it is not copied again until the parent wants it.
 - The player shows nothing new. New videos simply appear.
 
 ## When it copies
@@ -76,7 +79,9 @@ All of these hold, otherwise it waits and says why:
   and an older player simply gets no sync.
 - The player takes a video from one remote at a time. A video on its way in is a pending entry of the media
   store; Android itself clears one away that nobody finished within a week.
-- A video removed on the iPhone comes back when the phones next compare, not the moment it is removed.
+- Which videos stay on the player is kept on this phone, by their fingerprints: it holds when a video is
+  renamed, and another remote has its own choice. Skipping the video being copied stops it and drops what
+  came of it. It is only about this phone: what only this phone has still goes to the player.
 - Only names inside `Movies` are accepted: no `..`, no absolute path, video files only.
 
 ## Not now

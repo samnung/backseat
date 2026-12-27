@@ -116,7 +116,7 @@ class FakeProbe : VideoProbe {
     override suspend fun thumb(path: String): ByteArray? = null
 }
 
-class MemoryChoice(override var wanted: Boolean? = null) : SyncChoice
+class MemoryChoice(override var wanted: Boolean? = null, override var skipped: Set<String> = emptySet()) : SyncChoice
 
 class PhoneFixture(work: CoroutineContext, val fs: FakeFileSystem = FakeFileSystem()) {
     val root = "/docs/Movies".toPath()

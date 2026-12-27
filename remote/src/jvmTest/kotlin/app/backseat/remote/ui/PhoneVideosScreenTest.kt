@@ -8,11 +8,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +35,7 @@ import app.backseat.remote.videos.FakePlayerFiles
 import app.backseat.remote.videos.MemoryChoice
 import app.backseat.remote.videos.PhoneFixture
 import app.backseat.remote.videos.PhoneVideo
+import app.backseat.remote.videos.PlayerVideo
 import app.backseat.remote.videos.SyncStatus
 import app.backseat.remote.videos.SyncWait
 import app.backseat.remote.videos.VideoSync
@@ -48,9 +53,11 @@ import kotlin.test.assertTrue
 internal fun phoneVideo(name: String, folder: String = "", playable: Boolean = true) =
     PhoneVideo("/m/$folder/$name", folder, name, 300_000_000, name, 754_000, playable)
 
+internal fun playerVideo(name: String, folder: String = "", skipped: Boolean = false) = PlayerVideo("id-$name", name, folder, name, 1_240_000_000, skipped)
+
 internal val everySyncStatus: List<SyncStatus> = listOf(
     SyncStatus.Off, SyncStatus.Looking, SyncStatus.Ask(7, 3_240_000_000), SyncStatus.Copying(2, 7, 1_100_000_000, 3_240_000_000),
-    SyncStatus.Same, SyncStatus.NoRoom(1_250_000_000), SyncStatus.NoRoom(1_250_000_000, onPlayer = true), SyncStatus.Trouble,
+    SyncStatus.Same(), SyncStatus.Same(1), SyncStatus.Same(12), SyncStatus.NoRoom(1_250_000_000), SyncStatus.NoRoom(1_250_000_000, onPlayer = true), SyncStatus.Trouble,
     SyncStatus.Ask(12, 13_240_000_000, 11, 12_100_000_000), SyncStatus.Copying(12, 17, 1_100_000_000, 13_240_000_000, toPlayer = true),
 ) + SyncWait.entries.map { SyncStatus.Waiting(it) }
 
@@ -68,7 +75,7 @@ class PhoneVideosScreenTest {
     }
 
     @Test fun aTapPlaysAndRemovingAsksFirst() = runComposeUiTest {
-        show({ SyncStatus.Same }, listOf(phoneVideo("a.mp4"), phoneVideo("old.mkv", "Old", playable = false)))
+        show({ SyncStatus.Same() }, listOf(phoneVideo("a.mp4"), phoneVideo("old.mkv", "Old", playable = false)))
         onNodeWithTag("phone_video_a.mp4").performClick()
         onNodeWithTag("phone_video_old.mkv").assertIsNotEnabled()
         onNodeWithText("Old").assertExists()
@@ -108,7 +115,7 @@ class PhoneVideosScreenTest {
         }
         setContent {
             Box(Modifier.size(320.dp, 568.dp)) {
-                PhoneVideosScreen(emptyList(), SyncStatus.Same, Thumbs({ null }), {}, {}, {}, {}, {}, adder = adder)
+                PhoneVideosScreen(emptyList(), SyncStatus.Same(), Thumbs({ null }), {}, {}, {}, {}, {}, adder = adder)
             }
         }
         onNodeWithTag("add_line").assertDoesNotExist()
@@ -121,6 +128,38 @@ class PhoneVideosScreenTest {
         adder.status.value = AddStatus.Failed(1)
         onNodeWithTag("add_line").assertTextEquals("1 video could not be added.")
         onNodeWithTag("add_files").assertIsEnabled()
+    }
+
+    @Test fun aTapChoosesOneVideoAndTheFolderKeyAll() = runComposeUiTest {
+        var videos by mutableStateOf(listOf(playerVideo("a.mp4", "Films"), playerVideo("b.mp4", "Films", skipped = true), playerVideo("c.mp4")))
+        setContent {
+            Box(Modifier.size(390.dp, 844.dp)) {
+                PhoneVideosScreen(emptyList(), SyncStatus.Same(), Thumbs({ null }), {}, {}, {}, {}, {}, playerOnly = videos, onSkip = { marks, skip -> events += "$marks $skip" })
+            }
+        }
+        onNodeWithTag("player_video_a.mp4").assertIsSelected().performClick()
+        onNodeWithTag("player_video_b.mp4").assertIsNotSelected().performClick()
+        onNodeWithTag("skip_folder_").assertDoesNotExist() // a single video outside any folder needs no key for all
+        onNodeWithTag("skip_folder_Films").performClick()
+        videos = videos.map { it.copy(skipped = true) }
+        waitForIdle()
+        onNodeWithTag("skip_folder_Films").performClick()
+        assertEquals(listOf("[a.mp4] true", "[b.mp4] false", "[a.mp4, b.mp4] true", "[a.mp4, b.mp4] false"), events)
+    }
+
+    @Test fun theEmptyBoxShowsOnItsRowInBothThemes() = runComposeUiTest {
+        for (dark in listOf(false, true)) {
+            setContent {
+                BackseatTheme(dark) {
+                    Box(Modifier.size(390.dp, 844.dp)) {
+                        PhoneVideosScreen(emptyList(), SyncStatus.Same(1), Thumbs({ null }), {}, {}, {}, {}, {}, playerOnly = listOf(playerVideo("a.mp4", skipped = true)))
+                    }
+                }
+            }
+            val c = backseatColors(dark)
+            assertTrue(c.segOff != c.key)
+            assertTrue(onNodeWithTag("wanted_a.mp4", useUnmergedTree = true).captureToImage().has(c.segOff), "dark=$dark")
+        }
     }
 
     @Test fun everyStatusFitsTheNarrowestPhone() = runComposeUiTest {
@@ -195,7 +234,7 @@ class PhoneVideosScreenTest {
         waitUntil(timeoutMillis = 5_000) { rig.sync.status.value is SyncStatus.Ask }
         waitForIdle()
         onNodeWithTag("sync_on").performClick()
-        waitUntil(timeoutMillis = 5_000) { rig.sync.status.value == SyncStatus.Same }
+        waitUntil(timeoutMillis = 5_000) { rig.sync.status.value == SyncStatus.Same() }
         waitForIdle()
         onNodeWithTag("phone_video_red.mp4").performClick()
         assertEquals(listOf("/docs/Movies/Cars/red.mp4"), rig.played)
@@ -210,8 +249,36 @@ class PhoneVideosScreenTest {
         waitUntil(timeoutMillis = 5_000) { rig.sync.status.value == SyncStatus.Waiting(SyncWait.Busy) }
         assertEquals(0, rig.connector.fileOpens)
         rig.connector.links.last().push(PlayerState(filesAvailable = true, playing = false))
-        waitUntil(timeoutMillis = 5_000) { rig.sync.status.value == SyncStatus.Same }
+        waitUntil(timeoutMillis = 5_000) { rig.sync.status.value == SyncStatus.Same() }
         rig.end()
+    }
+
+    @Test fun theSwitchShowsWhenThePlayerComesWhileTheListIsOpen() = runComposeUiTest {
+        val rig = Rig(wanted = false)
+        repeat(12) { rig.fixture.put("own $it.mp4", film(it)) }
+        show(rig)
+        rig.vm.start()
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("place_phone").assertDoesNotExist()
+        connect(rig)
+        waitForIdle()
+        onNodeWithTag("place_phone").assertIsDisplayed()
+        onNodeWithTag("sync_card").assertIsDisplayed()
+        rig.end()
+    }
+
+    @Test fun aPictureMissedOnceIsAskedForAgain() = runComposeUiTest {
+        var asked = 0
+        val thumbs = Thumbs({ if (++asked == 1) null else jpegBytes() })
+        setContent {
+            Box(Modifier.size(390.dp, 844.dp)) {
+                PhoneVideosScreen(emptyList(), SyncStatus.Same(1), thumbs, {}, {}, {}, {}, {}, playerOnly = listOf(playerVideo("a.mp4")))
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { asked == 1 }
+        mainClock.advanceTimeBy(2_100)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("thumb_image_id-a.mp4", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(2, asked)
     }
 
     @Test fun losingThePlayerKeepsThisPhonesListOpen() = runComposeUiTest {

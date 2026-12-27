@@ -42,6 +42,7 @@ import app.backseat.remote.videos.PhoneVideo
 import app.backseat.remote.videos.SyncStatus
 import app.backseat.remote.videos.SyncWait
 import app.backseat.remote.videos.PhoneVideos
+import app.backseat.remote.videos.PlayerVideo
 import kotlinx.coroutines.flow.StateFlow
 
 /** Plays a video of this phone, full screen, with the system's own player. */
@@ -96,6 +97,11 @@ internal fun PhoneVideosScreen(
     onCopyNow: () -> Unit,
     onBackButton: () -> Unit,
     adder: VideoAdder? = null,
+    /** The player's videos that are not here, to choose which of them are copied. */
+    playerOnly: List<PlayerVideo> = emptyList(),
+    /** The pictures of [playerOnly], by the player's own ids. */
+    playerThumbs: Thumbs = thumbs,
+    onSkip: (marks: List<String>, skip: Boolean) -> Unit = { _, _ -> },
     /** The switch to the player's videos, while there is a player to switch to. */
     places: (@Composable () -> Unit)? = null,
 ) {
@@ -107,8 +113,9 @@ internal fun PhoneVideosScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         VideosHeader(onBackButton)
+        // Outside the list: it comes and goes with the connection, and put in above a list being looked at it would be scrolled out of sight.
+        places?.invoke()
         LazyColumn(Modifier.fillMaxSize().testTag("phone_videos"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
-            if (places != null) item(key = "places") { places() }
             item(key = "sync") { SyncCard(status, onSync, onCopyNow) }
             if (adder != null) item(key = "add") { AddKeys(adder) }
             if (videos != null && videos.isEmpty()) {
@@ -131,6 +138,18 @@ internal fun PhoneVideosScreen(
                     } else {
                         PhoneVideoRow(video, thumbs, onPlay = { onPlay(video) }, onRemove = { removing = video.path })
                     }
+                }
+            }
+            if (playerOnly.isNotEmpty()) {
+                item(key = "player_only") {
+                    Column(Modifier.fillMaxWidth().padding(top = 16.dp).testTag("player_only"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BasicText("Only on the player", style = textStyle(20f, FontWeight.Bold))
+                        BasicText("Tap a video to choose whether it is copied to this phone.", style = textStyle(15f, FontWeight.Medium, c.muted))
+                    }
+                }
+                playerOnly.groupBy { it.folder }.forEach { (folder, inFolder) ->
+                    if (inFolder.size > 1 || folder.isNotEmpty()) item(key = "player_folder_$folder") { PlayerFolder(folder, inFolder, onSkip) }
+                    items(inFolder, key = { "player_${it.mark}" }) { video -> PlayerOnlyRow(video, playerThumbs) { onSkip(listOf(video.mark), !video.skipped) } }
                 }
             }
         }
@@ -183,6 +202,46 @@ private fun PhoneVideoRow(video: PhoneVideo, thumbs: Thumbs, onPlay: () -> Unit,
     }
 }
 
+/** A folder of the player's, with one key for all in it: it turns them all off, or on again once none is on. */
+@Composable
+private fun PlayerFolder(folder: String, videos: List<PlayerVideo>, onSkip: (List<String>, Boolean) -> Unit) {
+    val c = colors
+    val someWanted = videos.any { !it.skipped }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        BasicText(
+            folder.ifEmpty { "Movies" }, Modifier.weight(1f), style = textStyle(17f, FontWeight.SemiBold, c.muted), maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        BigButton("skip_folder_$folder", Modifier.size(width = 112.dp, height = SMALL_KEY + KEY_EDGE), radius = 16.dp, onClick = { onSkip(videos.map { it.mark }, someWanted) }) {
+            Label(if (someWanted) "Copy none" else "Copy all", it, 16f, FontWeight.SemiBold, minSize = 13f)
+        }
+    }
+}
+
+@Composable
+private fun PlayerOnlyRow(video: PlayerVideo, thumbs: Thumbs, onToggle: () -> Unit) {
+    val c = colors
+    val image = rememberThumb(thumbs, video.id)
+    val fate = if (video.skipped) "stays on the player" else "to be copied"
+    BigButton(
+        "player_video_${video.name}", Modifier.fillMaxWidth().heightIn(min = ROW_MIN_HEIGHT).semantics { selected = !video.skipped },
+        radius = 20.dp, edgeHeight = 3.dp, onClick = onToggle,
+    ) { ink ->
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Thumb(image, 100.dp, 56.dp, video.id, playable = true)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                BasicText(video.title, style = textStyle(18f, FontWeight.SemiBold, if (video.skipped) c.muted else ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                BasicText("${formatBytes(video.bytes)}, $fate", style = textStyle(15f, FontWeight.Medium, c.muted), maxLines = 2)
+            }
+            // A box to tick: filled with a tick while the video is wanted.
+            Box(
+                // The meter's "off" colour: the track is the row's own colour in dark, and the empty box would vanish.
+                Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(if (video.skipped) c.segOff else c.onBg).testTag("wanted_${video.name}"),
+                contentAlignment = Alignment.Center,
+            ) { if (!video.skipped) GlyphIcon(Glyph.Check, c.onFg, 20.dp) }
+        }
+    }
+}
+
 @Composable
 private fun RemoveRow(video: PhoneVideo, onKeep: () -> Unit, onRemove: () -> Unit) {
     val c = colors
@@ -191,7 +250,7 @@ private fun RemoveRow(video: PhoneVideo, onKeep: () -> Unit, onRemove: () -> Uni
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BasicText("Remove “${video.title}” from this phone?", style = textStyle(18f, FontWeight.SemiBold))
-        BasicText("If the player has it too, it will be copied back. To be rid of it, remove it on both.", style = textStyle(15f, FontWeight.Medium, c.muted))
+        BasicText("It will not be copied here again. If the player has it, it stays there.", style = textStyle(15f, FontWeight.Medium, c.muted))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SmallKey("remove_yes", "Remove", onClick = onRemove)
             SmallKey("remove_no", "Keep", onClick = onKeep)
@@ -225,7 +284,11 @@ internal fun syncWords(status: SyncStatus): SyncWords = when (status) {
         "Copying ${status.number} of ${status.of} ${if (status.toPlayer) "to the player" else "to this phone"}",
         "${formatBytes(status.copied)} of ${formatBytes(status.bytes)}. Keep Backseat Remote open.",
     )
-    SyncStatus.Same -> SyncWords("Both phones have the same videos")
+    is SyncStatus.Same -> when (status.skipped) {
+        0 -> SyncWords("Both phones have the same videos")
+        1 -> SyncWords("All copied, but for 1 video", "You chose to leave it on the player.")
+        else -> SyncWords("All copied, but for ${status.skipped} videos", "You chose to leave them on the player.")
+    }
     is SyncStatus.NoRoom -> SyncWords(
         if (status.onPlayer) "The player is full" else "This phone is full", "Free ${formatBytes(status.missing)} more on it to copy the next video.", warns = true,
     )
