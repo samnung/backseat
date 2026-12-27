@@ -96,6 +96,13 @@ internal const val NOT_FINISHED_HEADLINE = "Pairing did not finish."
 internal const val CODE_AGAIN_DETAIL = "Enter the code the player shows now."
 
 internal const val NOTHING_PLAYING = "Nothing playing"
+internal const val EPISODES_OVER = "Episodes over"
+
+/** What the Limit key steps through, after "no limit" and before it again. */
+private val LIMITS = listOf(1, 2, 3, 5)
+
+/** The limit after [now]: the next larger step, so a count that has run down goes on from where it is. */
+internal fun nextLimit(now: Int?): Int? = LIMITS.firstOrNull { it > (now ?: 0) }
 
 /** At this level or below, and not charging, the player's battery is shown in the warning colour. */
 internal const val BATTERY_LOW_PERCENT = 20
@@ -135,6 +142,7 @@ private val MESSAGE_GAP = 6.dp
 private val MESSAGE_ICON = 40.dp
 private val CHIP = 44.dp
 private val CHIP_PAD = 12.dp
+private val NARROW = 300.dp // "Phone muted" and "Limit" do not fit side by side on a picture less wide
 private val CHIP_ROOM = CHIP + CHIP_PAD // under a message, for the Sound chip
 private val TWO_CHIPS = CHIP * 2 + CHIP_PAD * 2 + 4.dp // a picture this high has a chip in the corner over another
 private const val VOLUME_SEGMENTS_UNKNOWN = 15
@@ -256,11 +264,13 @@ fun MainScreen(
         val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3 // landscape: the left column but its picture and key
         val fixed = V_PAD * 2 + headerHeight + titleHeight + cardExtra + GAP * 6 // portrait: all but the picture and the keys
         val mostTop = maxHeight - if (landscape) leftFixed + BUTTON_MIN_HEIGHT else fixed + BUTTON_MIN_HEIGHT * PORTRAIT_ROWS
-        val chipRoom = if (soundShown != null) CHIP_ROOM else 0.dp
+        /** The episodes left, wrapped as null also says something: no limit. Null where the player knows no limit. */
+        val episodes = player?.takeIf { it.limitsEpisodes }?.let { Episodes(it.episodesLeft) }
+        val chipRoom = if (soundShown != null || episodes != null) CHIP_ROOM else 0.dp
         // On a small phone the hint gives way to the Sound key: a phone that beeps must be easy to silence.
         val message = messageFor(ui).let { full ->
             val tooHigh = rememberMessageHeight(full, pictureWidth) + chipRoom + MESSAGE_PAD * 2 > mostTop
-            if (full != null && soundShown != null && tooHigh) Message(full.headline, null, full.glyph, full.warn) else full
+            if (full != null && chipRoom > 0.dp && tooHigh) Message(full.headline, null, full.glyph, full.warn) else full
         }
         val messageHeight = rememberMessageHeight(message, pictureWidth) + chipRoom
         val minTop = if (message != null) max(MIN_TOP_AREA, messageHeight + MESSAGE_PAD * 2) else MIN_TOP_AREA
@@ -283,7 +293,10 @@ fun MainScreen(
                 onNight = { player?.let { onCommand(Command.SetNight(!it.night)) } },
                 sound = soundShown,
                 onSound = onSound,
-                compact = soundShown != null && height < TWO_CHIPS,
+                episodes = episodes,
+                onEpisodes = { episodes?.let { onCommand(Command.SetEpisodeLimit(nextLimit(it.left))) } },
+                compact = (soundShown != null || episodes != null) && height < TWO_CHIPS,
+                narrow = pictureWidth < NARROW,
                 modifier = modifier,
             )
         }
@@ -580,11 +593,15 @@ private fun PictureArea(
     onNight: () -> Unit,
     sound: SoundStatus?,
     onSound: (Boolean) -> Unit,
+    episodes: Episodes?,
+    onEpisodes: () -> Unit,
     compact: Boolean,
+    narrow: Boolean,
     modifier: Modifier,
 ) {
     val c = colors
-    val words = !compact || night == null
+    // In a compact area all chips stand in one row: with more than two there is no room for their words.
+    val words = !compact || message != null || listOfNotNull(night, sound, episodes).size <= 1
     // Keyed by the video: a new video starts without a picture, never with the previous one's.
     // Not fetched at all under a message (over Bluetooth there is no thumbnail to fetch).
     val thumb = if (message == null && thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
@@ -597,35 +614,63 @@ private fun PictureArea(
         contentAlignment = Alignment.Center,
     ) {
         if (message != null) {
-            StatusMessage(message, messageIcon, Modifier.padding(bottom = if (sound != null) CHIP_ROOM else 0.dp))
+            StatusMessage(message, messageIcon, Modifier.padding(bottom = if (sound != null || episodes != null) CHIP_ROOM else 0.dp))
         } else {
             val video = @Composable { VideoPicture(thumb) }
             // Until the first frame has decoded, the video's thumbnail stays.
             if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
-            if (enabled) {
-                // A corner each, over the picture's black sides where there are any: the child is in the middle.
-                val corner = Modifier.padding(CHIP_PAD)
-                if (night != null) {
-                    PictureChip(
-                        "btn_night", "Night", Glyph.Eye, night, if (night) "Night picture on" else "Night picture off",
-                        onNight, corner.align(Alignment.TopStart), words = words,
-                    )
-                }
-                PictureChip(
-                    "btn_camera", "Camera", Glyph.Camera, cameraOn, if (cameraOn) "Camera on" else "Camera off",
-                    onTap, corner.align(Alignment.TopEnd), words = words,
-                )
-            }
         }
-        if (sound != null) {
-            val place = when {
-                !compact || message != null -> Alignment.BottomStart
-                night == null -> Alignment.TopStart
-                else -> Alignment.TopCenter
+        // A Sound key that warns keeps its words, which are long: on a narrow picture the Limit key makes room.
+        val limitWords = words && !(narrow && (sound == SoundStatus.Muted || sound == SoundStatus.Lost))
+        val chips = PictureChips(
+            night = night?.takeIf { enabled && message == null }?.let {
+                { modifier: Modifier -> PictureChip("btn_night", "Night", Glyph.Eye, it, if (it) "Night picture on" else "Night picture off", onNight, modifier, words) }
+            },
+            camera = if (!enabled || message != null) null else {
+                { modifier: Modifier -> PictureChip("btn_camera", "Camera", Glyph.Camera, cameraOn, if (cameraOn) "Camera on" else "Camera off", onTap, modifier, words) }
+            },
+            sound = sound?.let { { modifier: Modifier -> SoundChip(it, onSound, words, modifier) } },
+            episodes = episodes?.let { { modifier: Modifier -> EpisodesChip(it.left, onEpisodes, limitWords, modifier) } },
+        )
+        if (compact && message == null) {
+            // One row along the top.
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(CHIP_PAD), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (chip in listOfNotNull(chips.night, chips.sound, chips.episodes, chips.camera)) chip(Modifier)
             }
-            SoundChip(sound, onSound, words, Modifier.padding(CHIP_PAD).align(place))
+        } else {
+            // A corner each, over the picture's black sides where there are any: the child is in the middle.
+            val corner = Modifier.padding(CHIP_PAD)
+            chips.night?.invoke(corner.align(Alignment.TopStart))
+            chips.camera?.invoke(corner.align(Alignment.TopEnd))
+            chips.sound?.invoke(corner.align(Alignment.BottomStart))
+            chips.episodes?.invoke(corner.align(Alignment.BottomEnd))
         }
     }
+}
+
+/** The keys on the picture, each null where it is not there. */
+private class PictureChips(
+    val night: (@Composable (Modifier) -> Unit)?,
+    val camera: (@Composable (Modifier) -> Unit)?,
+    val sound: (@Composable (Modifier) -> Unit)?,
+    val episodes: (@Composable (Modifier) -> Unit)?,
+)
+
+/** How many episodes may still play; [left] is null without a limit. */
+private class Episodes(val left: Int?)
+
+/** Without words the count stays: a limit nobody sees would be a surprise. */
+@Composable
+private fun EpisodesChip(left: Int?, onClick: () -> Unit, words: Boolean, modifier: Modifier) {
+    PictureChip(
+        "btn_episodes", if (left == null) "Limit" else if (words) "$left left" else "$left", Glyph.Hourglass, on = left != null,
+        description = when (left) {
+            null -> "No episode limit"
+            1 -> "Stops after this episode"
+            else -> "Stops after $left episodes"
+        },
+        onClick, modifier, words = words || left != null,
+    )
 }
 
 /** The thumbnail filling the area (centred, the overflow cut off, as the mock-ups); without one, the logo mark, faint. */
@@ -736,7 +781,7 @@ private fun TitleBlock(player: PlayerState?, height: Dp) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BasicText(
-                title ?: NOTHING_PLAYING,
+                title ?: if (player?.episodesOver == true) EPISODES_OVER else NOTHING_PLAYING,
                 Modifier.weight(1f).alignByBaseline().testTag("video_title"),
                 style = textStyle(21f, FontWeight.Bold, if (title != null) c.ink else c.muted),
                 maxLines = 1,

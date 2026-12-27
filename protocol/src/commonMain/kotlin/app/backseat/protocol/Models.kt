@@ -55,4 +55,10 @@ data class PlayerState(
     val filesAvailable: Boolean = false,
     /** Whether it also takes videos in there. */
     val takesFiles: Boolean = false,
+    /** Whether the player knows [Command.SetEpisodeLimit]. */
+    val limitsEpisodes: Boolean = false,
+    /** How many episodes may still play, the current one included; null without a limit. */
+    val episodesLeft: Int? = null,
+    /** The last episode is over: the player shows its note, locked, until a parent goes on. */
+    val episodesOver: Boolean = false,
 )

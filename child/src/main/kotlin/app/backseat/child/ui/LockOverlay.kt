@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,7 +48,8 @@ import kotlinx.coroutines.delay
  * reached when a zip tie lies over the physical corner.
  */
 @Composable
-fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean, showsTouches: Boolean = true) {
+fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolean, showsTouches: Boolean = true, onTouch: () -> Unit = {}) {
+    val currentOnTouch by rememberUpdatedState(onTouch)
     var padOpen by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
     var iconShown by remember { mutableStateOf(false) }
@@ -88,7 +90,10 @@ fun LockOverlay(attempts: PinAttempts, unlockWithPin: suspend (String) -> Boolea
                                 }
                                 continue
                             }
-                            if (showsTouches && event.changes.any { it.changedToDown() }) touches++
+                            if (event.changes.any { it.changedToDown() }) {
+                                if (showsTouches) touches++
+                                currentOnTouch()
+                            }
                             val pressed = event.changes.filter { it.pressed }.map { Point(it.position.x, it.position.y) }
                             event.changes.forEach { it.consume() }
                             hold.onPointers(pressed, SystemClock.uptimeMillis())

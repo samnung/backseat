@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<!-- Czech has only what the child is shown (values-cs); the rest falls back to English. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name">Backseat</string>
     <string name="notification_channel">Playback</string>
     <string name="empty_library">No videos yet. Copy videos into the Movies folder.</string>
@@ -15,6 +16,8 @@
     <string name="volume">Volume</string>
     <string name="brightness">Brightness</string>
     <string name="locked">Locked</string>
+    <string name="episodes_over">That\'s the end.</string>
+    <string name="episodes_over_ask">Ask your parents.</string>
     <string name="pin_backspace">Delete</string>
     <string name="pin_cancel">Cancel</string>
     <string name="pin_current">Enter the current PIN</string>

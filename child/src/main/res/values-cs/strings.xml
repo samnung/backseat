@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what the child is shown; the parents' screens are in English so far. -->
+<resources>
+    <string name="episodes_over">To je konec.</string>
+    <string name="episodes_over_ask">Zeptej se rodičů.</string>
+</resources>

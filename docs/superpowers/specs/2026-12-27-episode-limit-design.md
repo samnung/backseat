@@ -1,6 +1,6 @@
 # Stop after so many episodes: design
 
-Issue #42. **Draft, waiting for the owner's approval.** Builds on the branch `video-sync-both` (#40).
+Issue #42. Approved by the owner on 2026-12-27. Builds on the branch `video-sync-both` (#40).
 
 ## Why
 
@@ -13,7 +13,7 @@ simply start another video. A parent wants to say "two more" once and have it ho
 - The player shows a note in the phone's language, and locks.
 - The number is set on the remote, each time it is wanted.
 
-Everything else is a proposal.
+Everything else was proposed with the design and approved with it.
 
 ## Approaches to setting the number
 

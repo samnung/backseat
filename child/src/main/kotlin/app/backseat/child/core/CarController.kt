@@ -46,6 +46,11 @@ import kotlinx.coroutines.launch
  * asks. The screen going off pauses too, and coming back on plays again if the phone is locked. The camera is turned on
  * and off only here; [cameraWatchers] turns it off through the queue when nobody has watched for a while.
  *
+ * A parent can limit the episodes. Every one that starts uses one up, by itself or by a child's tap, but not
+ * one started from a remote. After the last one a note covers the screen and the phone is locked
+ * ([PlayerState.episodesOver]) until a remote goes on or the PIN is entered. Like Sleep, only with a PIN;
+ * the count is not kept over a restart, the lock is.
+ *
  * The battery's level and charging come from [battery] through the same queue, and only go into the state.
  */
 class CarController(
@@ -76,6 +81,7 @@ class CarController(
             volumeMax = device.volumeMax,
             filesAvailable = filesAvailable,
             takesFiles = takesFiles,
+            limitsEpisodes = true,
             brightness = store.brightness.coerceIn(0, BRIGHTNESS_MAX),
             locked = startsLocked(),
             night = store.night,
@@ -142,6 +148,11 @@ class CarController(
     private var screenOn = true
     /** The screen going off paused the loaded video, and no command has played, paused or left it since. */
     private var pausedByScreen = false
+    /** With a limit: the episode that counts now, also after it was left for the library; null when the next to start does. */
+    private var counted: String? = null
+    /** While the note is up: what Play goes on with, and the lock to go back to. */
+    private var upNext: String? = null
+    private var lockedBeforeNote = false
     /** While sleeping: what to restore when Sleep ends. Null while awake. */
     private var beforeSleep: BeforeSleep? = null
     /** Somebody is looking at the camera picture, or was a moment ago. */
@@ -255,7 +266,7 @@ class CarController(
 
     private fun process(input: Input) {
         when (input) {
-            is Input.Cmd -> if (accepts(input.command, input.from)) applyCommand(input.command)
+            is Input.Cmd -> if (accepts(input.command, input.from)) applyCommand(input.command, input.from)
             is Input.Engine -> onEngineEvent(input.event)
             is Input.VolumeChanged -> onOutsideVolume(input.volume)
             is Input.BatteryChanged -> update { copy(batteryPercent = input.status.percent, charging = input.status.charging) }
@@ -296,22 +307,25 @@ class CarController(
         }
     }
 
-    private fun applyCommand(command: Command) {
+    private fun applyCommand(command: Command, from: Source) {
         // Leaving Sleep by a remote command lights the screen, whatever the command does next: it may
         // have timed out meanwhile. One request per command, also for those that ask anyway.
         val leaving = beforeSleep != null && leavesSleep(command)
         if (leaving) leaveSleep()
-        if (leaving || asksForTheScreen(command)) wake()
+        val goingOn = _state.value.episodesOver && endsTheNote(command)
+        if (leaving || goingOn || asksForTheScreen(command)) wake()
+        if (goingOn) return goOnAfterTheNote(command)
+        val byParent = from == Source.Remote
         when (command) {
-            Command.Play -> play()
-            Command.TogglePlay -> if (loaded != null && playRequested) pause() else play()
+            Command.Play -> play(byParent)
+            Command.TogglePlay -> if (loaded != null && playRequested) pause() else play(byParent)
             Command.Pause -> pause()
             Command.Stop -> stop()
-            Command.Next -> next()
-            Command.Previous -> previous()
+            Command.Next -> next(byParent)
+            Command.Previous -> previous(byParent)
             is Command.SeekTo -> seekTo(command.positionMs)
             is Command.SeekBy -> if (loaded != null) seekTo(engine.positionMs + command.deltaMs)
-            is Command.PlayVideo -> switchTo(command.videoId)
+            is Command.PlayVideo -> switchTo(command.videoId, byParent)
             is Command.VolumeStep -> {
                 val volume = (device.volume + command.delta).coerceIn(0, device.volumeMax)
                 device.setVolume(volume)
@@ -330,6 +344,7 @@ class CarController(
             is Command.SetSleep -> if (command.sleeping) sleep() else leaveSleep()
             is Command.SetCamera -> setCamera(command.on)
             is Command.SetNight -> setNight(command.on)
+            is Command.SetEpisodeLimit -> if (byParent) setEpisodeLimit(command.episodes)
         }
     }
 
@@ -370,6 +385,7 @@ class CarController(
         PinRequest.Unlock -> pinMatches(store.pin, pin).also {
             if (it) {
                 leaveSleep()
+                leaveTheNote(locked = false)
                 setLocked(false)
             }
         }
@@ -391,8 +407,83 @@ class CarController(
             pausedByScreen = true
         } else if (pausedByScreen) {
             pausedByScreen = false
-            if (_state.value.locked) play()
+            if (_state.value.locked) play(byParent = false)
         }
+    }
+
+    // --- Episodes ---
+
+    /** Counts from here: the episode that is loaded is the first of them. */
+    private fun setEpisodeLimit(episodes: Int?) {
+        if (episodes != null && (episodes < 1 || store.pin == null)) return // nothing could end the note on the phone
+        counted = loaded
+        update { copy(episodesLeft = episodes) }
+    }
+
+    /**
+     * Whether [id] may start, using up an episode if it is another one than the one that counts now. What
+     * a parent starts takes that one's place and uses nothing. When there is none left, this is the end.
+     */
+    private fun mayStart(id: String, byParent: Boolean): Boolean {
+        val left = _state.value.episodesLeft ?: return true
+        if (!byParent && counted != null && counted != id) {
+            if (left <= 1) {
+                savePosition()
+                endEpisodes(upNext = id)
+                return false
+            }
+            update { copy(episodesLeft = left - 1) }
+        }
+        counted = id
+        return true
+    }
+
+    /** The episode [id] played to its end. True when it was the last one, and the note is up. */
+    private fun episodeEnded(id: String): Boolean {
+        val left = _state.value.episodesLeft ?: return false
+        if (left <= 1) {
+            endEpisodes(upNext = neighbour(id, step = 1))
+            return true
+        }
+        counted = null
+        update { copy(episodesLeft = left - 1) }
+        return false
+    }
+
+    /** The note, and the lock with it: published together, so no tap gets in between. [upNext] is what Play goes on with. */
+    private fun endEpisodes(upNext: String?) {
+        lockedBeforeNote = beforeSleep?.locked ?: _state.value.locked
+        this.upNext = upNext
+        counted = null
+        store.locked = true
+        beforeSleep = beforeSleep?.copy(locked = true)
+        update { copy(episodesOver = true, episodesLeft = null, locked = true) }
+        stopOnLibrary()
+    }
+
+    /** Takes the note away, if it is up; the lock is then as before it, or as [locked] says. */
+    private fun leaveTheNote(locked: Boolean = lockedBeforeNote) {
+        if (!_state.value.episodesOver) return
+        update { copy(episodesOver = false) }
+        setLocked(locked)
+    }
+
+    private fun endsTheNote(command: Command): Boolean = when (command) {
+        Command.Play, Command.TogglePlay, Command.Next, Command.Previous, Command.Stop -> true
+        is Command.PlayVideo -> isPlayable(command.videoId)
+        is Command.SetLock -> !command.locked
+        else -> false
+    }
+
+    /** A parent's command while the note is up (nobody else gets here: the phone is locked). */
+    private fun goOnAfterTheNote(command: Command) {
+        leaveTheNote(locked = if (command is Command.SetLock) false else lockedBeforeNote)
+        when (command) {
+            Command.Play, Command.TogglePlay, Command.Next -> upNext ?: store.lastVideoId
+            Command.Previous -> store.lastVideoId
+            is Command.PlayVideo -> command.videoId
+            else -> null
+        }?.let { switchTo(it, byParent = true) }
     }
 
     // --- Sleep ---
@@ -496,7 +587,7 @@ class CarController(
             is EngineEvent.Ended -> {
                 val finished = loadedFrom(event.uri) ?: return
                 store.setPosition(finished, 0)
-                advance(saveCurrent = false)
+                if (!episodeEnded(finished)) advance(saveCurrent = false, byParent = false)
             }
             is EngineEvent.Started -> if (loadedFrom(event.uri) != null) advancedAfterError = false
             is EngineEvent.Error -> {
@@ -504,12 +595,14 @@ class CarController(
                 if (advancedAfterError) {
                     // Two in a row with nothing played between: probably not the files. Stop here
                     // rather than grey out the rest of the section one by one.
+                    counted = null
                     stopOnLibrary()
                     return
                 }
                 unplayable = unplayable + broken
                 update { copy(libraryRevision = libraryRevision + 1) }
-                advance(saveCurrent = false)
+                counted = null // it used nothing up: the next one takes its place
+                advance(saveCurrent = false, byParent = false)
                 advancedAfterError = loaded != null
             }
         }
@@ -538,9 +631,9 @@ class CarController(
     /** The loaded video's id if it was loaded from [uri]; null for an event about a video already replaced. */
     private fun loadedFrom(uri: String): String? = loaded?.takeIf { uri == loadedUri }
 
-    private fun play() {
+    private fun play(byParent: Boolean) {
         if (loaded == null) {
-            store.lastVideoId?.let(::switchTo)
+            store.lastVideoId?.let { switchTo(it, byParent) }
             return
         }
         pausedByScreen = false
@@ -571,28 +664,28 @@ class CarController(
         update { copy(positionMs = target, durationMs = currentDuration()) }
     }
 
-    private fun previous() {
+    private fun previous(byParent: Boolean) {
         val current = loaded ?: return
         val previous = neighbour(current, step = -1)
-        if (engine.positionMs > RESTART_THRESHOLD_MS || previous == null) seekTo(0) else switchTo(previous)
+        if (engine.positionMs > RESTART_THRESHOLD_MS || previous == null) seekTo(0) else switchTo(previous, byParent)
     }
 
-    private fun next() = advance(saveCurrent = true)
+    private fun next(byParent: Boolean) = advance(saveCurrent = true, byParent)
 
     /**
      * Moves on to the next playable video in the section, or stops on the library. While sleeping
      * (only an engine event gets here then) the next video is loaded but not played.
      */
-    private fun advance(saveCurrent: Boolean) {
+    private fun advance(saveCurrent: Boolean, byParent: Boolean) {
         val current = loaded ?: return
         if (saveCurrent) savePosition()
         val next = neighbour(current, step = 1)
-        if (next != null) load(next, play = beforeSleep == null) else stopOnLibrary()
+        if (next == null) stopOnLibrary() else if (mayStart(next, byParent)) load(next, play = beforeSleep == null)
     }
 
     /** Saves the current video's position and plays [id], if it can be played. */
-    private fun switchTo(id: String) {
-        if (!isPlayable(id)) return
+    private fun switchTo(id: String, byParent: Boolean) {
+        if (!isPlayable(id) || !mayStart(id, byParent)) return
         savePosition()
         load(id)
     }

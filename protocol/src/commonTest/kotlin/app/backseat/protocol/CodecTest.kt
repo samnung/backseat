@@ -12,6 +12,7 @@ class CodecTest {
             Command.SeekTo(12_000), Command.SeekBy(-SEEK_STEP_MS), Command.PlayVideo("abc"),
             Command.VolumeStep(1), Command.BrightnessStep(-1),
             Command.SetLock(true), Command.SetSleep(true), Command.SetCamera(false), Command.SetNight(true),
+            Command.SetEpisodeLimit(2), Command.SetEpisodeLimit(null),
         ).forEach { assertEquals(Request.Cmd(it), Codec.decodeRequest(Codec.encode(Request.Cmd(it)))) }
     }
 

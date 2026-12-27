@@ -40,7 +40,7 @@ class CoverTest {
         doneOnce: Boolean = false,
         setupAgain: Boolean = false,
         settingsOpen: Boolean = false,
-    ) = coverOf(sleeping, locked, setup, doneOnce, setupAgain, settingsOpen)
+    ) = coverOf(sleeping, episodesOver = false, locked, setup, doneOnce, setupAgain, settingsOpen)
 
     @Test fun nothingCoversAFinishedSetup() {
         assertEquals(Cover.None, cover(setup = done))
@@ -94,7 +94,7 @@ class CoverTest {
             listOf(true, false).forEach { doneOnce ->
                 listOf(true, false).forEach { again ->
                     listOf(true, false).forEach { settings ->
-                        assertEquals(Cover.Lock, coverOf(false, locked = true, setup, doneOnce, again, settings))
+                        assertEquals(Cover.Lock, coverOf(false, episodesOver = false, locked = true, setup, doneOnce, again, settings))
                     }
                 }
             }
@@ -107,7 +107,7 @@ class CoverTest {
                 listOf(true, false).forEach { again ->
                     listOf(true, false).forEach { settings ->
                         listOf(true, false).forEach { locked ->
-                            assertEquals(Cover.Sleep, coverOf(sleeping = true, locked, setup, doneOnce, again, settings))
+                            assertEquals(Cover.Sleep, coverOf(sleeping = true, episodesOver = locked, locked, setup, doneOnce, again, settings))
                         }
                     }
                 }
@@ -122,5 +122,12 @@ class CoverTest {
             assertFalse(it.name, screensGetBack(it, entryPadOpen = false))
             assertFalse(it.name, screensGetBack(it, entryPadOpen = true))
         }
+    }
+
+    @Test fun theNoteAfterTheLastEpisodeCoversAllButSleep() {
+        for (settings in listOf(false, true)) for (again in listOf(false, true)) {
+            assertEquals(Cover.EpisodesOver, coverOf(sleeping = false, episodesOver = true, locked = true, null, true, again, settings))
+        }
+        assertFalse(screensGetBack(Cover.EpisodesOver, entryPadOpen = false))
     }
 }
