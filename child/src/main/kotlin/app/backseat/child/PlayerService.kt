@@ -7,7 +7,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
@@ -20,6 +23,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -148,6 +152,17 @@ class PlayerService : Service() {
         override fun onChange(selfChange: Boolean) = rescan()
     }
 
+    /** The screen turning on and off, by whatever cause; both listeners live on the main thread. */
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> screenChanged(on = true)
+                Intent.ACTION_SCREEN_OFF -> screenChanged(on = false)
+            }
+        }
+    }
+    private var screenReceiverRegistered = false
+
     override fun onCreate() {
         super.onCreate()
         startInForeground()
@@ -172,6 +187,7 @@ class PlayerService : Service() {
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
         lockGuard = LockGuard(this, scope, locked)
+        watchScreen()
         scope.launch { controller.wakeRequests.collect { wakeScreen() } }
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
         scope.launch {
@@ -208,7 +224,7 @@ class PlayerService : Service() {
         }
         if (::engine.isInitialized) engine.release() // onCreate may have failed before creating it
         if (::thumbnails.isInitialized) thumbnails.close()
-        if (::lockGuard.isInitialized) lockGuard.close()
+        if (screenReceiverRegistered) unregisterReceiver(screen)
         wifiLock?.release()
         wakeLock?.release()
         super.onDestroy()
@@ -290,6 +306,22 @@ class PlayerService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "cannot bring the app up", e)
         }
+    }
+
+    private fun watchScreen() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        // System broadcasts reach a not-exported receiver; it runs on the main thread.
+        ContextCompat.registerReceiver(this, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
+        controller.onScreenChanged(getSystemService(PowerManager::class.java).isInteractive)
+    }
+
+    private fun screenChanged(on: Boolean) {
+        lockGuard.screenChanged(on)
+        controller.onScreenChanged(on)
     }
 
     /** Rescans after changes settle; a burst of MediaStore changes (a folder being copied) gives one scan. */
