@@ -40,7 +40,7 @@
     <string name="setup_microphone_why">Díky němu uslyšíte dítě v ovladači. Zvolte „Při používání aplikace“</string>
     <string name="setup_overlay">Zobrazení přes ostatní aplikace</string>
     <string name="setup_overlay_why">Vrátí aplikaci zpátky, když z ní dítě odejde</string>
-    <string name="setup_home">Domovská aplikace</string>
+    <string name="setup_home">Vstupní aplikace</string>
     <string name="setup_home_why">Spustí tuto aplikaci po zapnutí telefonu</string>
     <string name="setup_battery">Baterie</string>
     <string name="setup_battery_why">Udrží spojení s ovladačem i při zhasnuté obrazovce</string>
@@ -67,6 +67,6 @@
     <string name="remotes_remove">Odebrat</string>
     <string name="settings_remotes_forget">Zapomenout všechny ovladače</string>
     <string name="settings_run_setup">Znovu spustit nastavení aplikace</string>
-    <string name="settings_change_home">Změnit domovskou aplikaci</string>
+    <string name="settings_change_home">Změnit vstupní aplikaci</string>
     <string name="settings_android">Otevřít nastavení Androidu</string>
 </resources>

@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import app.backseat.child.R
 import app.backseat.child.setup.SetupChecks
@@ -223,8 +222,7 @@ private fun SetupRow(title: String, purpose: String, done: Boolean, button: Stri
                 purpose,
                 color = Color.White.copy(alpha = 0.7f),
                 fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                lineHeight = 20.sp,
             )
         }
         if (done) Tick(stringResource(R.string.setup_done)) else BigButton(button, onClick = onClick)

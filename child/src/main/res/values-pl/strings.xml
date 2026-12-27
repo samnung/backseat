@@ -40,7 +40,7 @@
     <string name="setup_microphone_why">Pilot pozwala słyszeć dziecko. Wybierz „Podczas używania aplikacji”</string>
     <string name="setup_overlay">Wyświetlanie nad innymi aplikacjami</string>
     <string name="setup_overlay_why">Przywraca aplikację, gdy dziecko z niej wyjdzie</string>
-    <string name="setup_home">Aplikacja główna</string>
+    <string name="setup_home">Aplikacja ekranu głównego</string>
     <string name="setup_home_why">Uruchamia tę aplikację po włączeniu telefonu</string>
     <string name="setup_battery">Bateria</string>
     <string name="setup_battery_why">Utrzymuje połączenie z pilotem przy wyłączonym ekranie</string>
@@ -67,6 +67,6 @@
     <string name="remotes_remove">Usuń</string>
     <string name="settings_remotes_forget">Zapomnij wszystkie piloty</string>
     <string name="settings_run_setup">Uruchom konfigurację ponownie</string>
-    <string name="settings_change_home">Zmień aplikację główną</string>
+    <string name="settings_change_home">Zmień aplikację ekranu głównego</string>
     <string name="settings_android">Otwórz ustawienia Androida</string>
 </resources>

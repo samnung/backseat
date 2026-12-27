@@ -38,9 +38,9 @@
     <string name="setup_camera_why">La télécommande peut voir l’enfant. Choisissez « Lorsque vous utilisez l’appli »</string>
     <string name="setup_microphone">Micro</string>
     <string name="setup_microphone_why">La télécommande peut entendre l’enfant. Choisissez « Lorsque vous utilisez l’appli »</string>
-    <string name="setup_overlay">Superposition aux autres applis</string>
+    <string name="setup_overlay">Superposition sur d’autres applis</string>
     <string name="setup_overlay_why">Ramène l’application si l’enfant la quitte</string>
-    <string name="setup_home">Appli d’accueil</string>
+    <string name="setup_home">Application d’accueil</string>
     <string name="setup_home_why">Lance cette application au démarrage du téléphone</string>
     <string name="setup_battery">Batterie</string>
     <string name="setup_battery_why">Garde la télécommande connectée quand l’écran est éteint</string>
@@ -67,6 +67,6 @@
     <string name="remotes_remove">Retirer</string>
     <string name="settings_remotes_forget">Oublier toutes les télécommandes</string>
     <string name="settings_run_setup">Relancer la configuration</string>
-    <string name="settings_change_home">Changer l’appli d’accueil</string>
+    <string name="settings_change_home">Changer l’application d’accueil</string>
     <string name="settings_android">Ouvrir les réglages Android</string>
 </resources>
