@@ -34,13 +34,15 @@ fun RemoteApp(
     dark: Boolean = isSystemInDarkTheme(),
     /** Plays the videos of `vm.videoSync`; needed wherever the view model has one. */
     videoPlayer: VideoPlayer = VideoPlayer {},
+    /** Picks videos for `vm.videoSync`; without it none can be added here. */
+    videoAdder: VideoAdder? = null,
     systemBack: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
 ) {
-    BackseatTheme(dark) { Screens(vm, haptics, videoPlayer, systemBack) }
+    BackseatTheme(dark) { Screens(vm, haptics, videoPlayer, videoAdder, systemBack) }
 }
 
 @Composable
-private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPlayer, systemBack: @Composable (Boolean, () -> Unit) -> Unit) {
+private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPlayer, videoAdder: VideoAdder?, systemBack: @Composable (Boolean, () -> Unit) -> Unit) {
     val ui by vm.ui.collectAsState()
     val cameraFrame by vm.cameraFrame.collectAsState()
     val sound by vm.sound.collectAsState()
@@ -76,7 +78,7 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPla
     })
 
     if (showsVideos && sync != null && onPhone) {
-        PhoneVideos(sync, haptics, videoPlayer, places, onBack = { haptics.tick(); onVideos = false })
+        PhoneVideos(sync, haptics, videoPlayer, videoAdder, places, onBack = { haptics.tick(); onVideos = false })
     } else if (showsVideos) {
         VideosScreen(
             ui = ui,
@@ -103,7 +105,7 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPla
 }
 
 @Composable
-private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, places: (@Composable () -> Unit)?, onBack: () -> Unit) {
+private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, adder: VideoAdder?, places: (@Composable () -> Unit)?, onBack: () -> Unit) {
     val videos by sync.phone.videos.collectAsState()
     val status by sync.status.collectAsState()
     val scope = rememberCoroutineScope()
@@ -120,6 +122,7 @@ private fun PhoneVideos(sync: VideoSync, haptics: Haptics, player: VideoPlayer, 
         onCopyNow = { haptics.tick(); sync.copyNow() },
         onBackButton = onBack,
         places = places,
+        adder = adder,
     )
 }
 

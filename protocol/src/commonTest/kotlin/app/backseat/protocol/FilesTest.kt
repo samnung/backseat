@@ -17,6 +17,15 @@ class FilesTest {
         for (request in listOf(FileRequest.List, FileRequest.Piece("ab", 7), FileRequest.Sum("ab"))) {
             assertEquals(request, FileCodec.decodeRequest(FileCodec.encode(request)))
         }
+        val begin = FileRequest.Begin("cd", "Cars", "Red car.mp4", 12)
+        assertEquals("""{"type":"Begin","mark":"cd","folder":"Cars","name":"Red car.mp4","bytes":12}""", FileCodec.encode(begin).decodeToString())
+        assertEquals(begin, FileCodec.decodeRequest(FileCodec.encode(begin)))
+        assertEquals(FileRequest.End("00ff"), FileCodec.decodeRequest(FileCodec.encode(FileRequest.End("00ff"))))
+        for (bytes in listOf(byteArrayOf(), "{}".encodeToByteArray())) {
+            val put = FileCodec.encode(FileRequest.Put(bytes))
+            assertEquals(1 + bytes.size, put.size)
+            assertContentEquals(bytes, (FileCodec.decodeRequest(put) as FileRequest.Put).bytes)
+        }
         for (bad in listOf("", "{}", """{"type":"Delete","id":"ab"}""", """{"type":"Piece","id":"ab"}""")) {
             assertNull(FileCodec.decodeRequest(bad.encodeToByteArray()), bad)
         }
@@ -27,7 +36,9 @@ class FilesTest {
         assertEquals(listing, FileCodec.decodeReply(FileCodec.encode(listing)))
         assertEquals(FileReply.Listing(emptyList()), FileCodec.decodeReply(FileCodec.encode(FileReply.Listing(emptyList()))))
         assertEquals(FileReply.Sum("00ff"), FileCodec.decodeReply(FileCodec.encode(FileReply.Sum("00ff"))))
-        assertEquals(FileReply.Gone, FileCodec.decodeReply(FileCodec.encode(FileReply.Gone)))
+        for (reply in listOf(FileReply.Gone, FileReply.Have(0), FileReply.Have(7), FileReply.Full(9), FileReply.Taken, FileReply.Kept(true), FileReply.Kept(false))) {
+            assertEquals(reply, FileCodec.decodeReply(FileCodec.encode(reply)))
+        }
         for (bytes in listOf(byteArrayOf(), byteArrayOf(1, 2, 3))) {
             assertContentEquals(bytes, (FileCodec.decodeReply(FileCodec.encode(FileReply.Piece(bytes))) as FileReply.Piece).bytes)
         }
@@ -54,6 +65,11 @@ class FilesTest {
         assertNotEquals(mark, videoMark(101, a, b))
         assertNotEquals(mark, videoMark(100, b, b))
         assertNotEquals(mark, videoMark(100, a, a))
+    }
+
+    @Test fun aTakenNameGetsTheFirstFreeNumber() {
+        val there = setOf("a.mp4", "a (2).mp4", "plain", ".x")
+        assertEquals(listOf("b.mp4", "a (3).mp4", "plain (2)", ".x (2)"), listOf("b.mp4", "a.mp4", "plain", ".x").map { freeVideoName(it) { n -> n in there } })
     }
 
     @Test fun onlyPathsBelowTheFolderAreSafe() {

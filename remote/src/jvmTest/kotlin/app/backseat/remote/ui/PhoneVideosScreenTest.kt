@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,7 +50,8 @@ internal fun phoneVideo(name: String, folder: String = "", playable: Boolean = t
 
 internal val everySyncStatus: List<SyncStatus> = listOf(
     SyncStatus.Off, SyncStatus.Looking, SyncStatus.Ask(7, 3_240_000_000), SyncStatus.Copying(2, 7, 1_100_000_000, 3_240_000_000),
-    SyncStatus.Same, SyncStatus.NoRoom(1_250_000_000), SyncStatus.Trouble,
+    SyncStatus.Same, SyncStatus.NoRoom(1_250_000_000), SyncStatus.NoRoom(1_250_000_000, onPlayer = true), SyncStatus.Trouble,
+    SyncStatus.Ask(12, 13_240_000_000, 11, 12_100_000_000), SyncStatus.Copying(12, 17, 1_100_000_000, 13_240_000_000, toPlayer = true),
 ) + SyncWait.entries.map { SyncStatus.Waiting(it) }
 
 @OptIn(ExperimentalTestApi::class)
@@ -81,7 +83,9 @@ class PhoneVideosScreenTest {
     @Test fun theCardAsksAndOffersWhatThereIsToDo() = runComposeUiTest {
         var status by mutableStateOf<SyncStatus>(SyncStatus.Ask(7, 3_240_000_000))
         show({ status })
-        onNodeWithTag("sync_line").assertTextEquals("Copy 7 videos (3.2 GB) from the player?")
+        onNodeWithTag("sync_detail").assertTextEquals("7 videos (3.2 GB) would be copied to this phone. New ones will then be copied by themselves.")
+        status = SyncStatus.Ask(0, 0, 1, 450_000_000)
+        onNodeWithTag("sync_detail").assertTextEquals("1 video (450 MB) would be copied to the player. New ones will then be copied by themselves.")
         onNodeWithTag("sync_on").performClick()
         onNodeWithTag("sync_off").performClick()
         status = SyncStatus.Off
@@ -90,10 +94,33 @@ class PhoneVideosScreenTest {
         status = SyncStatus.Waiting(SyncWait.Hotspot)
         onNodeWithTag("sync_now").performClick()
         status = SyncStatus.Copying(2, 7, 1_100_000_000, 3_240_000_000)
-        onNodeWithTag("sync_line").assertTextEquals("Copying 2 of 7")
+        onNodeWithTag("sync_line").assertTextEquals("Copying 2 of 7 to this phone")
         onNodeWithTag("sync_now").assertDoesNotExist()
         onNodeWithTag("sync_off").performClick()
         assertEquals(listOf("sync true", "sync false", "sync true", "now", "sync false"), events)
+    }
+
+    @Test fun addingOffersBothPlacesAndSaysHowItWent() = runComposeUiTest {
+        val adder = object : VideoAdder {
+            override val status = MutableStateFlow<AddStatus>(AddStatus.Idle)
+            override fun fromPhotos() { events += "photos" }
+            override fun fromFiles() { events += "files" }
+        }
+        setContent {
+            Box(Modifier.size(320.dp, 568.dp)) {
+                PhoneVideosScreen(emptyList(), SyncStatus.Same, Thumbs({ null }), {}, {}, {}, {}, {}, adder = adder)
+            }
+        }
+        onNodeWithTag("add_line").assertDoesNotExist()
+        onNodeWithTag("add_photos").performClick()
+        onNodeWithTag("add_files").performClick()
+        assertEquals(listOf("photos", "files"), events)
+        adder.status.value = AddStatus.Adding(3)
+        onNodeWithTag("add_line").assertTextEquals("Adding 3 videos…")
+        onNodeWithTag("add_photos").assertIsNotEnabled()
+        adder.status.value = AddStatus.Failed(1)
+        onNodeWithTag("add_line").assertTextEquals("1 video could not be added.")
+        onNodeWithTag("add_files").assertIsEnabled()
     }
 
     @Test fun everyStatusFitsTheNarrowestPhone() = runComposeUiTest {

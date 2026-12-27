@@ -2,7 +2,9 @@ package app.backseat.remote.videos
 
 import app.backseat.protocol.FileEntry
 import app.backseat.protocol.MARK_END_BYTES
+import app.backseat.protocol.freeVideoName
 import app.backseat.protocol.isSafeVideoPath
+import app.backseat.protocol.isVideoMark
 import app.backseat.protocol.secure.SystemCrypto
 import app.backseat.protocol.videoMark
 import kotlinx.coroutines.currentCoroutineContext
@@ -97,7 +99,7 @@ class PhoneVideos(
             val bytes = meta.size ?: 0
             seen[key]?.takeIf { it.bytes == bytes && it.changedMs == meta.lastModifiedAtMillis }?.let { return@mapNotNull it.video }
             val mark = try {
-                files.openReadOnly(path).use { videoMark(bytes, it.bytesAt(0), it.bytesAt(maxOf(0, bytes - MARK_END_BYTES))) }
+                markOf(path, bytes)
             } catch (e: IOException) {
                 return@mapNotNull null // gone meanwhile
             }
@@ -109,8 +111,8 @@ class PhoneVideos(
         _videos.value = videos.sortedWith(compareBy<PhoneVideo> { it.folder }.thenBy(NaturalOrder) { it.title })
     }
 
-    private fun FileHandle.bytesAt(from: Long): ByteArray {
-        val bytes = ByteArray(MARK_END_BYTES)
+    private fun FileHandle.bytesAt(from: Long, max: Int = MARK_END_BYTES): ByteArray {
+        val bytes = ByteArray(max)
         var got = 0
         while (got < bytes.size) {
             val n = read(from + got, bytes, got, bytes.size - got)
@@ -131,6 +133,40 @@ class PhoneVideos(
             }
         }
         tryRefresh()
+    }
+
+    /**
+     * Takes in the file at [from], a copy made for this app, as a video called [name]; [from] is gone
+     * afterwards either way. False when it cannot be one, true also when the video is here already.
+     */
+    suspend fun take(from: String, name: String): Boolean = withContext(work) {
+        val file = from.toPath()
+        val safe = name.map { if (it == '/' || it == '\\' || it.code < 32) '-' else it }.joinToString("").trimStart('.')
+        try {
+            if (!isSafeVideoPath("", safe) || (files.metadata(file).size ?: 0) == 0L) return@withContext false
+            val mark = markOf(file, files.metadata(file).size!!)
+            lock.withLock {
+                if (_videos.value == null) scan()
+                if (_videos.value.orEmpty().any { it.mark == mark }) return@withLock
+                files.createDirectories(root)
+                files.atomicMove(file, root / freeName(root, safe))
+                scan()
+            }
+            true
+        } catch (_: IOException) {
+            false
+        } finally {
+            files.delete(file, mustExist = false)
+        }
+    }
+
+    private fun markOf(path: Path, bytes: Long): String =
+        files.openReadOnly(path).use { videoMark(bytes, it.bytesAt(0), it.bytesAt(maxOf(0, bytes - MARK_END_BYTES))) }
+
+    /** Reads [video] for the player: hands [use] a way to read up to so many bytes from a byte on, and one to work out its SHA-256. */
+    suspend fun <R> read(video: PhoneVideo, use: suspend (sha256: suspend () -> String, read: suspend (Long, Int) -> ByteArray) -> R): R = withContext(work) {
+        val path = video.path.toPath()
+        files.openReadOnly(path).use { file -> use({ sumOf(path) }) { from, max -> file.bytesAt(from, max) } }
     }
 
     // --- Copies under way ---
@@ -181,11 +217,7 @@ class PhoneVideos(
         true
     }
 
-    private fun freeName(folder: Path, name: String): String {
-        if (!files.exists(folder / name)) return name
-        val dot = name.lastIndexOf('.').let { if (it <= 0) name.length else it }
-        return generateSequence(2) { it + 1 }.map { "${name.substring(0, dot)} ($it)${name.substring(dot)}" }.first { !files.exists(folder / it) }
-    }
+    private fun freeName(folder: Path, name: String): String = freeVideoName(name) { files.exists(folder / it) }
 
     private suspend fun sumOf(path: Path): String {
         val sum = SystemCrypto.sha256()
@@ -202,7 +234,7 @@ class PhoneVideos(
     }
 
     private fun partOf(mark: String): Path {
-        require(mark.length == 64 && mark.all { it in '0'..'9' || it in 'a'..'f' }) { "not a mark" }
+        require(isVideoMark(mark)) { "not a mark" }
         return parts / (mark + PART)
     }
 

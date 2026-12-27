@@ -53,4 +53,6 @@ data class PlayerState(
     val charging: Boolean = false,
     /** Whether the player hands out its videos on `/v3/files`; false from a player that does not know how. */
     val filesAvailable: Boolean = false,
+    /** Whether it also takes videos in there. */
+    val takesFiles: Boolean = false,
 )

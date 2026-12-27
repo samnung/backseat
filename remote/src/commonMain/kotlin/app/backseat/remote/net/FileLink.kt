@@ -1,6 +1,8 @@
 package app.backseat.remote.net
 
 import app.backseat.protocol.FILE_PIECE_BYTES
+import app.backseat.protocol.FILE_PUTS_AHEAD
+import app.backseat.protocol.FILE_PUT_BYTES
 import app.backseat.protocol.FILE_REQUESTS_AHEAD
 import app.backseat.protocol.FileCodec
 import app.backseat.protocol.FileEntry
@@ -12,7 +14,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * One `/v3/files` session: the player's videos as files. Used by one coroutine, one call at a time. Any
+ * One `/v3/files` session: videos from the player and to it. Used by one coroutine, one call at a time. Any
  * call throws [FileLinkException] when the connection ended, the player stayed silent, or the video is
  * gone; after that, or after a collector of [pieces] was cancelled, only [close] is left to call.
  */
@@ -25,7 +27,27 @@ interface FileLink {
     /** The SHA-256 of the whole video, lowercase hex. */
     suspend fun sum(id: String): String
 
+    /**
+     * Sends [video] to the player: what it does not have yet of it, taken from [read] (up to that many bytes
+     * from a byte on), then [sha256] of all of it,
+     * worked out only when it is needed. [onSent] hears how much the player has.
+     */
+    suspend fun send(video: FileEntry, sha256: suspend () -> String, read: suspend (from: Long, max: Int) -> ByteArray, onSent: (Long) -> Unit): Sent
+
     fun close()
+}
+
+sealed interface Sent {
+    /** The player has the whole video, and shows it. */
+    data object Kept : Sent
+
+    /** It arrived changed, and is gone again. */
+    data object Wrong : Sent
+
+    data class Full(val missing: Long) : Sent
+
+    /** The player does not take this one: its name is not a video's, or another remote is sending. */
+    data object Refused : Sent
 }
 
 class FileLinkException(message: String) : Exception(message)
@@ -62,6 +84,36 @@ internal class SealedFileLink(private val pipe: MessagePipe, private val session
         return (answer(SUM_TIMEOUT_MS) as? FileReply.Sum ?: wrong()).sha256
     }
 
+    override suspend fun send(video: FileEntry, sha256: suspend () -> String, read: suspend (Long, Int) -> ByteArray, onSent: (Long) -> Unit): Sent {
+        ask(FileRequest.Begin(video.mark, video.folder, video.name, video.bytes))
+        val have = when (val answer = answer(BEGIN_TIMEOUT_MS)) {
+            is FileReply.Have -> answer.bytes
+            is FileReply.Full -> return Sent.Full(answer.missing)
+            FileReply.Gone -> return Sent.Refused
+            else -> wrong()
+        }
+        onSent(have)
+        var next = have
+        var taken = have
+        val open = ArrayDeque<Int>()
+        while (true) {
+            while (next < video.bytes && open.size < FILE_PUTS_AHEAD) {
+                val bytes = read(next, FILE_PUT_BYTES)
+                if (bytes.isEmpty()) throw FileLinkException("the video became shorter")
+                ask(FileRequest.Put(bytes))
+                next += bytes.size
+                open += bytes.size
+            }
+            if (open.isEmpty()) break
+            if (answer(PIECE_TIMEOUT_MS) != FileReply.Taken) wrong()
+            taken += open.removeFirst()
+            onSent(taken)
+        }
+        ask(FileRequest.End(sha256()))
+        val kept = answer(SUM_TIMEOUT_MS) as? FileReply.Kept ?: wrong()
+        return if (kept.right) Sent.Kept else Sent.Wrong
+    }
+
     private suspend fun ask(request: FileRequest) {
         if (!pipe.send(session.seal(FileCodec.encode(request)))) throw FileLinkException("the connection ended")
     }
@@ -79,6 +131,9 @@ internal class SealedFileLink(private val pipe: MessagePipe, private val session
 
     private companion object {
         const val PIECE_TIMEOUT_MS = 10_000L
+
+        /** The player first lets another socket finish, for a while. */
+        const val BEGIN_TIMEOUT_MS = 10_000L
 
         /** The first listing reads a little of every video. */
         const val LIST_TIMEOUT_MS = 60_000L

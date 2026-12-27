@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,10 +41,31 @@ import androidx.compose.ui.unit.dp
 import app.backseat.remote.videos.PhoneVideo
 import app.backseat.remote.videos.SyncStatus
 import app.backseat.remote.videos.SyncWait
+import app.backseat.remote.videos.PhoneVideos
+import kotlinx.coroutines.flow.StateFlow
 
 /** Plays a video of this phone, full screen, with the system's own player. */
 fun interface VideoPlayer {
     fun play(path: String)
+}
+
+/** Lets the parent pick videos on this phone; the picked ones are copied in ([PhoneVideos.take]). */
+interface VideoAdder {
+    fun fromPhotos()
+    fun fromFiles()
+
+    /** How the last pick stands. */
+    val status: StateFlow<AddStatus>
+}
+
+sealed interface AddStatus {
+    data object Idle : AddStatus
+
+    /** [left] more to take in; from iCloud that can take a while. */
+    data class Adding(val left: Int) : AddStatus
+
+    /** [count] of the last pick could not be taken in. */
+    data class Failed(val count: Int) : AddStatus
 }
 
 private val ROW_MIN_HEIGHT = 76.dp
@@ -73,6 +95,7 @@ internal fun PhoneVideosScreen(
     onSync: (Boolean) -> Unit,
     onCopyNow: () -> Unit,
     onBackButton: () -> Unit,
+    adder: VideoAdder? = null,
     /** The switch to the player's videos, while there is a player to switch to. */
     places: (@Composable () -> Unit)? = null,
 ) {
@@ -87,6 +110,7 @@ internal fun PhoneVideosScreen(
         LazyColumn(Modifier.fillMaxSize().testTag("phone_videos"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             if (places != null) item(key = "places") { places() }
             item(key = "sync") { SyncCard(status, onSync, onCopyNow) }
+            if (adder != null) item(key = "add") { AddKeys(adder) }
             if (videos != null && videos.isEmpty()) {
                 item(key = "empty") {
                     Label("No videos on this phone yet.", c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().padding(24.dp).testTag("phone_empty"))
@@ -110,6 +134,25 @@ internal fun PhoneVideosScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AddKeys(adder: VideoAdder) {
+    val c = colors
+    val status by adder.status.collectAsState()
+    val adding = status is AddStatus.Adding
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallKey("add_photos", "Add from Photos", enabled = !adding, kind = KeyKind.Plain, onClick = adder::fromPhotos)
+            SmallKey("add_files", "Add from Files", enabled = !adding, kind = KeyKind.Plain, onClick = adder::fromFiles)
+        }
+        val (text, warns) = when (val s = status) {
+            AddStatus.Idle -> null to false
+            is AddStatus.Adding -> (if (s.left == 1) "Adding 1 video…" else "Adding ${s.left} videos…") to false
+            is AddStatus.Failed -> (if (s.count == 1) "1 video could not be added." else "${s.count} videos could not be added.") to true
+        }
+        if (text != null) BasicText(text, Modifier.padding(horizontal = 4.dp).testTag("add_line"), style = textStyle(16f, FontWeight.SemiBold, if (warns) c.warn else c.muted))
     }
 }
 
@@ -148,18 +191,18 @@ private fun RemoveRow(video: PhoneVideo, onKeep: () -> Unit, onRemove: () -> Uni
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         BasicText("Remove “${video.title}” from this phone?", style = textStyle(18f, FontWeight.SemiBold))
-        BasicText("If the player still has it, it will be copied again.", style = textStyle(15f, FontWeight.Medium, c.muted))
+        BasicText("If the player has it too, it will be copied back. To be rid of it, remove it on both.", style = textStyle(15f, FontWeight.Medium, c.muted))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallKey("remove_yes", "Remove", onRemove)
-            SmallKey("remove_no", "Keep", onKeep)
+            SmallKey("remove_yes", "Remove", onClick = onRemove)
+            SmallKey("remove_no", "Keep", onClick = onKeep)
         }
     }
 }
 
 /** One of the keys side by side at the foot of a card; they share its width. */
 @Composable
-private fun RowScope.SmallKey(tag: String, text: String, onClick: () -> Unit) {
-    BigButton(tag, Modifier.weight(1f).height(SMALL_KEY + KEY_EDGE), kind = KeyKind.OnCard, radius = 16.dp, onClick = onClick) {
+private fun RowScope.SmallKey(tag: String, text: String, enabled: Boolean = true, kind: KeyKind = KeyKind.OnCard, onClick: () -> Unit) {
+    BigButton(tag, Modifier.weight(1f).height(SMALL_KEY + KEY_EDGE), enabled = enabled, kind = kind, radius = 16.dp, onClick = onClick) {
         Label(text, it, 17f, FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp), minSize = 13f)
     }
 }
@@ -168,21 +211,28 @@ private fun RowScope.SmallKey(tag: String, text: String, onClick: () -> Unit) {
 internal data class SyncWords(val line: String, val detail: String? = null, val warns: Boolean = false)
 
 internal fun syncWords(status: SyncStatus): SyncWords = when (status) {
-    SyncStatus.Off -> SyncWords("Not copying from the player", "The videos already here stay.")
+    SyncStatus.Off -> SyncWords("Not copying between the phones", "The videos already on them stay.")
     is SyncStatus.Ask -> SyncWords(
-        if (status.count == 1) "Copy 1 video (${formatBytes(status.bytes)}) from the player?" else "Copy ${status.count} videos (${formatBytes(status.bytes)}) from the player?",
-        "New ones will then be copied by themselves.",
+        "Keep the same videos on both phones?",
+        listOfNotNull(
+            status.count.takeIf { it > 0 }?.let { "${videos(it)} (${formatBytes(status.bytes)}) would be copied to this phone." },
+            status.toPlayer.takeIf { it > 0 }?.let { "${videos(it)} (${formatBytes(status.bytesToPlayer)}) would be copied to the player." },
+            "New ones will then be copied by themselves.",
+        ).joinToString(" "),
     )
-    SyncStatus.Looking -> SyncWords("Looking at the player’s videos…")
+    SyncStatus.Looking -> SyncWords("Comparing the phones’ videos…")
     is SyncStatus.Copying -> SyncWords(
-        "Copying ${status.number} of ${status.of}", "${formatBytes(status.copied)} of ${formatBytes(status.bytes)}. Keep Backseat Remote open.",
+        "Copying ${status.number} of ${status.of} ${if (status.toPlayer) "to the player" else "to this phone"}",
+        "${formatBytes(status.copied)} of ${formatBytes(status.bytes)}. Keep Backseat Remote open.",
     )
-    SyncStatus.Same -> SyncWords("This phone has all the player’s videos")
-    is SyncStatus.NoRoom -> SyncWords("This phone is full", "Free ${formatBytes(status.missing)} more to copy the next video.", warns = true)
+    SyncStatus.Same -> SyncWords("Both phones have the same videos")
+    is SyncStatus.NoRoom -> SyncWords(
+        if (status.onPlayer) "The player is full" else "This phone is full", "Free ${formatBytes(status.missing)} more on it to copy the next video.", warns = true,
+    )
     SyncStatus.Trouble -> SyncWords("Some videos could not be copied", "Backseat keeps trying while the phones are connected.", warns = true)
     is SyncStatus.Waiting -> when (status.why) {
         SyncWait.NoWifi -> SyncWords("New videos are copied over Wi-Fi", "When both phones are on the same Wi-Fi and this app is open.")
-        SyncWait.OldPlayer -> SyncWords("Update Backseat on the player", "This one cannot hand out its videos.", warns = true)
+        SyncWait.OldPlayer -> SyncWords("Update Backseat on the player", "This one cannot share videos.", warns = true)
         SyncWait.Busy -> SyncWords("Copying waits", "It goes on when nothing plays and Sleep, the camera and Sound are off.")
         SyncWait.Hotspot -> SyncWords("Copying waits on the hotspot", "It uses no mobile data, but both phones’ batteries.")
         SyncWait.PlayerBattery -> SyncWords("Copying waits", "The player’s battery is low. Plug it in.")
@@ -216,13 +266,15 @@ private fun SyncCard(status: SyncStatus, onSync: (Boolean) -> Unit, onCopyNow: (
                     SmallKey("sync_off", "Not now") { onSync(false) }
                 }
                 else -> {
-                    if (status == SyncStatus.Waiting(SyncWait.Hotspot)) SmallKey("sync_now", "Copy now", onCopyNow)
+                    if (status == SyncStatus.Waiting(SyncWait.Hotspot)) SmallKey("sync_now", "Copy now", onClick = onCopyNow)
                     SmallKey("sync_off", "Turn off") { onSync(false) }
                 }
             }
         }
     }
 }
+
+private fun videos(count: Int) = if (count == 1) "1 video" else "$count videos"
 
 /** 950 MB, 3.2 GB: in thousands, as phones count their storage; never "0 MB". */
 internal fun formatBytes(bytes: Long): String {

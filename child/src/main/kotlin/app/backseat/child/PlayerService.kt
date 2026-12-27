@@ -37,6 +37,7 @@ import app.backseat.child.device.AndroidBattery
 import app.backseat.child.device.AndroidDeviceControls
 import app.backseat.child.engine.ExoPlayerEngine
 import app.backseat.child.library.MediaStoreVideoFiles
+import app.backseat.child.library.MediaStoreVideoInbox
 import app.backseat.child.library.MediaStoreVideoSource
 import app.backseat.child.lock.LockGuard
 import app.backseat.child.pairing.PairingDesk
@@ -188,6 +189,7 @@ class PlayerService : Service() {
             // Collected in this service's scope: the receiver goes when the scope is cancelled in onDestroy.
             battery = AndroidBattery(this),
             filesAvailable = true,
+            takesFiles = true,
         )
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
@@ -245,6 +247,7 @@ class PlayerService : Service() {
             log = { Log.w(TAG, it) },
             sound = microphone,
             files = videoFiles,
+            inbox = MediaStoreVideoInbox(this),
         )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {

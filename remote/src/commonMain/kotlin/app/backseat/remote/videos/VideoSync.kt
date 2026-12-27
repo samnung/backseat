@@ -1,12 +1,13 @@
 package app.backseat.remote.videos
 
 import app.backseat.protocol.FileEntry
+import app.backseat.protocol.KEEP_FREE_BYTES
 import app.backseat.protocol.PlayerState
 import app.backseat.protocol.isSafeVideoPath
 import app.backseat.remote.WifiTarget
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.FileLink
-import kotlinx.coroutines.awaitCancellation
+import app.backseat.remote.net.Sent
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
@@ -51,17 +53,20 @@ sealed interface SyncStatus {
     /** Finding out what the player has. */
     data object Looking : SyncStatus
 
-    /** The first time: [count] videos of [bytes] would be copied, if the parent agrees ([VideoSync.choose]). */
-    data class Ask(val count: Int, val bytes: Long) : SyncStatus
+    /**
+     * The first time, if the parent agrees ([VideoSync.choose]): [count] videos of [bytes] would be copied
+     * from the player, and [toPlayer] of [bytesToPlayer] to it.
+     */
+    data class Ask(val count: Int, val bytes: Long, val toPlayer: Int = 0, val bytesToPlayer: Long = 0) : SyncStatus
 
-    /** The [number]th of [of] videos, [copied] of [bytes] of all of them. */
-    data class Copying(val number: Int, val of: Int, val copied: Long, val bytes: Long) : SyncStatus
+    /** The [number]th of [of] videos, both ways together, [copied] of [bytes] of all of them; this one [toPlayer] or from it. */
+    data class Copying(val number: Int, val of: Int, val copied: Long, val bytes: Long, val toPlayer: Boolean = false) : SyncStatus
 
-    /** This phone has every video of the player. */
+    /** Both phones have the same videos. */
     data object Same : SyncStatus
 
-    /** The next video would leave this phone without room to work; [missing] bytes more are needed. */
-    data class NoRoom(val missing: Long) : SyncStatus
+    /** The next video would leave this phone, or the player, without room to work; [missing] bytes more are needed. */
+    data class NoRoom(val missing: Long, val onPlayer: Boolean = false) : SyncStatus
 
     /** Something went wrong; it is tried again soon. */
     data object Trouble : SyncStatus
@@ -71,8 +76,8 @@ sealed interface SyncStatus {
 sealed interface SyncGate {
     data class Closed(val why: SyncWait) : SyncGate
 
-    /** [revision] is the player's library's: a new one means to look again. */
-    data class Open internal constructor(internal val target: WifiTarget, val revision: Int) : SyncGate
+    /** [takes]: the player also takes videos in. */
+    data class Open internal constructor(internal val target: WifiTarget, val takes: Boolean) : SyncGate
 }
 
 /** The player's battery may be copied from down to this level while it is not charging; the same holds for this phone. */
@@ -101,13 +106,14 @@ internal fun syncGate(
         onHotspot(wifi.host) && !hotspotToo -> closed(SyncWait.Hotspot)
         level != null && level <= SYNC_BATTERY_PERCENT && !player.charging -> closed(SyncWait.PlayerBattery)
         !powered -> closed(SyncWait.PhoneBattery)
-        else -> SyncGate.Open(wifi, player.libraryRevision)
+        else -> SyncGate.Open(wifi, player.takesFiles)
     }
 }
 
 /**
- * Copies to this phone what the player has and this phone does not. Only ever adds. One video at a time,
- * smallest first, going on where an earlier copy stopped; [run] lives as long as the app is in front.
+ * Keeps the same videos on both phones: copies to this phone what only the player has, and to the player
+ * what only this phone has. Only ever adds. One video at a time, smallest first, going on where an earlier
+ * copy stopped; [run] lives as long as the app is in front.
  */
 class VideoSync(
     private val connector: Connector,
@@ -142,14 +148,17 @@ class VideoSync(
         _now.value = true
     }
 
-    /** Copies whenever [gate] is open, until cancelled. Throws nothing but cancellation. */
-    internal suspend fun run(gate: Flow<SyncGate>) {
+    /**
+     * Copies whenever [gate] is open, until cancelled; looks again when the player's library has a new
+     * [revision] or this phone a new video. Throws nothing but cancellation.
+     */
+    internal suspend fun run(gate: Flow<SyncGate>, revision: Flow<Int?>) {
         try {
             combine(gate, wanted) { g, w -> g to w }.distinctUntilChanged().collectLatest { (gate, wanted) ->
                 when {
                     wanted == false -> _status.value = SyncStatus.Off
                     gate is SyncGate.Closed -> _status.value = SyncStatus.Waiting(gate.why)
-                    gate is SyncGate.Open -> copyFrom(gate.target, agreed = wanted == true)
+                    gate is SyncGate.Open -> copyFrom(gate, agreed = wanted == true, revision)
                 }
             }
         } finally {
@@ -158,52 +167,98 @@ class VideoSync(
         }
     }
 
-    private suspend fun copyFrom(target: WifiTarget, agreed: Boolean) {
-        /** Videos whose copy came out wrong twice; left alone until the gate opens anew. */
+    /** What there was to look at when it was last looked at. */
+    private class Looked(val revision: Int?, val marks: Set<String>)
+
+    private suspend fun copyFrom(open: SyncGate.Open, agreed: Boolean, revision: Flow<Int?>) {
+        /** Videos whose copy came out wrong twice, or that the player refused; left alone until the gate opens anew. */
         val hopeless = HashSet<String>()
         while (true) {
             if (_status.value !is SyncStatus.NoRoom) _status.value = SyncStatus.Looking
+            val looked = Looked(revision.first(), marksHere())
             val pause = try {
-                withContext(work) { copyAll(target, agreed, hopeless) }
+                withContext(work) { copyAll(open, agreed, hopeless) }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 _status.value = SyncStatus.Trouble
                 retryMs
             }
-            if (pause == null) awaitCancellation()
-            delay(pause)
+            if (pause == null) somethingNew(revision, looked) else delay(pause)
         }
     }
 
-    /** How long to wait before looking again; null when there is nothing left to do. */
-    private suspend fun copyAll(target: WifiTarget, agreed: Boolean, hopeless: MutableSet<String>): Long? {
-        val link = connector.files(target.host, target.pairing)
+    private fun marksHere(): Set<String> = phone.videos.value.orEmpty().mapTo(HashSet()) { it.mark }
+
+    /** A video taken away here is not something new: it comes back when the phones next meet, not at once. */
+    private suspend fun somethingNew(revision: Flow<Int?>, looked: Looked) {
+        combine(revision, phone.videos) { r, videos -> r != looked.revision || videos.orEmpty().any { it.mark !in looked.marks } }.first { it }
+    }
+
+    private sealed interface Task {
+        val mark: String
+        val bytes: Long
+
+        class Fetch(val entry: FileEntry) : Task {
+            override val mark get() = entry.mark
+            override val bytes get() = entry.bytes
+        }
+
+        class Send(val video: PhoneVideo) : Task {
+            override val mark get() = video.mark
+            override val bytes get() = video.bytes
+        }
+    }
+
+    /** How long to wait before looking again; null when there is nothing left to do until something is new. */
+    private suspend fun copyAll(open: SyncGate.Open, agreed: Boolean, hopeless: MutableSet<String>): Long? {
+        val link = connector.files(open.target.host, open.target.pairing)
         try {
-            val there = link.list().filter { isSafeVideoPath(it.folder, it.name) }.distinctBy { it.mark }
+            val there = link.list()
             phone.refresh()
-            val here = phone.videos.value.orEmpty().mapTo(HashSet()) { it.mark }
-            phone.discardOthers(there.mapTo(HashSet()) { it.mark })
-            val missing = there.filter { it.mark !in here && it.mark !in hopeless }.sortedBy { it.bytes }
-            if (missing.isEmpty()) {
+            val here = phone.videos.value.orEmpty()
+            val marksThere = there.mapTo(HashSet()) { it.mark }
+            val marksHere = here.mapTo(HashSet()) { it.mark }
+            phone.discardOthers(marksThere)
+            val fetch = there.filter { it.mark !in marksHere && isSafeVideoPath(it.folder, it.name) }.distinctBy { it.mark }.map { Task.Fetch(it) }
+            val send = if (open.takes) here.filter { it.mark !in marksThere && it.bytes > 0 }.distinctBy { it.mark }.map { Task.Send(it) } else emptyList()
+            val tasks = (fetch + send).filter { it.mark !in hopeless }.sortedBy { it.bytes }
+            if (tasks.isEmpty()) {
                 _status.value = if (hopeless.isEmpty()) SyncStatus.Same else SyncStatus.Trouble
                 return null
             }
-            val all = missing.sumOf { it.bytes }
             if (!agreed) {
-                _status.value = SyncStatus.Ask(missing.size, all)
+                _status.value = SyncStatus.Ask(fetch.size, fetch.sumOf { it.bytes }, send.size, send.sumOf { it.bytes })
                 return null
             }
+            val all = tasks.sumOf { it.bytes }
             var before = 0L
-            missing.forEachIndexed { index, entry ->
-                val short = KEEP_FREE_BYTES + entry.bytes - phone.copied(entry.mark) - phone.freeBytes()
-                if (short > 0) {
-                    _status.value = SyncStatus.NoRoom(short) // the smallest one left: no other fits either
-                    return roomRetryMs
-                }
+            /** Set once a phone is full. The tasks go by size: nothing after that one fits there either, but the other phone may have room. */
+            var fullHere: SyncStatus.NoRoom? = null
+            var fullThere: SyncStatus.NoRoom? = null
+            tasks.forEachIndexed { index, task ->
                 val done = before
-                val whole = (1..2).any { copy(link, entry) { copied -> _status.value = SyncStatus.Copying(index + 1, missing.size, done + copied, all) } }
-                if (!whole) hopeless += entry.mark
-                before += entry.bytes
+                fun say(copied: Long) {
+                    _status.value = SyncStatus.Copying(index + 1, tasks.size, done + copied, all, toPlayer = task is Task.Send)
+                }
+                when (task) {
+                    is Task.Fetch -> {
+                        val short = KEEP_FREE_BYTES + task.bytes - phone.copied(task.mark) - phone.freeBytes()
+                        if (short > 0) fullHere = fullHere ?: SyncStatus.NoRoom(short)
+                        else if ((1..2).none { fetch(link, task.entry, ::say) }) hopeless += task.mark
+                    }
+                    is Task.Send -> if (fullThere == null) {
+                        when (val sent = send(link, task.video, ::say)) {
+                            Sent.Kept -> Unit
+                            is Sent.Full -> fullThere = SyncStatus.NoRoom(sent.missing, onPlayer = true)
+                            Sent.Wrong, Sent.Refused -> hopeless += task.mark
+                        }
+                    }
+                }
+                before += task.bytes
+            }
+            (fullHere ?: fullThere)?.let {
+                _status.value = it
+                return roomRetryMs
             }
             return 0 // look once more: something may have been added or lost meanwhile
         } finally {
@@ -211,8 +266,15 @@ class VideoSync(
         }
     }
 
+    /** What the player says of it, after a second try if the first came out wrong. */
+    private suspend fun send(link: FileLink, video: PhoneVideo, onCopied: (Long) -> Unit): Sent = phone.read(video) { sha256, read ->
+        val entry = FileEntry(id = "", video.mark, video.folder, video.name, video.bytes)
+        val first = link.send(entry, sha256, read, onCopied)
+        if (first == Sent.Wrong) link.send(entry, sha256, read, onCopied) else first
+    }
+
     /** True when the whole video arrived and is among this phone's; false when what arrived was not it, and is gone. */
-    private suspend fun copy(link: FileLink, entry: FileEntry, onCopied: (Long) -> Unit): Boolean {
+    private suspend fun fetch(link: FileLink, entry: FileEntry, onCopied: (Long) -> Unit): Boolean {
         var copied = phone.copied(entry.mark)
         if (copied > entry.bytes) {
             phone.discard(entry.mark)
@@ -229,10 +291,5 @@ class VideoSync(
             }
         }
         return phone.finish(entry, link.sum(entry.id))
-    }
-
-    internal companion object {
-        /** What stays free on this phone after any copy. */
-        const val KEEP_FREE_BYTES = 1_000_000_000L
     }
 }
