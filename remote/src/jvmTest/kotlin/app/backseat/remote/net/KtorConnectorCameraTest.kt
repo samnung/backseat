@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -111,29 +113,39 @@ class KtorConnectorCameraTest {
 
     @Test fun theAndroidClosingTheSocketEndsTheFlow() = runBlocking {
         val server = server()
+        val arrived = CountDownLatch(1)
         val serving = thread {
             server.accept()
             val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(byteArrayOf(5)))
+            // Closing right behind a frame may lose it (Ktor ends the session under it); here it has arrived.
+            arrived.await(5, TimeUnit.SECONDS)
             server.closeFrame()
         }
-        val got = withTimeout(5_000) { connector(server).camera("127.0.0.1", pairing).toList() }
+        val got = mutableListOf<ByteArray>()
+        withTimeout(5_000) {
+            connector(server).camera("127.0.0.1", pairing).collect {
+                got += it
+                arrived.countDown()
+            }
+        }
         serving.join()
         assertEquals(listOf(5), got.map { it.single().toInt() })
     }
 
     @Test fun afterReadyTheRemoteSendsNothingAndCancellingClosesTheSocket() = runBlocking {
         val server = server()
-        var answer = 0
+        var answer = -2
         val serving = thread {
             server.accept()
             val session = server.handshake(pairing, Channel.Camera)
             server.binary(session.seal(byteArrayOf(5)))
-            answer = server.nextOpcode() // the first frame after Ready
+            answer = server.nextOpcode() // the first frame after Ready; a socket left open throws, and leaves -2
         }
         val first = withTimeout(5_000) { connector(server).camera("127.0.0.1", pairing).first() }
         serving.join()
         assertEquals(5, first.single().toInt())
-        assertEquals(0x8, answer, "the client sends a close frame, and nothing before it")
+        // Nothing but the end of the connection: with a close frame, or (Ktor's client does either) dropped.
+        assertTrue(answer == 0x8 || answer == -1, "the first frame after Ready: $answer")
     }
 }
