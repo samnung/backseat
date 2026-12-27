@@ -56,7 +56,8 @@ All of these hold, otherwise it waits and says why:
   to another folder on one phone is therefore not copied again, and names are not synced.
 - Two different videos with the same name and folder: the copy gets " (2)" in its name. As the content
   decides, both phones then have both, and the next sync finds nothing to do.
-- Fingerprints are kept with the file's path, size and time of change, and made again only when those change.
+- Fingerprints are kept in memory with the file's path, size and time of change, and made again only when
+  those change. Each needs only 2 MiB of the file, so after a restart they are simply made anew.
 - The folder under `Movies` travels along, so sections are the same on both phones.
 
 ## How it copies
