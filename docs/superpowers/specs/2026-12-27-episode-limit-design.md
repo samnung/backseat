@@ -27,8 +27,9 @@ Everything else was proposed with the design and approved with it.
   **No limit, 1, 2, 3, 5** and round again. The number includes the episode that is playing: 1 is "after
   this one".
 - While a limit is set the key is switched on and says **2 left**, on every remote. It works over Bluetooth.
+  Where the picture is small the key has no word, only the number.
 - Once the last episode is over the remote says **Episodes over** instead of the title. Play starts the next
-  episode, without a limit.
+  episode, without a limit, unless one was set again meanwhile: that is how to give "one more".
 - The key is there only when the player can do it, so an older player simply shows none.
 
 ## What uses one up
