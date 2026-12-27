@@ -1,6 +1,7 @@
 package app.backseat.child
 
 import app.backseat.child.core.CarController
+import app.backseat.child.core.FakeBattery
 import app.backseat.child.core.FakeCamera
 import app.backseat.child.core.FakeDevice
 import app.backseat.child.core.FakeEngine
@@ -77,6 +78,7 @@ class EndToEndTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val camera = FakeCamera()
+    private val battery = FakeBattery()
     private val controller = CarController(
         engine = FakeEngine(),
         device = FakeDevice(volume = 5, volumeMax = 15),
@@ -84,6 +86,7 @@ class EndToEndTest {
         source = FakeSource(),
         camera = camera,
         scope = scope,
+        battery = battery,
     )
 
     /** Where the player keeps its remotes: a restarted player reads them back from here. */
@@ -149,6 +152,22 @@ class EndToEndTest {
                 assertEquals(5, volumes.receive()) // the first message is the full State
                 link.send(Command.VolumeStep(1))
                 while (volumes.receive() != 6) { /* states in between may repeat the old volume */ }
+                reader.cancel()
+            }
+        }
+    }
+
+    @Test fun theBatteryReachesTheRemote() = runBlocking<Unit> {
+        withTimeout(TIMEOUT_MS) {
+            val link = connector.open(HOST, pairing)
+            coroutineScope {
+                val states = Channel<Pair<Int?, Boolean>>(Channel.UNLIMITED)
+                val reader = launch {
+                    link.messages.filterIsInstance<Reply.State>().collect { states.trySend(it.state.batteryPercent to it.state.charging) }
+                }
+                assertEquals(null to false, states.receive()) // nothing known yet
+                battery.emit(18, charging = true)
+                while (states.receive() != (18 to true)) { /* states in between may repeat the old values */ }
                 reader.cancel()
             }
         }

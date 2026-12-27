@@ -27,9 +27,37 @@ class CodecTest {
     }
 
     @Test fun versionIsThree() {
-        // 3 since the pairing and the encrypted link; bump it with every new command or state field once an
-        // app with 3 is out (the night setting came before that).
+        // 3 since the pairing and the encrypted link. Once an app with 3 is out, bump it with every new command,
+        // and with a state field an older build cannot do without; the battery's have defaults and need no bump.
         assertEquals(3, PROTOCOL_VERSION)
+    }
+
+    // --- The battery: two fields with defaults, so builds with and without them work together ---
+
+    @Test fun theBatteryRoundTrips() {
+        val m = Reply.State(PlayerState(batteryPercent = 82, charging = true))
+        assertEquals(m, Codec.decodeReply(Codec.encode(m)))
+    }
+
+    @Test fun aStateFromAPlayerWithoutTheBatteryDecodesWithTheDefaults() {
+        // Exactly what a player of this protocol from before the battery sends.
+        val old = """{"type":"State","state":{"protocolVersion":3,"videoId":"a","title":"Cars","playing":true,""" +
+            """"positionMs":5000,"durationMs":60000,"volume":7,"volumeMax":15,"brightness":10,"locked":false,""" +
+            """"sleeping":false,"cameraOn":false,"night":false,"nightAvailable":false,"soundAvailable":false,"libraryRevision":3}}"""
+        val decoded = assertNotNull(Codec.decodeReply(old.encodeToByteArray())) as Reply.State
+        assertNull(decoded.state.batteryPercent)
+        assertEquals(false, decoded.state.charging)
+        assertEquals(
+            PlayerState(videoId = "a", title = "Cars", playing = true, positionMs = 5_000, durationMs = 60_000, volume = 7, volumeMax = 15, libraryRevision = 3),
+            decoded.state,
+        )
+    }
+
+    @Test fun aStateWithKeysTheRemoteDoesNotKnowIsAccepted() {
+        // What a remote from before the battery does with its two keys: ignores them, as any key it does not know.
+        val newer = """{"type":"State","state":{"protocolVersion":3,"volume":7,"future":{"x":1},"later":true}}"""
+        val decoded = assertNotNull(Codec.decodeReply(newer.encodeToByteArray())) as Reply.State
+        assertEquals(PlayerState(volume = 7), decoded.state)
     }
 
     @Test fun cameraFramesAreAtMost64Kb() {

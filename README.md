@@ -40,6 +40,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **No setup per trip.** Open the app and it finds the player by itself, usually in about a second.
 - **Shows what is happening.** The camera picture while the camera is on, otherwise the current video's thumbnail and title, with progress, volume and brightness.
 - **Says when it hears nothing.** With Sound on, 10 seconds without anything from the car make the remote beep every 2 seconds until the sound is back or is turned off. It cannot beep during a phone call, with the volume turned all the way down, or once the app has been closed, by hand or by the system. With the volume all the way down the Sound button says **Phone muted**. On an iPhone that is locked or shows another app, a notification says when the phone is muted, when nothing is heard, and, within a minute, when the app itself stopped running; an Android remote says the first two in its ongoing notification. Sound is off again each time the app starts.
+- **The player's battery.** How much charge the child's phone has left and whether it is plugged in, next to the connection's status; in the warning colour at 20 % or less while it is not charging.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.
@@ -238,7 +239,7 @@ Over Bluetooth, the same messages run on a service with one characteristic to re
 
 `/v3/ping` and the Bluetooth info characteristic are the two places where a remote learns which protocol a player speaks. They keep their address and their shape in every later version: a later version only changes the number they answer with, and adds its own paths and characteristics beside them. A remote can say "Update the app on both phones" only while these two still answer; if they moved, a remote one version behind would just not find the player.
 
-The messages are defined in [`protocol/`](protocol/src/commonMain/kotlin/app/backseat/protocol). Every state message carries a protocol version. If a player answers with a protocol number that is not the remote's own, the remote says "Update the app on both phones" instead of misbehaving.
+The messages are defined in [`protocol/`](protocol/src/commonMain/kotlin/app/backseat/protocol). The state holds the video, playback, volume, brightness, lock, Sleep, camera and sound, and the player phone's battery (`batteryPercent`, null when unknown, and `charging`). Every state message carries a protocol version. If a player answers with a protocol number that is not the remote's own, the remote says "Update the app on both phones" instead of misbehaving.
 
 ## Security and privacy
 

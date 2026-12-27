@@ -44,4 +44,11 @@ data class PlayerState(
     /** Whether the player may use its microphone, so a remote can listen on `/v3/audio`. */
     val soundAvailable: Boolean = false,
     val libraryRevision: Int = 0,
+    /**
+     * The player phone's battery, 0 to 100; null when unknown. Both this and [charging] have
+     * defaults, so a state without them still decodes and an older remote ignores them.
+     */
+    val batteryPercent: Int? = null,
+    /** Power is connected to the player phone (plugged in), whatever the charger is doing. */
+    val charging: Boolean = false,
 )
