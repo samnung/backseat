@@ -26,6 +26,9 @@ interface StateStore {
     /** The window brightness a parent chose, 0..[app.backseat.protocol.BRIGHTNESS_MAX]; Sleep's black and its light are never stored. */
     var brightness: Int
 
+    /** Let the phone sleep while nothing goes on; otherwise the player keeps it awake for as long as it runs. */
+    var saveBattery: Boolean
+
     /** The remotes paired with a code, in the order added; see [app.backseat.child.pairing.RemoteRegistry]. */
     var remotes: List<PairedRemote>
 

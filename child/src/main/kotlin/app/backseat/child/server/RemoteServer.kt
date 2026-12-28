@@ -62,7 +62,11 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -130,9 +134,15 @@ class RemoteServer(
     private val inboxTurn: InboxTurn = InboxTurn(),
     /** Without it `/v3/nas` closes at once. */
     private val nas: NasDesk? = null,
+    /** Called for every request that may be answered, before it is, on its thread; see [app.backseat.child.power.StayAwake]. */
+    private val asked: () -> Unit = {},
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val sockets = AtomicInteger()
+    private val _sessions = MutableStateFlow(0)
+
+    /** Sockets of paired remotes, of every kind. */
+    val sessions: StateFlow<Int> = _sessions.asStateFlow()
     private val door = SessionDoor(registry, handshakeTimeout, maxHandshakes)
 
     /** Refused peer addresses already logged; bounded, so a flood cannot grow it. */
@@ -154,6 +164,8 @@ class RemoteServer(
             if (!isAllowed(peer)) {
                 call.respond(HttpStatusCode.Forbidden)
                 finish()
+            } else {
+                asked()
             }
         }
         // The paths of earlier versions are not here: an old remote gets 404.
@@ -370,8 +382,14 @@ class RemoteServer(
      * with all the others, or paired again). The watch looks before anything else starts, so a remote
      * removed since its handshake is sent nothing, and [onStart] is not called for it.
      */
-    private suspend fun runSession(link: SealedSocket, onStart: () -> Unit, vararg parts: suspend () -> Unit) =
-        untilOneEnds(first = { registry.remotes.first { !link.isPairedIn(it) } }, onStart = onStart, *parts)
+    private suspend fun runSession(link: SealedSocket, onStart: () -> Unit, vararg parts: suspend () -> Unit) {
+        _sessions.update { it + 1 }
+        try {
+            untilOneEnds(first = { registry.remotes.first { !link.isPairedIn(it) } }, onStart = onStart, *parts)
+        } finally {
+            _sessions.update { it - 1 }
+        }
+    }
 
     /**
      * Runs [first], then (unless it ended at once) [onStart] and the [rest], side by side until the first

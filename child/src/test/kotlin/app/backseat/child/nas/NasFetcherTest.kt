@@ -42,9 +42,9 @@ class NasFetcherTest {
     private val movies = FakeMovies()
     private val turn = InboxTurn()
     private val gate = MutableStateFlow<NasWait?>(null)
-    private val joined = MutableSharedFlow<Unit>()
+    private val again = MutableSharedFlow<Unit>()
 
-    private fun TestScope.fetcher() = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+    private fun TestScope.fetcher() = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler))
         .also { backgroundScope.launch { it.run() }; runCurrent() }
 
     private fun TestScope.pass(seconds: Int = 15) { advanceTimeBy(seconds.seconds); runCurrent() }
@@ -86,7 +86,7 @@ class NasFetcherTest {
         fetcher.want("Pat a Mat", true)
         pass()
         movies.videos.remove("Pat a Mat/Série 1/Díl 2.mp4")
-        joined.emit(Unit)
+        again.emit(Unit)
         pass()
         assertEquals(1, movies.videos.size)
         fetcher.want("Pat a Mat", false)
@@ -104,7 +104,7 @@ class NasFetcherTest {
                 fetcher.want("Pat a Mat", true)
             }
         }
-        fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        fetcher = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler))
         backgroundScope.launch { fetcher.run() }
         pass()
         assertTrue(ticked)
@@ -118,7 +118,7 @@ class NasFetcherTest {
         fetcher.want("Pat a Mat", true)
         pass()
         nas.files["TV/Pat a Mat/Série 2/Díl 1.mp4"] = film(77, 9)
-        advanceTimeBy(3.hours)
+        again.emit(Unit)
         pass()
         assertTrue("Pat a Mat/Série 2/Díl 1.mp4" in movies.videos)
     }
@@ -189,7 +189,7 @@ class NasFetcherTest {
         assertEquals(1, movies.videos.size)
         assertEquals(5L, fetcher.status.value.missingBytes)
         movies.free += 5
-        advanceTimeBy(3.hours)
+        again.emit(Unit)
         pass()
         assertEquals(2, movies.videos.size)
         assertEquals(0L, fetcher.status.value.missingBytes)
@@ -202,7 +202,7 @@ class NasFetcherTest {
         pass()
         assertTrue(movies.videos.isEmpty() && movies.halves.isEmpty())
         movies.spoils = false
-        advanceTimeBy(3.hours)
+        again.emit(Unit)
         pass()
         assertEquals(2, movies.videos.size)
     }
@@ -230,7 +230,7 @@ class NasFetcherTest {
     @Test fun aNewSignInIsKeptOnlyWhenItWorks() = runTest {
         store.memory = null
         val fetcher = fetcher()
-        assertThrows(NasException::class.java) { kotlinx.coroutines.runBlocking { NasFetcher(nas, store, movies, movies, turn, gate, joined, kotlinx.coroutines.Dispatchers.Unconfined).signIn(account.copy(password = "no")) } }
+        assertThrows(NasException::class.java) { kotlinx.coroutines.runBlocking { NasFetcher(nas, store, movies, movies, turn, gate, again, kotlinx.coroutines.Dispatchers.Unconfined).signIn(account.copy(password = "no")) } }
         assertNull(store.memory)
         fetcher.signIn(account)
         assertEquals(listOf("TV"), fetcher.folders(""))
@@ -273,7 +273,7 @@ class NasFetcherTest {
         advanceTimeBy(10.minutes)
         assertEquals(0, nas.connects)
         gate.value = null
-        joined.emit(Unit)
+        again.emit(Unit)
         pass()
         assertEquals(2, fetcher.status.value.shows.size)
     }
@@ -281,7 +281,7 @@ class NasFetcherTest {
     @Test fun aNasThatMovedIsFoundAgainByItsId() = runTest {
         nas.at = mapOf("10.0.0.5" to "stranger", "10.0.0.7" to "nas-1")
         val places = listOf(app.backseat.protocol.NasPlace("Other", "10.0.0.5"), app.backseat.protocol.NasPlace("Home", "10.0.0.7"))
-        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler), find = { places })
+        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler), find = { places })
         backgroundScope.launch { fetcher.run() }
         runCurrent()
         assertEquals("10.0.0.7", store.memory!!.account.address)
@@ -290,7 +290,7 @@ class NasFetcherTest {
     }
 
     @Test fun aFolderJustChosenIsBeingLookedAt() = runTest {
-        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler))
         fetcher.use("Elsewhere")
         assertTrue("before anything ran", fetcher.status.value.looking)
         backgroundScope.launch { fetcher.run() }
@@ -300,7 +300,7 @@ class NasFetcherTest {
 
     @Test fun awayFromHomeItSaysSoRatherThanThatThereIsNothing() = runTest {
         gate.value = NasWait.NoWifi
-        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler))
         fetcher.use("TV")
         backgroundScope.launch { fetcher.run() }
         runCurrent()

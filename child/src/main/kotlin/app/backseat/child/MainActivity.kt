@@ -350,6 +350,8 @@ class MainActivity : ComponentActivity() {
                 missing = status?.missing.orEmpty(),
                 sideInsetDp = sideInsetDp,
                 onSideInsetDp = ::changeSideInset,
+                saveBattery = service.saveBattery.collectAsState().value,
+                onSaveBattery = service::saveBattery,
                 remotes = service.remotes,
                 pairing = service.pairing,
                 hasBluetooth = service.hasBluetooth,

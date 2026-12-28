@@ -53,6 +53,8 @@
     <string name="settings_camera_back">Kamera: tylna</string>
     <string name="settings_side_margin">Margines boczny</string>
     <string name="settings_side_margin_value">%1$d dp</string>
+    <string name="settings_save_battery_on">Oszczędzanie baterii na postoju: włączone</string>
+    <string name="settings_save_battery_off">Oszczędzanie baterii na postoju: wyłączone</string>
     <string name="settings_setup_missing">Nieskonfigurowane: %1$s. Uruchom konfigurację ponownie.</string>
     <string name="settings_bluetooth_turn_on">Włącz Bluetooth</string>
     <string name="settings_add_remote">Dodaj pilota</string>

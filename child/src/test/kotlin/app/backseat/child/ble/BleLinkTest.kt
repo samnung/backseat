@@ -58,6 +58,7 @@ class BleLinkTest {
     private val battery = FakeBattery()
     private val registry = RemoteRegistry(store, wallClock = { WALL })
     private val logs = mutableListOf<String>()
+    private var asked = 0
 
     private lateinit var test: TestScope
     private lateinit var controller: CarController
@@ -68,7 +69,7 @@ class BleLinkTest {
         controller = CarController(engine, device, store, FakeSource(videos), camera, backgroundScope, battery = battery)
         controller.refreshLibrary()
         desk = PairingDesk(registry, backgroundScope, clock = { testScheduler.currentTime })
-        val link = BleLink(port, controller, registry, desk, backgroundScope, log = { logs += it })
+        val link = BleLink(port, controller, registry, desk, backgroundScope, log = { logs += it }, asked = { asked++ })
         link.start()
         runCurrent()
         return link
@@ -310,6 +311,26 @@ class BleLinkTest {
         advance(2_000)
         assertEquals(4, phone.states.size)
         assertEquals(controller.state.value, phone.states.last())
+    }
+
+    @Test fun aPhoneThatConnectsOrWritesIsToldAtOnceButOnlyARemoteIsASession() = runTest {
+        val link = link()
+        port.emit(BleEvent.Connected(MUM)) // nothing else has run yet
+        assertEquals(1, asked)
+        runCurrent()
+        assertEquals("a stranger", 0, link.sessions.value)
+        val phone = Phone(DAD).inSession(registry.pairByHand())
+        assertEquals(1, link.sessions.value)
+        val before = asked
+        advance(10_000)
+        assertEquals("the player's own messages do not count", before, asked)
+        phone.disconnected()
+        assertEquals(0, link.sessions.value)
+        val other = registry.pairByHand()
+        Phone(DAD).inSession(other)
+        registry.remove(other.remoteId)
+        runCurrent()
+        assertEquals("removed", 0, link.sessions.value)
     }
 
     @Test fun aBatteryChangeIsSentLikeAnyOther() = runTest {

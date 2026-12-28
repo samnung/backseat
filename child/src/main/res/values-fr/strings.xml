@@ -53,6 +53,8 @@
     <string name="settings_camera_back">Caméra : arrière</string>
     <string name="settings_side_margin">Marge latérale</string>
     <string name="settings_side_margin_value">%1$d dp</string>
+    <string name="settings_save_battery_on">Économiser la batterie à l’arrêt : activé</string>
+    <string name="settings_save_battery_off">Économiser la batterie à l’arrêt : désactivé</string>
     <string name="settings_setup_missing">Non configuré : %1$s. Relancez la configuration pour corriger.</string>
     <string name="settings_bluetooth_turn_on">Activer le Bluetooth</string>
     <string name="settings_add_remote">Ajouter une télécommande</string>

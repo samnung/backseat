@@ -34,13 +34,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import java.io.IOException
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * Fetches the shows a parent wants from the NAS, with no remote around: one video at a time, going on where
- * it stopped, and only while [gate] has no objection. [joined] says when the phone joined a Wi-Fi network.
+ * it stopped, and only while [gate] has no objection. [again] says when to look at the NAS again: the phone has
+ * joined a Wi-Fi network, or it is time to.
  *
  * Nothing here can disturb the player: whatever goes wrong ends up in [status].
  */
@@ -52,7 +52,7 @@ class NasFetcher(
     private val inbox: VideoInbox,
     private val turn: InboxTurn,
     private val gate: Flow<NasWait?>,
-    private val joined: Flow<Unit>,
+    private val again: Flow<Unit>,
     private val io: CoroutineDispatcher,
     /** What shares files on this network now. */
     private val find: suspend () -> List<NasPlace> = { emptyList() },
@@ -77,13 +77,7 @@ class NasFetcher(
     private fun startOver(fresh: Boolean) = round.update { Round(it.number + 1, fresh || it.fresh && looked.isEmpty()) }
 
     suspend fun run(): Unit = coroutineScope {
-        launch { joined.collect { startOver(fresh = true) } }
-        launch {
-            while (true) {
-                delay(LOOK_EVERY)
-                startOver(fresh = true)
-            }
-        }
+        launch { again.collect { startOver(fresh = true) } }
         round.collectLatest { round ->
             var fresh = round.fresh
             var pause = FIRST_PAUSE
@@ -354,7 +348,6 @@ class NasFetcher(
 
     private companion object {
         const val PIECE_BYTES = 1024 * 1024
-        val LOOK_EVERY = 3.hours
         val SETTLE = 10.seconds
         val FIRST_PAUSE = 30.seconds
         val LAST_PAUSE = 10.minutes
