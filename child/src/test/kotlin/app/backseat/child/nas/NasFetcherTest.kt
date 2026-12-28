@@ -95,6 +95,24 @@ class NasFetcherTest {
         assertEquals(2, movies.videos.size)
     }
 
+    @Test fun aShowTickedWhileTheNasIsLookedThroughDoesNotStopTheLook() = runTest {
+        lateinit var fetcher: NasFetcher
+        var ticked = false
+        nas.onList = { path ->
+            if (path == "TV/Pat a Mat" && !ticked) {
+                ticked = true
+                fetcher.want("Pat a Mat", true)
+            }
+        }
+        fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        backgroundScope.launch { fetcher.run() }
+        pass()
+        assertTrue(ticked)
+        assertFalse(fetcher.status.value.looking)
+        assertEquals(listOf(2, 2), fetcher.status.value.shows.map { it.videos })
+        assertEquals("the ticked show is here", 2, movies.videos.size)
+    }
+
     @Test fun aNewEpisodeComesByItself() = runTest {
         val fetcher = fetcher()
         fetcher.want("Pat a Mat", true)

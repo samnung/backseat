@@ -149,7 +149,8 @@ class NasFetcher(
         change { memory ->
             memory?.copy(wanted = if (wanted) memory.wanted + (show to memory.wanted[show].orEmpty()) else memory.wanted - show)
         }
-        startOver(fresh = false)
+        // A look under way goes on: what is wanted is only read after it, and starting over would leave it half done.
+        if (!status.value.looking) startOver(fresh = false)
     }
 
     fun forget() {
