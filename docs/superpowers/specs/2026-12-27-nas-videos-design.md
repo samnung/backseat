@@ -24,6 +24,10 @@ Everything else below is proposed here.
   has to be moved, and the remote does not show what fits or how far it is.
 - **The iPhone's Files app**, which can open a NAS: the videos go through the iPhone, are picked by hand,
   and both apps stay open. It needs no work and stays possible.
+- **Through the parent's phone, copied to the player on a drive.** Asked about by the owner on 2026-12-28.
+  Needs no Wi-Fi at the parked car, but copying waits while a video plays, which is most of a drive; the
+  parent's phone needs room for the show, and warms up with the hotspot on. Picking a whole folder on the
+  iPhone could be added later, for when the car is not at home.
 
 ## What the parent sees
 
@@ -54,7 +58,9 @@ From the NAS                12 GB free
 - On Wi-Fi that Android does not call metered, with the NAS in reach. Never over mobile data.
 - Nothing plays, and Sleep, the camera and the sound are off, as with copying between the phones.
 - Charging, or the battery above 50 %. Copying between the phones stops at 20 %; this runs unattended in a
-  parked car, and must not leave an empty phone for the morning.
+  parked car, and must not leave an empty phone for the morning. The owner says the parked player is on the
+  home Wi-Fi and slowly runs down (2026-12-28). It has charged on the way, so arriving home, when it joins the
+  network, is the best moment, and the download starts then.
 - At least 1 GB stays free.
 - It looks for new episodes of ticked shows when it joins a network, after a tick, and every 3 hours.
 - It gives way to a remote that is copying a video to the player, and goes on afterwards.
