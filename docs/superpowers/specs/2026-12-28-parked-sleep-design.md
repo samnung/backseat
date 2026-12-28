@@ -1,6 +1,6 @@
 # Let the parked phone sleep: design
 
-Not approved yet. Builds on the branch `nas-videos` (#46).
+Approved by the owner on 2026-12-28, with the test on the phone first. Builds on the branch `nas-videos` (#46).
 
 ## Why
 
