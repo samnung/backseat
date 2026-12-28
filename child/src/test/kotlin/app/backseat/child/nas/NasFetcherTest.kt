@@ -1,6 +1,8 @@
 package app.backseat.child.nas
 
 import app.backseat.child.library.InboxTurn
+import app.backseat.child.power.StayAwake
+import app.backseat.child.power.keepsAwake
 import app.backseat.protocol.KEEP_FREE_BYTES
 import app.backseat.protocol.NasProblem
 import app.backseat.protocol.NasWait
@@ -111,6 +113,55 @@ class NasFetcherTest {
         assertFalse(fetcher.status.value.looking)
         assertEquals(listOf(2, 2), fetcher.status.value.shows.map { it.videos })
         assertEquals("the ticked show is here", 2, movies.videos.size)
+    }
+
+    /** Hours the phone is held awake in a day, looking at the NAS every three hours. */
+    private suspend fun TestScope.hoursAwakeInADay(fetcher: NasFetcher, sleeping: Boolean = false): Double {
+        var since: Long? = null
+        var awake = 0L
+        val stayAwake = StayAwake(backgroundScope, { testScheduler.currentTime }) { hold ->
+            if (hold) since = testScheduler.currentTime else { awake += testScheduler.currentTime - since!!; since = null }
+        }
+        backgroundScope.launch { fetcher.status.collect { stayAwake.now(busy = false, sleeping = sleeping, atWork = it.keepsAwake) } }
+        repeat(8) {
+            advanceTimeBy(3.hours)
+            stayAwake.touch()
+            again.emit(Unit)
+        }
+        runCurrent()
+        stayAwake.close()
+        return awake / 3_600_000.0
+    }
+
+    @Test fun aNasThatIsOffDoesNotKeepThePhoneAwake() = runTest {
+        nas.problem = NasProblem.NotFound
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        val hours = hoursAwakeInADay(fetcher)
+        assertTrue("awake for $hours hours", hours < 5)
+        nas.problem = null
+        again.emit(Unit)
+        pass()
+        assertEquals("and it is not given up for good", 2, movies.videos.size)
+    }
+
+    @Test fun lookingAtTheNasDoesNotMakeSleepLonger() = runTest {
+        gate.value = NasWait.Busy
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        val hours = hoursAwakeInADay(fetcher, sleeping = true)
+        assertTrue("awake for $hours hours", hours < 6)
+    }
+
+    @Test fun aNasThatOftenBreaksOffIsNotGivenUpWhileVideosArrive() = runTest {
+        repeat(12) { nas.files["TV/Long/%02d.mp4".format(it)] = film(1000 + it, it) }
+        val fetcher = fetcher()
+        fetcher.want("Long", true)
+        var broken = 0
+        nas.onRead = { path -> if (path.endsWith("/%02d.mp4".format(broken + 1)) && nas.breaksAfter == Int.MAX_VALUE) { broken++; nas.breaksAfter = 0 } }
+        pass(3_600)
+        assertEquals(11, broken)
+        assertEquals(12, movies.videos.size)
     }
 
     @Test fun aNewEpisodeComesByItself() = runTest {

@@ -79,6 +79,8 @@ without a phone.
 - **The NAS.** Its "every 3 hours" is a timer that stands still while the phone sleeps. It becomes an alarm
   that Android delivers during Doze too, up to two hours late, set only while a show is ticked. The player stays awake for the look
   and the download.
+  What the NAS needs does not count for the four hours of Sleep, and a NAS that does not answer is tried for
+  a quarter of an hour and then left until the next alarm, or either would keep the phone awake all night.
 - **Being found.** A sleeping phone may not answer Bonjour. The remote already tries the last address first,
   and Bluetooth beside it.
 - **A way back.** Parent settings get a switch, **Save battery when parked**, on by default: if a phone turns

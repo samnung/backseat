@@ -74,14 +74,16 @@ class NasFetcher(
         publish()
     }
 
-    private fun startOver(fresh: Boolean) = round.update { Round(it.number + 1, fresh || it.fresh && looked.isEmpty()) }
+    private fun startOver(fresh: Boolean) = round.update { Round(it.number + 1, fresh || looked.isEmpty() || null in looked.values) }
 
     suspend fun run(): Unit = coroutineScope {
         launch { again.collect { startOver(fresh = true) } }
         round.collectLatest { round ->
             var fresh = round.fresh
             var pause = FIRST_PAUSE
+            if (!fresh) _status.update { it.copy(looking = false) } // a look that this round cut off
             while (true) {
+                val before = store.memory
                 try {
                     if (fresh) look()
                     fresh = false
@@ -95,8 +97,11 @@ class NasFetcher(
                     _status.update { it.copy(problem = problem, looking = false, fetching = null, wait = null) }
                     // A sign-in that was refused is not repeated by itself: a NAS may lock its user out.
                     if (problem == NasProblem.Refused || problem == NasProblem.Another) return@collectLatest
+                    if (store.memory != before) pause = FIRST_PAUSE // it got somewhere
+                    // A NAS that is off stays off for a while: trying on and on would keep the phone awake. [again] will tell.
+                    if (pause > LAST_PAUSE) return@collectLatest
                     delay(pause)
-                    pause = minOf(pause * 2, LAST_PAUSE)
+                    pause *= 2
                     fresh = true
                 }
             }
@@ -350,6 +355,6 @@ class NasFetcher(
         const val PIECE_BYTES = 1024 * 1024
         val SETTLE = 10.seconds
         val FIRST_PAUSE = 30.seconds
-        val LAST_PAUSE = 10.minutes
+        val LAST_PAUSE = 8.minutes
     }
 }

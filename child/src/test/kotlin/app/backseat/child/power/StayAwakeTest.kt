@@ -1,8 +1,12 @@
 package app.backseat.child.power
 
+import app.backseat.child.pairing.PairingMode
 import app.backseat.protocol.NasStatus
 import app.backseat.protocol.PlayerState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -124,6 +128,20 @@ class StayAwakeTest {
         assertFalse("nothing went on for ten minutes", held)
     }
 
+    @Test fun whatThePlayerDoesByItselfHoldsButDoesNotMakeSleepLonger() = runTest {
+        val awake = stayAwake()
+        awake.now(busy = false, sleeping = true)
+        pass(3.hours + 55.minutes)
+        awake.now(busy = false, sleeping = true, atWork = true)
+        pass(1.hours)
+        assertTrue("while it works", held)
+        awake.now(busy = false, sleeping = true, atWork = false)
+        pass(9.minutes)
+        assertTrue(held)
+        pass(1.minutes)
+        assertFalse(held)
+    }
+
     @Test fun closedItLetsGoForGood() = runTest {
         val awake = stayAwake()
         awake.close()
@@ -134,10 +152,24 @@ class StayAwakeTest {
         assertEquals(listOf(true, false), holds)
     }
 
-    @Test fun whatThePlayerIsBusyWith() {
-        assertFalse(PlayerState().keepsAwake)
-        assertTrue(PlayerState(playing = true).keepsAwake)
-        assertTrue(PlayerState(charging = true).keepsAwake)
+    private fun busyWith(
+        saveBattery: Boolean = true, screenOn: Boolean = false, player: PlayerState = PlayerState(), wifi: Int = 0, bluetooth: Int = 0,
+        pairing: PairingMode = PairingMode.Closed,
+    ) = runBlocking { busy(flowOf(saveBattery), flowOf(screenOn), flowOf(player), flowOf(wifi), flowOf(bluetooth), flowOf(pairing)).first() }
+
+    @Test fun eachReasonAloneKeepsThePhoneAwake() {
+        assertFalse("a parked phone", busyWith())
+        assertFalse("Sleep has its own rule", busyWith(player = PlayerState(sleeping = true)))
+        assertTrue("the switch is off", busyWith(saveBattery = false))
+        assertTrue(busyWith(screenOn = true))
+        assertTrue(busyWith(player = PlayerState(playing = true)))
+        assertTrue(busyWith(player = PlayerState(charging = true)))
+        assertTrue("a remote over Wi-Fi", busyWith(wifi = 1))
+        assertTrue("a remote over Bluetooth", busyWith(bluetooth = 1))
+        assertTrue(busyWith(pairing = PairingMode.Open("123456", 0, false)))
+    }
+
+    @Test fun theNasKeepsThePhoneAwakeOnlyWhileItIsBeingUsed() {
         assertFalse(NasStatus(address = "nas").keepsAwake)
         assertTrue(NasStatus(looking = true).keepsAwake)
         assertTrue(NasStatus(fetching = "Krtek").keepsAwake)

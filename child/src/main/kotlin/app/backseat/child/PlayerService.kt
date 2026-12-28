@@ -52,6 +52,7 @@ import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.PairingMode
 import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.power.StayAwake
+import app.backseat.child.power.busy
 import app.backseat.child.power.keepsAwake
 import app.backseat.child.server.Nsd
 import app.backseat.child.server.RemoteServer
@@ -235,10 +236,10 @@ class PlayerService : Service() {
         saveBattery.value = store.saveBattery
         stayAwake = StayAwake(scope, SystemClock::elapsedRealtime, hold = holdPhoneAwake())
         val nas = startNas()
-        startServer(nas)
+        val remote = startServer(nas)
         nsd = Nsd(this).also { it.start() }
         startBluetooth()
-        watchWhatGoesOn(nas)
+        watchWhatGoesOn(remote, nas)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -302,7 +303,7 @@ class PlayerService : Service() {
     }
 
     /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
-    private fun startServer(nas: NasDesk) {
+    private fun startServer(nas: NasDesk): RemoteServer {
         val remote = RemoteServer(
             controller, camera, controller.cameraWatchers,
             thumb = { thumbnails.jpeg(it) },
@@ -331,6 +332,7 @@ class PlayerService : Service() {
                 delay(SERVER_RETRY_MS)
             }
         }
+        return remote
     }
 
     /**
@@ -370,25 +372,15 @@ class PlayerService : Service() {
         }
     }
 
-    /**
-     * Tells [stayAwake] what goes on. The camera and the microphone are not among it: they only run for a
-     * remote that is connected. A remote wakes the sleeping phone by connecting, over Wi-Fi or Bluetooth.
-     */
-    private fun watchWhatGoesOn(nas: NasDesk) {
-        val busy = combine(
-            listOf(
-                saveBattery.map { !it },
-                screenOn,
-                controller.state.map { it.keepsAwake },
-                server?.sessions?.map { it > 0 } ?: flowOf(false),
-                bleLink?.sessions?.map { it > 0 } ?: flowOf(false),
-                pairing.mode.map { it is PairingMode.Open },
-                nas.status.map { it.keepsAwake },
-            ),
-        ) { reasons -> reasons.any { it } }
+    /** Tells [stayAwake] what goes on. A remote wakes the sleeping phone by connecting, over Wi-Fi or Bluetooth. */
+    private fun watchWhatGoesOn(remotes: RemoteServer, nas: NasDesk) {
+        val busy = busy(
+            saveBattery, screenOn, controller.state,
+            wifi = remotes.sessions, bluetooth = bleLink?.sessions ?: flowOf(0), pairing = pairing.mode,
+        )
         scope.launch {
-            combine(busy, controller.state.map { it.sleeping }, ::Pair).distinctUntilChanged()
-                .collect { (busy, sleeping) -> stayAwake.now(busy, sleeping) }
+            combine(busy, controller.state.map { it.sleeping }, nas.status.map { it.keepsAwake }, ::Triple).distinctUntilChanged()
+                .collect { (busy, sleeping, atWork) -> stayAwake.now(busy, sleeping, atWork) }
         }
     }
 
