@@ -283,7 +283,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 - Pairing and the sealed links are tested without phones. The Bluetooth link has not run on real phones yet; the iOS Simulator has no Bluetooth.
 - The Android remote has run on emulators only.
 - The sound has been heard on a real iPhone. Its return after a phone call, the beep and the notifications are untested on a real one.
-- The player lets the phone sleep ten minutes after the last thing that went on, and a remote wakes it by connecting. On the one phone this was tried on (Galaxy Note 20, Android 13, with an early version) that took 2 to 5 seconds after an hour in a parked car. How much battery it saves has not been measured. If another phone does not wake, turn off **Save battery when parked** in parent settings.
+- The player lets the phone sleep ten minutes after the last thing that went on, and a remote wakes it by connecting. On the one phone this was tried on (Galaxy Note 20, Android 13, with an early version) that took 2 to 5 seconds after an hour in a parked car. In 4.5 hours it used about 0.75 % of the battery an hour, against 2.5 % before. If another phone does not wake, turn off **Save battery when parked** in parent settings.
 - Copying videos between the phones has run in the iOS Simulator against emulators, not yet on real phones.
 - Downloading from a NAS has run on an emulator against Samba, not yet on a real phone or with a NAS from a shop.
 - There is no child role on iOS: the iPhone plays the videos but does not lock. For that, iOS has Guided Access (Settings, Accessibility).

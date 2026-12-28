@@ -49,7 +49,9 @@ On the player's phone, before anything is built:
    and for 2 minutes after, and writes down when the phone slept and what woke it. Unplugged, screen off, left
    alone for an hour; then the remote is opened from inside the house, a few times.
    *Result, 28 December:* after an hour in the car the remote connected in 2 to 5 seconds, against almost at
-   once before, every time. What the phone wrote down about its sleep has still to be read.
+   once before, every time. The phone wrote down that it had slept for
+   96 % of the hour before the first of them. Wi-Fi woke it several times and Bluetooth once. In 4.5 hours on
+   battery it used 145 mAh, about 0.75 % an hour, a third of what it used before.
 2. **How fast does it drain now?** Measured, see above.
 
 (Making the wake lock ineffective from outside, `appops set … WAKE_LOCK ignore`, was the first idea. Tried on
