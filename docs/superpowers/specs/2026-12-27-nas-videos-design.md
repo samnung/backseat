@@ -1,6 +1,6 @@
 # Shows from the NAS: design
 
-Issue #41. Waiting for the owner's approval. Builds on the branch `episode-limit` (#44), which holds the languages (#45).
+Issue #41. Approved by the owner on 2026-12-28. Builds on the branch `episode-limit` (#44), which holds the languages (#45).
 
 ## Why
 
