@@ -7,7 +7,11 @@ Approved by the owner on 2026-12-28, with the test on the phone first. Builds on
 The player's phone usually stays in the parked car, on its battery and on the home Wi-Fi, and slowly runs
 down. The player takes a wake lock and a high-performance Wi-Fi lock when it starts and holds both until it
 is closed (`PlayerService.acquireLocks`), whether anything plays or not. So the processor never sleeps and
-the Wi-Fi never saves power. How much of the drain that is has not been measured.
+the Wi-Fi never saves power.
+
+Measured on the player's phone, from its own battery statistics of 27–28 December: 2321 mAh in 21.8 hours
+on battery, 2317 of them with the screen off, about 2.5 % of the battery an hour. The processor did not sleep
+at all in that time, and the player's wake lock was held for all of it.
 
 It also matters for the NAS: shows are downloaded only above 50 % or while charging.
 
@@ -41,15 +45,17 @@ It also matters for the NAS: shows are downloaded only above 50 % or while charg
 
 On the player's phone, before anything is built:
 
-1. **Can it be woken?** Android can make the player's wake lock ineffective from outside
-   (`appops set app.backseat.child WAKE_LOCK ignore`), with the app as it is. Unplugged, screen off, left
-   alone for an hour; then the remote is opened from inside the house, a few times. Afterwards the setting
-   goes back to `allow`. The Wi-Fi lock stays in this test, so step 3 has to repeat it with both gone.
-2. **How fast does it drain now?** The battery level in the evening and in the morning, unplugged.
+1. **Can it be woken?** A throwaway version of the player that holds both locks only while something goes on,
+   and for 2 minutes after, and writes down when the phone slept and what woke it. Unplugged, screen off, left
+   alone for an hour; then the remote is opened from inside the house, a few times.
+2. **How fast does it drain now?** Measured, see above.
+
+(Making the wake lock ineffective from outside, `appops set … WAKE_LOCK ignore`, was the first idea. Tried on
+the phone: Android 13 goes on holding the processor awake, so that test would have proved nothing.)
 
 If it does not wake, this design is not built, and we choose again.
 
-3. After building: both again, with the new version.
+3. After building: both again, with the real version.
 
 ## When the player stays awake
 
