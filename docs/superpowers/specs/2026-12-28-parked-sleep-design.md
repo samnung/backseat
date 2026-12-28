@@ -65,7 +65,7 @@ While any of these holds, and for 10 minutes after the last of them:
 
 - a video plays, or the screen is on;
 - a remote is connected, or anything has just connected over Wi-Fi or Bluetooth;
-- the camera or the microphone runs, or pairing is open;
+- pairing is open (the camera and the microphone run only for a remote that is connected);
 - something is copied from a phone or downloaded from the NAS;
 - Sleep is on, but at most 4 hours after the last remote left, so that a forgotten Sleep does not cost a
   night. After that the phone can still be reached like a parked one;
@@ -77,7 +77,7 @@ without a phone.
 ## What has to change with it
 
 - **The NAS.** Its "every 3 hours" is a timer that stands still while the phone sleeps. It becomes an alarm
-  that Android delivers during Doze too, set only while a show is ticked. The player stays awake for the look
+  that Android delivers during Doze too, up to two hours late, set only while a show is ticked. The player stays awake for the look
   and the download.
 - **Being found.** A sleeping phone may not answer Bonjour. The remote already tries the last address first,
   and Bluetooth beside it.

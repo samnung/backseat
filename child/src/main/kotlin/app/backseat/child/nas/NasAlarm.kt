@@ -15,8 +15,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 
 /**
- * Rings about [every] three hours while it is collected, also in a phone that sleeps, where a timer would
- * stand still. Android keeps the phone awake only until the receiver returns: [woke] is called in it.
+ * Rings [every] three hours or up to about two later while it is collected, also in a phone that sleeps,
+ * where a timer would stand still. Android keeps the phone awake only until the receiver returns: [woke] is called in it.
  */
 class NasAlarm(private val context: Context, private val every: Duration = 3.hours, private val woke: () -> Unit) {
     val rings: Flow<Unit> = callbackFlow {
@@ -24,7 +24,7 @@ class NasAlarm(private val context: Context, private val every: Duration = 3.hou
         val intent = PendingIntent.getBroadcast(
             context, 0, Intent(ACTION).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        // Not exact: a few minutes do not matter, and exact alarms need a permission.
+        // Not exact: when does not matter much, and exact alarms need a permission.
         fun set() = alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + every.inWholeMilliseconds, intent)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
