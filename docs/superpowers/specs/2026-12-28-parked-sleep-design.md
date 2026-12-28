@@ -48,6 +48,8 @@ On the player's phone, before anything is built:
 1. **Can it be woken?** A throwaway version of the player that holds both locks only while something goes on,
    and for 2 minutes after, and writes down when the phone slept and what woke it. Unplugged, screen off, left
    alone for an hour; then the remote is opened from inside the house, a few times.
+   *Result, 28 December:* after an hour in the car the remote connected in 2 to 5 seconds, against almost at
+   once before, every time. What the phone wrote down about its sleep has still to be read.
 2. **How fast does it drain now?** Measured, see above.
 
 (Making the wake lock ineffective from outside, `appops set … WAKE_LOCK ignore`, was the first idea. Tried on
