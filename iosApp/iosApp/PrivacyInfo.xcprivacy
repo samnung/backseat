@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-	The remote collects nothing and tracks no one. The three API categories are the "required reason"
+	The remote collects nothing and tracks no one. The four API categories are the "required reason"
 	APIs the built app links against:
-	- UserDefaults: the remembered player address and Bluetooth pairing (CA92.1: read and written by this app only).
-	- File timestamp: stat/fstat from the Kotlin and Compose runtime on the app's own files (C617.1).
+	- UserDefaults: the remembered player address and which videos to copy (CA92.1: read and written by this app only).
+	- File timestamp: stat/fstat/lstat, for the size of the videos in the app's own folder and by the Kotlin and
+	  Compose runtime (C617.1).
+	- Disk space: whether a video fits before it is copied to this phone; the parent is told when not (E174.1).
+	  It must not leave the phone: do not send it to the player.
 	- System boot time: mach_absolute_time, for elapsed time inside the app (35F9.1).
 	Check again with `nm -u` on the built binary when a dependency is added.
 -->
@@ -32,6 +35,14 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
 			</array>
 		</dict>
 		<dict>
