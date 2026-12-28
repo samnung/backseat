@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -146,11 +145,8 @@ internal fun ScreenHeader(title: String, onBack: () -> Unit, end: (@Composable (
         BigButton("btn_back", Modifier.size(width = BUTTON_HEIGHT, height = BUTTON_MIN_HEIGHT), stringResource(Res.string.back), radius = 20.dp, onClick = onBack) {
             GlyphIcon(Glyph.Back, it, 30.dp)
         }
-        Label(title, colors.ink, 26f, FontWeight.Bold, Modifier.weight(1f, fill = false), minSize = 13f)
-        if (end != null) {
-            Spacer(Modifier.weight(0.01f))
-            end()
-        }
+        Box(Modifier.weight(1f)) { Label(title, colors.ink, 26f, FontWeight.Bold, minSize = 13f) }
+        end?.invoke()
     }
 }
 

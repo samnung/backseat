@@ -176,7 +176,9 @@
     <string name="nas_free">%1$s frei auf dem Player</string>
     <string name="nas_looking">Der Inhalt des NAS wird gelesen…</string>
     <string name="nas_tick">Kreuzen Sie an, was geladen werden soll</string>
+    <string name="nas_when">Der Player lädt in Ihrem WLAN zu Hause, wenn nichts läuft und er am Strom ist oder über %1$s hat.</string>
     <string name="nas_done">Alles Angekreuzte ist auf dem Player</string>
+    <string name="nas_new">Neue Folgen dieser Serien werden von selbst geladen.</string>
     <string name="nas_fetching">„%1$s“ wird geladen</string>
     <string name="nas_soon">Der Download beginnt gleich</string>
     <string name="nas_may_close">Sie können diese App schließen. Der Player macht allein weiter.</string>

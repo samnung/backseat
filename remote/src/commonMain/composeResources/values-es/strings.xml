@@ -183,7 +183,9 @@
     <string name="nas_free">%1$s libres en el reproductor</string>
     <string name="nas_looking">Mirando qué hay en el NAS…</string>
     <string name="nas_tick">Marca las series que quieres descargar</string>
+    <string name="nas_when">El reproductor descarga con el Wi-Fi de casa cuando no se reproduce nada y se carga o supera el %1$s.</string>
     <string name="nas_done">Todo lo marcado está en el reproductor</string>
+    <string name="nas_new">Los episodios nuevos de estas series se descargan solos.</string>
     <string name="nas_fetching">Descargando «%1$s»</string>
     <string name="nas_soon">La descarga empieza enseguida</string>
     <string name="nas_may_close">Puedes cerrar esta aplicación. El reproductor sigue solo.</string>

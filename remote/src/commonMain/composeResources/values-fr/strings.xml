@@ -183,7 +183,9 @@
     <string name="nas_free">%1$s libres sur le lecteur</string>
     <string name="nas_looking">Lecture du contenu du NAS…</string>
     <string name="nas_tick">Cochez les séries à télécharger</string>
+    <string name="nas_when">Le lecteur télécharge sur votre Wi-Fi à la maison quand rien ne joue, en charge ou au-dessus de %1$s.</string>
     <string name="nas_done">Tout ce que vous avez coché est sur le lecteur</string>
+    <string name="nas_new">Les nouveaux épisodes de ces séries sont téléchargés automatiquement.</string>
     <string name="nas_fetching">Téléchargement de « %1$s »</string>
     <string name="nas_soon">Le téléchargement va commencer</string>
     <string name="nas_may_close">Vous pouvez fermer cette appli. Le lecteur continue seul.</string>

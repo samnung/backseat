@@ -125,6 +125,7 @@ class LanguagesTest {
             add("soon" to NasUi(signedIn.copy(fetching = null)))
             add("none wanted" to NasUi(signedIn.copy(fetching = null, shows = shows.drop(2))))
             add("no shows" to NasUi(signedIn.copy(fetching = null, shows = emptyList())))
+            add("away" to NasUi(signedIn.copy(fetching = null, shows = emptyList(), wait = NasWait.NoWifi)))
             add("reading" to NasUi(signedIn.copy(looking = true)))
         }.map { (what, ui) -> Shown("nas $what") { NasScreen(ui, NoNasActions) {} } }
         val withNas = Shown("videos with nas") { VideosScreen(connected(player, library("A" to listOf(video("v1")))), { null }, {}, {}, onNas = {}) }

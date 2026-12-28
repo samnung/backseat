@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -118,7 +119,13 @@ private fun SignIn(ui: NasUi, actions: NasActions) {
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") } // only for as long as this is on the screen
     val ready = !ui.signingIn && address.isNotBlank() && share.isNotBlank() && user.isNotBlank() && password.isNotEmpty()
-    val go = { if (ready) actions.signIn(address.trim(), share.trim(), user.trim(), password) }
+    val focus = LocalFocusManager.current
+    val go = {
+        if (ready) {
+            focus.clearFocus() // puts the keyboard away: the answer comes under it
+            actions.signIn(address.trim(), share.trim(), user.trim(), password)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BasicText(stringResource(Res.string.nas_intro), Modifier.padding(horizontal = 4.dp), style = textStyle(16f, FontWeight.Medium, c.muted))
         val places = ui.places
@@ -194,23 +201,29 @@ private fun LazyListScope.folders(ui: NasUi, status: NasStatus, actions: NasActi
 
 internal data class NasWords(val line: String, val detail: String? = null, val warns: Boolean = false)
 
+/** The player's limit for downloading on its battery. */
+private const val HALF = "50\u00a0%"
+
 @Composable
 internal fun nasWords(status: NasStatus): NasWords {
     val wanted = status.shows.filter { it.wanted }
     val left = wanted.sumOf { it.leftBytes }
     val problem = status.problem
+    val waits = status.wait != null && (wanted.isNotEmpty() || status.shows.isEmpty())
     return when {
         problem != null -> NasWords(problemWords(problem), warns = true)
         status.looking -> NasWords(stringResource(Res.string.nas_looking))
-        wanted.isEmpty() -> NasWords(stringResource(if (status.shows.isEmpty()) Res.string.nas_no_shows else Res.string.nas_tick))
+        wanted.isEmpty() && !waits ->
+            if (status.shows.isEmpty()) NasWords(stringResource(Res.string.nas_no_shows))
+            else NasWords(stringResource(Res.string.nas_tick), stringResource(Res.string.nas_when, HALF))
         status.missingBytes > 0 -> NasWords(stringResource(Res.string.nas_full, formatBytes(status.missingBytes)), warns = true)
-        left == 0L -> NasWords(stringResource(Res.string.nas_done))
+        left == 0L && wanted.isNotEmpty() && wanted.none { it.videos == null } -> NasWords(stringResource(Res.string.nas_done), stringResource(Res.string.nas_new))
         status.fetching != null -> NasWords(stringResource(Res.string.nas_fetching, status.fetching!!), stringResource(Res.string.nas_may_close))
-        status.wait != null -> NasWords(
+        waits -> NasWords(
             stringResource(Res.string.nas_waits),
             when (status.wait!!) {
                 NasWait.Busy -> stringResource(Res.string.nas_waits_busy)
-                NasWait.Battery -> stringResource(Res.string.nas_waits_battery, "50\u00a0%")
+                NasWait.Battery -> stringResource(Res.string.nas_waits_battery, HALF)
                 NasWait.NoWifi -> stringResource(Res.string.nas_waits_wifi)
                 NasWait.Remote -> stringResource(Res.string.nas_waits_remote)
             },
@@ -234,15 +247,17 @@ private fun StatusCard(status: NasStatus) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BasicText(words.line, Modifier.testTag("nas_line"), style = textStyle(18f, FontWeight.SemiBold, if (words.warns) c.warn else c.ink))
-        if (status.fetching != null && status.fetchingBytes > 0) {
-            val done = (status.fetchedBytes.toFloat() / status.fetchingBytes).coerceIn(0f, 1f)
+        // The bar and two lines keep their room: the rows below must not move away from under a finger that ticks several.
+        val done = if (status.fetching != null && status.fetchingBytes > 0) (status.fetchedBytes.toFloat() / status.fetchingBytes).coerceIn(0f, 1f) else null
+        if (status.shows.isNotEmpty()) {
             Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+                if (done == null) return@Canvas
                 val r = CornerRadius(size.height / 2)
                 drawRoundRect(c.segOff, cornerRadius = r)
                 drawRoundRect(c.segOn, size = Size(size.width * done, size.height), cornerRadius = r)
             }
         }
-        if (words.detail != null) BasicText(words.detail, Modifier.testTag("nas_detail"), style = textStyle(15f, FontWeight.Medium, c.muted))
+        if (words.detail != null || status.shows.isNotEmpty()) BasicText(words.detail.orEmpty(), Modifier.testTag("nas_detail"), style = textStyle(15f, FontWeight.Medium, c.muted), minLines = 2)
         BasicText(stringResource(Res.string.nas_free, formatBytes(status.roomBytes)), style = textStyle(15f, FontWeight.Medium, c.muted))
         // Told before it is full; what fits is fetched all the same.
         val tooMuch = status.shows.filter { it.wanted }.sumOf { it.leftBytes } - status.roomBytes
@@ -265,7 +280,7 @@ private fun ShowRow(show: NasShow, fetching: Boolean, onToggle: () -> Unit) {
                 val videos = show.videos
                 if (videos != null) BasicText(pluralStringResource(Res.plurals.nas_videos, videos, videos, formatBytes(show.bytes)), style = textStyle(15f, FontWeight.Medium, c.muted))
                 val had = when {
-                    videos == null || videos == 0 || show.have == 0 && !fetching -> null
+                    videos == null || videos == 0 -> null
                     show.have == videos -> stringResource(Res.string.nas_on_player)
                     else -> stringResource(Res.string.nas_have, show.have, videos)
                 }

@@ -270,4 +270,26 @@ class NasFetcherTest {
         assertEquals(2, fetcher.status.value.shows.size)
         assertEquals("the password went to the right one only", listOf("10.0.0.7"), nas.signedInAt.distinct())
     }
+
+    @Test fun aFolderJustChosenIsBeingLookedAt() = runTest {
+        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        fetcher.use("Elsewhere")
+        assertTrue("before anything ran", fetcher.status.value.looking)
+        backgroundScope.launch { fetcher.run() }
+        runCurrent()
+        assertFalse(fetcher.status.value.looking)
+    }
+
+    @Test fun awayFromHomeItSaysSoRatherThanThatThereIsNothing() = runTest {
+        gate.value = NasWait.NoWifi
+        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        fetcher.use("TV")
+        backgroundScope.launch { fetcher.run() }
+        runCurrent()
+        assertFalse(fetcher.status.value.looking)
+        assertEquals(NasWait.NoWifi, fetcher.status.value.wait)
+        fetcher.want("Krtek", true)
+        runCurrent()
+        assertEquals(NasWait.NoWifi, fetcher.status.value.wait)
+    }
 }

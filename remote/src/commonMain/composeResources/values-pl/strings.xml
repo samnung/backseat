@@ -190,7 +190,9 @@
     <string name="nas_free">%1$s wolne w odtwarzaczu</string>
     <string name="nas_looking">Sprawdzam, co jest na NAS…</string>
     <string name="nas_tick">Zaznacz seriale do pobrania</string>
+    <string name="nas_when">Odtwarzacz pobiera w domowej sieci Wi-Fi, gdy nic nie gra, a on się ładuje lub ma ponad %1$s.</string>
     <string name="nas_done">Wszystko, co zaznaczono, jest w odtwarzaczu</string>
+    <string name="nas_new">Nowe odcinki tych seriali pobiorą się same.</string>
     <string name="nas_fetching">Pobieranie „%1$s”</string>
     <string name="nas_soon">Pobieranie zaraz się zacznie</string>
     <string name="nas_may_close">Możesz zamknąć tę aplikację. Odtwarzacz działa dalej sam.</string>

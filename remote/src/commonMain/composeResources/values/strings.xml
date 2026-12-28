@@ -176,7 +176,9 @@
     <string name="nas_free">%1$s free on the player</string>
     <string name="nas_looking">Looking at what the NAS has…</string>
     <string name="nas_tick">Tick the shows to download</string>
+    <string name="nas_when">The player downloads on your home Wi-Fi while nothing plays, when charging or above %1$s.</string>
     <string name="nas_done">Everything you ticked is on the player</string>
+    <string name="nas_new">New episodes of these shows are downloaded by themselves.</string>
     <string name="nas_fetching">Downloading “%1$s”</string>
     <string name="nas_soon">Downloading starts in a moment</string>
     <string name="nas_may_close">You can close this app. The player carries on by itself.</string>

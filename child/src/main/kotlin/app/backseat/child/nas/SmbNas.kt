@@ -23,7 +23,7 @@ import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
-/** A NAS that speaks SMB 2.1 or newer, every message signed. Reads only. The address may end in `:port`. */
+/** A NAS that speaks SMB 2.1 or newer, every message signed, and encrypted where the NAS can (SMB 3). Reads only. The address may end in `:port`. */
 class SmbNas(private val sockets: () -> SocketFactory = { SocketFactory.getDefault() }) : Nas {
 
     override fun connect(account: NasAccount, expected: String?): NasSession = told {
@@ -31,6 +31,7 @@ class SmbNas(private val sockets: () -> SocketFactory = { SocketFactory.getDefau
             SmbConfig.builder()
                 .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
                 .withSigningRequired(true)
+                .withEncryptData(true) // where the server can; one that insists on it refuses a client that does not offer it
                 .withSocketFactory(sockets())
                 .withBufferSize(BUFFER_BYTES)
                 .withTimeout(TIMEOUT_S, TimeUnit.SECONDS)

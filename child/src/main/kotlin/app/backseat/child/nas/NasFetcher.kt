@@ -140,6 +140,7 @@ class NasFetcher(
         if (!isSafe(path)) return
         change { it?.copy(root = path, wanted = if (it.root == path) it.wanted else emptyMap()) }
         looked = emptyMap()
+        _status.update { it.copy(looking = store.memory?.root != null) } // at once, or it would seem that there are no shows
         startOver(fresh = true)
     }
 
@@ -195,7 +196,10 @@ class NasFetcher(
     private suspend fun look() {
         val memory = store.memory ?: return
         val root = memory.root ?: return
-        if (gate.first() == NasWait.NoWifi) return // nothing to look at; joining a network starts over
+        if (gate.first() == NasWait.NoWifi) {
+            _status.update { it.copy(looking = false) }
+            return // see [fetchWhenAllowed]
+        }
         _status.update { it.copy(looking = true, problem = null) }
         withContext(io) {
             here = Here(files.entries())
@@ -232,6 +236,13 @@ class NasFetcher(
 
     /** Returns once there is nothing left to fetch, or no room for it. */
     private suspend fun fetchWhenAllowed() {
+        if (store.memory?.root != null && (looked.isEmpty() || null in looked.values) && gate.first() == NasWait.NoWifi) {
+            // The NAS has not been looked at: to say that there is nothing to do would be wrong.
+            _status.update { it.copy(wait = NasWait.NoWifi, fetching = null) }
+            gate.first { it != NasWait.NoWifi }
+            startOver(fresh = true)
+            return
+        }
         if (next() == null) {
             _status.update { it.copy(wait = null, fetching = null, missingBytes = 0) }
             return

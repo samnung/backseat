@@ -190,7 +190,9 @@
     <string name="nas_free">V přehrávači je volných %1$s</string>
     <string name="nas_looking">Zjišťuji, co na NAS je…</string>
     <string name="nas_tick">Zaškrtněte pořady ke stažení</string>
+    <string name="nas_when">Přehrávač stahuje na domácí Wi-Fi, když nic nehraje a nabíjí se nebo má přes %1$s.</string>
     <string name="nas_done">Všechno zaškrtnuté je v přehrávači</string>
+    <string name="nas_new">Nové díly těchto pořadů se stáhnou samy.</string>
     <string name="nas_fetching">Stahuje se „%1$s“</string>
     <string name="nas_soon">Stahování za chvilku začne</string>
     <string name="nas_may_close">Aplikaci můžete zavřít. Přehrávač pokračuje sám.</string>
