@@ -78,9 +78,11 @@ From the NAS                12 GB free
 
 ## How
 
-- **SMB on the player**, version 2 or newer, with signing required. Library: smbj 0.15.0 (Apache-2.0). There
-  is a report of it being slow on Android (6 MB/s, about 20 GB an hour), so **the first step is a trial**:
-  smbj on Android 13 against a Samba server. The other candidate is jcifs 3 (LGPL-2.1).
+- **SMB on the player**, version 2.1 or newer, with signing required. Library: smbj 0.15.0 (Apache-2.0). It was
+  reported to be slow on Android (6 MB/s), so it was tried first, on 2026-12-28, on an Android 13 emulator
+  against Samba 4.21: 22 to 35 MB/s signed, 18 to 36 MB/s encrypted, the bytes identical to the original.
+  Reading 1 MiB at a time, one after another, is fast enough. jcifs 3 was faster (85 MB/s), but is LGPL-2.1,
+  and either is about as fast as the Wi-Fi or faster.
 - Behind an interface of its own, so choosing and resuming are tested without a NAS.
 - Videos go in through the existing inbox (`MediaStoreVideoInbox`); no new Android permission is needed.
 - The remote asks over a new sealed Wi-Fi socket, `/v3/nas`, request by request, as `/v3/files` does. Not over
