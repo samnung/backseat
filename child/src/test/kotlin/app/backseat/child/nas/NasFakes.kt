@@ -28,6 +28,7 @@ class FakeNas : Nas {
     var breaksAfter = Int.MAX_VALUE
     var reads = 0
     var onRead: (String) -> Unit = {}
+    var onList: (String) -> Unit = {}
     /** The ids by address; null: everywhere [id]. */
     var at: Map<String, String>? = null
     val signedInAt = mutableListOf<String>()
@@ -43,6 +44,7 @@ class FakeNas : Nas {
         return object : NasSession {
             override val serverId = id
             override fun list(path: String): List<NasEntry> {
+                onList(path)
                 val prefix = if (path.isEmpty()) "" else "$path/"
                 val inside = files.keys.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
                 if (inside.isEmpty() && path.isNotEmpty()) throw NasException(NasProblem.NoFolder)
