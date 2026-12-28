@@ -155,4 +155,56 @@
         <item quantity="many">Ha scelto di lasciarli sul lettore.</item>
         <item quantity="other">Ha scelto di lasciarli sul lettore.</item>
     </plurals>
+    <!-- nas -->
+    <string name="nas_title">Dal NAS</string>
+    <string name="nas_asking">Chiedo al lettore…</string>
+    <string name="nas_lost">Il lettore non risponde. Riprovo.</string>
+    <string name="nas_intro">Il lettore accede al Suo NAS e scarica le serie che seleziona. Lo fa da solo, anche con questa app chiusa.</string>
+    <string name="nas_searching">Cerco un NAS…</string>
+    <string name="nas_found">Trovato nella Sua rete</string>
+    <string name="nas_none_found">Nessun NAS trovato. Inserisca l’indirizzo.</string>
+    <string name="nas_address">Indirizzo</string>
+    <string name="nas_share">Cartella condivisa</string>
+    <string name="nas_user">Nome utente</string>
+    <string name="nas_password">Password</string>
+    <string name="nas_advice">Meglio un utente del NAS che possa solo leggere questa cartella. La password resta solo sul lettore, cifrata.</string>
+    <string name="nas_sign_in">Accedi</string>
+    <string name="nas_signing_in">Accesso in corso…</string>
+    <string name="nas_not_found">Il NAS non risponde</string>
+    <string name="nas_refused">Il NAS ha rifiutato il nome utente o la password</string>
+    <string name="nas_no_folder">Sul NAS non c’è questa cartella</string>
+    <string name="nas_another">A questo indirizzo risponde un altro NAS. Acceda di nuovo.</string>
+    <string name="nas_trouble">Qualcosa non va con il NAS. Riprovo.</string>
+    <string name="nas_where">Dove sono le serie?</string>
+    <string name="nas_where_hint">Apra la cartella in cui ogni serie ha la sua cartella.</string>
+    <string name="nas_use">Le serie sono qui</string>
+    <string name="nas_up">Cartella superiore</string>
+    <string name="nas_no_folders">Qui non ci sono cartelle</string>
+    <string name="nas_free">%1$s liberi sul lettore</string>
+    <string name="nas_looking">Guardo che cosa c’è sul NAS…</string>
+    <string name="nas_tick">Selezioni le serie da scaricare</string>
+    <string name="nas_done">Tutto ciò che ha selezionato è sul lettore</string>
+    <string name="nas_fetching">Scarico «%1$s»</string>
+    <string name="nas_soon">Il download inizia tra poco</string>
+    <string name="nas_may_close">Può chiudere questa app. Il lettore continua da solo.</string>
+    <string name="nas_waits">Il download è in attesa</string>
+    <string name="nas_waits_busy">Riprende quando nessun video è in riproduzione e Sonno, telecamera e audio sono spenti.</string>
+    <string name="nas_waits_battery">Riprende quando il lettore è in carica o sopra il %1$s.</string>
+    <string name="nas_waits_wifi">Riprende quando il lettore è sul Wi-Fi di casa.</string>
+    <string name="nas_waits_remote">Un telefono sta copiando un video sul lettore. Poi riprende.</string>
+    <string name="nas_full">Il lettore è pieno. Mancano %1$s.</string>
+    <string name="nas_wont_fit">Non ci sta tutto. Mancano %1$s.</string>
+    <string name="nas_on_player">Sul lettore</string>
+    <string name="nas_have">%1$d di %2$d sul lettore</string>
+    <string name="nas_no_shows">In questa cartella non ci sono serie. Ogni serie deve avere la sua cartella.</string>
+    <string name="nas_other_folder">Altra cartella</string>
+    <string name="nas_forget">Dimentica il NAS</string>
+    <string name="nas_forget_question">Dimenticare questo NAS?</string>
+    <string name="nas_forget_detail">L’accesso e le selezioni vengono dimenticati. Nessun video viene eliminato.</string>
+    <string name="nas_forget_yes">Dimentica</string>
+    <plurals name="nas_videos">
+        <item quantity="one">%1$d video, %2$s</item>
+        <item quantity="many">%1$d video, %2$s</item>
+        <item quantity="other">%1$d video, %2$s</item>
+    </plurals>
 </resources>

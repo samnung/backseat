@@ -162,4 +162,57 @@
         <item quantity="many">Podle vaší volby zůstává v přehrávači.</item>
         <item quantity="other">Podle vaší volby zůstávají v přehrávači.</item>
     </plurals>
+    <!-- nas -->
+    <string name="nas_title">Z NAS</string>
+    <string name="nas_asking">Ptám se přehrávače…</string>
+    <string name="nas_lost">Přehrávač neodpovídá. Zkouším to znovu.</string>
+    <string name="nas_intro">Přehrávač se přihlásí k vašemu NAS a stáhne pořady, které zaškrtnete. Dělá to sám, i když je tato aplikace zavřená.</string>
+    <string name="nas_searching">Hledám NAS…</string>
+    <string name="nas_found">Nalezeno ve vaší síti</string>
+    <string name="nas_none_found">Žádný NAS se nenašel. Zadejte jeho adresu.</string>
+    <string name="nas_address">Adresa</string>
+    <string name="nas_share">Sdílená složka</string>
+    <string name="nas_user">Uživatelské jméno</string>
+    <string name="nas_password">Heslo</string>
+    <string name="nas_advice">Nejlepší je uživatel NAS, který smí tuto složku jen číst. Heslo zůstává jen v přehrávači, zašifrované.</string>
+    <string name="nas_sign_in">Přihlásit</string>
+    <string name="nas_signing_in">Přihlašuji…</string>
+    <string name="nas_not_found">NAS neodpovídá</string>
+    <string name="nas_refused">NAS odmítl jméno nebo heslo</string>
+    <string name="nas_no_folder">Taková složka na NAS není</string>
+    <string name="nas_another">Na této adrese odpovídá jiný NAS. Přihlaste se znovu.</string>
+    <string name="nas_trouble">S NAS se něco nepovedlo. Zkouším to znovu.</string>
+    <string name="nas_where">Kde jsou pořady?</string>
+    <string name="nas_where_hint">Otevřete složku, ve které má každý pořad svou složku.</string>
+    <string name="nas_use">Pořady jsou tady</string>
+    <string name="nas_up">O složku výš</string>
+    <string name="nas_no_folders">Nejsou tu žádné složky</string>
+    <string name="nas_free">V přehrávači je volných %1$s</string>
+    <string name="nas_looking">Zjišťuji, co na NAS je…</string>
+    <string name="nas_tick">Zaškrtněte pořady ke stažení</string>
+    <string name="nas_done">Všechno zaškrtnuté je v přehrávači</string>
+    <string name="nas_fetching">Stahuje se „%1$s“</string>
+    <string name="nas_soon">Stahování za chvilku začne</string>
+    <string name="nas_may_close">Aplikaci můžete zavřít. Přehrávač pokračuje sám.</string>
+    <string name="nas_waits">Stahování čeká</string>
+    <string name="nas_waits_busy">Pokračuje, až nebude hrát video a budou vypnuté Spánek, kamera a zvuk.</string>
+    <string name="nas_waits_battery">Pokračuje, až se bude přehrávač nabíjet nebo bude mít přes %1$s.</string>
+    <string name="nas_waits_wifi">Pokračuje, až bude přehrávač na domácí Wi-Fi.</string>
+    <string name="nas_waits_remote">Telefon právě kopíruje video do přehrávače. Potom pokračuje.</string>
+    <string name="nas_full">Přehrávač je plný. Chybí %1$s.</string>
+    <string name="nas_wont_fit">Všechno se nevejde. Chybí %1$s.</string>
+    <string name="nas_on_player">V přehrávači</string>
+    <string name="nas_have">V přehrávači %1$d z %2$d</string>
+    <string name="nas_no_shows">V této složce žádné pořady nejsou. Každý pořad musí mít svou složku.</string>
+    <string name="nas_other_folder">Jiná složka</string>
+    <string name="nas_forget">Zapomenout NAS</string>
+    <string name="nas_forget_question">Zapomenout tento NAS?</string>
+    <string name="nas_forget_detail">Zapomene se přihlášení i zaškrtnutí. Žádné video se nesmaže.</string>
+    <string name="nas_forget_yes">Zapomenout</string>
+    <plurals name="nas_videos">
+        <item quantity="one">%1$d video, %2$s</item>
+        <item quantity="few">%1$d videa, %2$s</item>
+        <item quantity="many">%1$d videa, %2$s</item>
+        <item quantity="other">%1$d videí, %2$s</item>
+    </plurals>
 </resources>

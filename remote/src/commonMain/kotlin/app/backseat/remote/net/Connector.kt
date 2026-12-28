@@ -60,4 +60,7 @@ interface Connector {
 
     /** The `/v3/files` session with [pairing]; throws as [open] does. */
     suspend fun files(host: String, pairing: Pairing): FileLink = throw UnsupportedOperationException()
+
+    /** The `/v3/nas` session with [pairing]; throws as [open] does. */
+    suspend fun nas(host: String, pairing: Pairing): NasLink = throw UnsupportedOperationException()
 }

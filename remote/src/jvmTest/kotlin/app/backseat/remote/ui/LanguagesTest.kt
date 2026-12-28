@@ -17,6 +17,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import app.backseat.protocol.NasPlace
+import app.backseat.protocol.NasProblem
+import app.backseat.protocol.NasShow
+import app.backseat.protocol.NasStatus
+import app.backseat.protocol.NasWait
+import app.backseat.remote.nas.NasUi
 import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
@@ -101,18 +107,39 @@ class LanguagesTest {
             }
         }
         val videos = Shown("videos") { VideosScreen(connected(player, library("A" to listOf(video("v1"), video("x", playable = false)))), { null }, {}, {}) }
-        return main + phone + videos
+        val shows = listOf(NasShow("Krtek", 49, 3_100_000_000, 0, 49, true), NasShow("Bluey", 152, 48_400_000_000, 20_000_000_000, 114, true), NasShow("Pat a Mat", 1, 700_000_000, 700_000_000), NasShow("New"), NasShow("Empty", 0))
+        val nas = buildList {
+            val signedIn = NasStatus("192.168.100.200", "video", "TV", shows, roomBytes = 12_300_000_000, fetching = "Bluey", fetchedBytes = 5, fetchingBytes = 10)
+            add("asking" to NasUi())
+            add("lost" to NasUi(signedIn, lost = true))
+            add("looking for one" to NasUi(NasStatus()))
+            add("none found" to NasUi(NasStatus(), places = emptyList(), signingIn = true))
+            for (problem in NasProblem.entries) add("$problem" to NasUi(NasStatus(), places = listOf(NasPlace("DiskStation", "192.168.100.200")), problem = problem))
+            add("folders" to NasUi(signedIn, at = "TV/Kids", folders = listOf("Krtek", "Bluey")))
+            add("no folders" to NasUi(signedIn, at = "", folders = emptyList()))
+            add("fetching" to NasUi(signedIn))
+            for (wait in NasWait.entries) add("waits $wait" to NasUi(signedIn.copy(fetching = null, wait = wait)))
+            for (problem in NasProblem.entries) add("signed in $problem" to NasUi(signedIn.copy(problem = problem)))
+            add("full" to NasUi(signedIn.copy(fetching = null, missingBytes = 12_300_000_000)))
+            add("done" to NasUi(signedIn.copy(fetching = null, shows = shows.take(1))))
+            add("soon" to NasUi(signedIn.copy(fetching = null)))
+            add("none wanted" to NasUi(signedIn.copy(fetching = null, shows = shows.drop(2))))
+            add("no shows" to NasUi(signedIn.copy(fetching = null, shows = emptyList())))
+            add("reading" to NasUi(signedIn.copy(looking = true)))
+        }.map { (what, ui) -> Shown("nas $what") { NasScreen(ui, NoNasActions) {} } }
+        val withNas = Shown("videos with nas") { VideosScreen(connected(player, library("A" to listOf(video("v1")))), { null }, {}, {}, onNas = {}) }
+        return main + phone + videos + withNas + nas
     }
 
     /** All of them are told at the end: a word that is too long mostly is so in more than one place. */
     private val problems = mutableListOf<String>()
 
     /** Titles come from the parents' own files, and may be cut. */
-    private val ownNames = setOf("video_title")
+    private val ownNames = setOf("video_title", "nas_name")
 
     private fun ComposeUiTest.lookForCutTexts(where: String) {
         val texts = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
-        assertTrue(texts.size > 5, "no texts at $where")
+        assertTrue(texts.size > (if (", nas " in where) 1 else 5), "no texts at $where")
         for (node in texts) {
             if (node.config.getOrNull(SemanticsProperties.TestTag) in ownNames) continue
             val result = mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
@@ -176,4 +203,13 @@ class LanguagesTest {
             listOf("cs-CZ", "de-DE", "de-AT", "pt-PT", "sv-SE", "en-GB").map(lock),
         )
     }
+}
+
+internal object NoNasActions : NasActions {
+    override fun signIn(address: String, share: String, user: String, password: String) {}
+    override fun look(path: String) {}
+    override fun choose() {}
+    override fun stopChoosing() {}
+    override fun want(show: String, wanted: Boolean) {}
+    override fun forget() {}
 }

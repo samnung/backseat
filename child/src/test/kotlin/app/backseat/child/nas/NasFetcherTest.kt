@@ -1,0 +1,273 @@
+package app.backseat.child.nas
+
+import app.backseat.child.library.InboxTurn
+import app.backseat.protocol.KEEP_FREE_BYTES
+import app.backseat.protocol.NasProblem
+import app.backseat.protocol.NasWait
+import app.backseat.protocol.PlayerState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+private const val MB = 1024 * 1024
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NasFetcherTest {
+    private val nas = FakeNas().apply {
+        files["TV/Krtek/01.mp4"] = film(2 * MB + 5, 1)
+        files["TV/Krtek/02.mp4"] = film(3 * MB, 2)
+        files["TV/Pat a Mat/Série 1/Díl 2.mp4"] = film(100, 3)
+        files["TV/Pat a Mat/Série 1/Díl 10.mp4"] = film(110, 4)
+        files["TV/Pat a Mat/cover.jpg"] = film(9)
+        files["TV/beside.mp4"] = film(50)
+    }
+    private val account = NasAccount("nas.local", "video", "me", "right")
+    private val store = FakeNasStore(NasMemory(account, "nas-1", "TV"))
+    private val movies = FakeMovies()
+    private val turn = InboxTurn()
+    private val gate = MutableStateFlow<NasWait?>(null)
+    private val joined = MutableSharedFlow<Unit>()
+
+    private fun TestScope.fetcher() = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler))
+        .also { backgroundScope.launch { it.run() }; runCurrent() }
+
+    private fun TestScope.pass(seconds: Int = 15) { advanceTimeBy(seconds.seconds); runCurrent() }
+
+    @Test fun showsAreTheFoldersWithEverythingInside() = runTest {
+        val shows = fetcher().status.value.shows
+        assertEquals(listOf("Krtek", "Pat a Mat"), shows.map { it.name })
+        assertEquals(listOf(2, 2), shows.map { it.videos })
+        assertEquals(listOf(5L * MB + 5, 210L), shows.map { it.bytes })
+        pass()
+        assertTrue("nothing wanted, nothing fetched", movies.videos.isEmpty())
+    }
+
+    @Test fun aWantedShowIsFetchedWithItsFoldersInOrder() = runTest {
+        val fetcher = fetcher()
+        fetcher.want("Pat a Mat", true)
+        pass()
+        assertEquals(listOf("Pat a Mat/Série 1/Díl 2.mp4", "Pat a Mat/Série 1/Díl 10.mp4"), movies.videos.keys.toList())
+        assertArrayEquals(film(110, 4), movies.videos["Pat a Mat/Série 1/Díl 10.mp4"])
+        val show = fetcher.status.value.shows.last()
+        assertEquals(listOf(2, 2, 0L, true), listOf(show.videos, show.have, show.leftBytes, show.wanted))
+        assertNull(fetcher.status.value.fetching)
+        assertEquals("every session closed", 0, nas.open)
+    }
+
+    @Test fun whatIsOnThePlayerIsNotFetchedWhateverItIsCalled() = runTest {
+        movies.videos["Krtek/01.mp4"] = film(2 * MB + 5, 1)
+        movies.videos["Other/renamed.mp4"] = film(3 * MB, 2)
+        val fetcher = fetcher()
+        assertEquals("seen before it is wanted", 1, fetcher.status.value.shows[0].have)
+        fetcher.want("Krtek", true)
+        pass()
+        assertEquals(0L, movies.added)
+        assertEquals(2, fetcher.status.value.shows[0].have)
+    }
+
+    @Test fun aRemovedVideoStaysAwayUntilItsShowIsWantedAnew() = runTest {
+        val fetcher = fetcher()
+        fetcher.want("Pat a Mat", true)
+        pass()
+        movies.videos.remove("Pat a Mat/Série 1/Díl 2.mp4")
+        joined.emit(Unit)
+        pass()
+        assertEquals(1, movies.videos.size)
+        fetcher.want("Pat a Mat", false)
+        fetcher.want("Pat a Mat", true)
+        pass()
+        assertEquals(2, movies.videos.size)
+    }
+
+    @Test fun aNewEpisodeComesByItself() = runTest {
+        val fetcher = fetcher()
+        fetcher.want("Pat a Mat", true)
+        pass()
+        nas.files["TV/Pat a Mat/Série 2/Díl 1.mp4"] = film(77, 9)
+        advanceTimeBy(3.hours)
+        pass()
+        assertTrue("Pat a Mat/Série 2/Díl 1.mp4" in movies.videos)
+    }
+
+    @Test fun itStopsWhileAVideoPlaysAndGoesOnWhereItWas() = runTest {
+        nas.onRead = { if (movies.added >= 1L * MB) gate.value = NasWait.Busy }
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        pass()
+        assertEquals(NasWait.Busy, fetcher.status.value.wait)
+        assertTrue(movies.videos.isEmpty())
+        val before = movies.added
+        advanceTimeBy(1.hours)
+        assertEquals(before, movies.added)
+        nas.onRead = {}
+        gate.value = null
+        pass()
+        assertEquals(2, movies.videos.size)
+        assertEquals("no byte twice", 5L * MB + 5, movies.added)
+    }
+
+    @Test fun aBrokenConnectionIsTriedAgain() = runTest {
+        nas.breaksAfter = 4
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        pass()
+        assertEquals(NasProblem.Trouble, fetcher.status.value.problem)
+        pass(60)
+        assertEquals(2, movies.videos.size)
+        assertEquals(5L * MB + 5, movies.added)
+        assertNull(fetcher.status.value.problem)
+    }
+
+    @Test fun aRefusedSignInIsNotRepeatedByItself() = runTest {
+        nas.password = "changed"
+        val fetcher = fetcher()
+        assertEquals(NasProblem.Refused, fetcher.status.value.problem)
+        advanceTimeBy(2.hours)
+        assertEquals(1, nas.connects)
+    }
+
+    @Test fun anotherNasGetsNoSignIn() = runTest {
+        nas.id = "stranger"
+        assertEquals(NasProblem.Another, fetcher().status.value.problem)
+    }
+
+    @Test fun aRemoteComesFirst() = runTest {
+        nas.onRead = { if (movies.added >= 1L * MB && turn.awaited.value == 0) backgroundScope.launch { turn.lock() }.also { nas.onRead = {} } }
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        pass()
+        assertEquals(NasWait.Remote, fetcher.status.value.wait)
+        val before = movies.added
+        pass()
+        assertEquals(before, movies.added)
+        turn.unlock()
+        pass()
+        assertEquals(2, movies.videos.size)
+        assertEquals(5L * MB + 5, movies.added)
+    }
+
+    @Test fun oneGigabyteStaysFree() = runTest {
+        movies.free = KEEP_FREE_BYTES + 100
+        val fetcher = fetcher()
+        fetcher.want("Pat a Mat", true)
+        movies.free = KEEP_FREE_BYTES + 105 // the second has 110 bytes
+        pass()
+        assertEquals(1, movies.videos.size)
+        assertEquals(5L, fetcher.status.value.missingBytes)
+        movies.free += 5
+        advanceTimeBy(3.hours)
+        pass()
+        assertEquals(2, movies.videos.size)
+        assertEquals(0L, fetcher.status.value.missingBytes)
+    }
+
+    @Test fun aVideoThatArrivesWrongIsThrownAway() = runTest {
+        movies.spoils = true
+        val fetcher = fetcher()
+        fetcher.want("Pat a Mat", true)
+        pass()
+        assertTrue(movies.videos.isEmpty() && movies.halves.isEmpty())
+        movies.spoils = false
+        advanceTimeBy(3.hours)
+        pass()
+        assertEquals(2, movies.videos.size)
+    }
+
+    @Test fun aVideoChangedMeanwhileIsNotKept() = runTest {
+        nas.onRead = { if (movies.added > 0) nas.changed["TV/Krtek/01.mp4"] = 2 }
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        pass()
+        assertEquals(setOf("Krtek/02.mp4"), movies.videos.keys)
+    }
+
+    @Test fun unwantedStopsAtOnceAndDeletesNothing() = runTest {
+        val fetcher = fetcher()
+        fetcher.want("Krtek", true)
+        fetcher.want("Pat a Mat", true)
+        pass()
+        fetcher.want("Krtek", false)
+        pass()
+        assertEquals(4, movies.videos.size)
+        assertFalse(fetcher.status.value.shows[0].wanted)
+        assertEquals(setOf("Pat a Mat"), store.memory!!.wanted.keys)
+    }
+
+    @Test fun aNewSignInIsKeptOnlyWhenItWorks() = runTest {
+        store.memory = null
+        val fetcher = fetcher()
+        assertThrows(NasException::class.java) { kotlinx.coroutines.runBlocking { NasFetcher(nas, store, movies, movies, turn, gate, joined, kotlinx.coroutines.Dispatchers.Unconfined).signIn(account.copy(password = "no")) } }
+        assertNull(store.memory)
+        fetcher.signIn(account)
+        assertEquals(listOf("TV"), fetcher.folders(""))
+        fetcher.use("TV")
+        runCurrent()
+        assertEquals(listOf("Krtek", "Pat a Mat"), fetcher.status.value.shows.map { it.name })
+        store.memory = store.memory!!.copy(wanted = mapOf("Krtek" to emptySet()))
+        nas.password = "newer"
+        fetcher.signIn(account.copy(password = "newer"))
+        assertEquals("what was wanted stays", setOf("Krtek"), store.memory!!.wanted.keys)
+        fetcher.forget()
+        assertNull(store.memory)
+        assertNull(fetcher.status.value.address)
+    }
+
+    @Test fun pathsStayInsideTheSharedFolder() = runTest {
+        val fetcher = fetcher()
+        for (bad in listOf("../etc", "TV/..", "/TV", "TV//x", "a\\b")) {
+            fetcher.use(bad)
+            fetcher.want(bad, true)
+        }
+        assertEquals("TV", store.memory!!.root)
+        assertTrue(store.memory!!.wanted.isEmpty())
+    }
+
+    @Test fun theGate() {
+        val idle = PlayerState(batteryPercent = 80)
+        assertNull(nasGate(idle, listenedTo = false, freeWifi = true))
+        assertEquals(NasWait.NoWifi, nasGate(idle, false, freeWifi = false))
+        for (busy in listOf(idle.copy(playing = true), idle.copy(sleeping = true), idle.copy(cameraOn = true))) assertEquals(NasWait.Busy, nasGate(busy, false, true))
+        assertEquals(NasWait.Busy, nasGate(idle, listenedTo = true, freeWifi = true))
+        assertEquals(NasWait.Battery, nasGate(idle.copy(batteryPercent = 50), false, true))
+        assertNull(nasGate(idle.copy(batteryPercent = 51), false, true))
+        assertNull(nasGate(idle.copy(batteryPercent = 5, charging = true), false, true))
+    }
+
+    @Test fun noWifiAsksNothing() = runTest {
+        gate.value = NasWait.NoWifi
+        val fetcher = fetcher()
+        advanceTimeBy(10.minutes)
+        assertEquals(0, nas.connects)
+        gate.value = null
+        joined.emit(Unit)
+        pass()
+        assertEquals(2, fetcher.status.value.shows.size)
+    }
+
+    @Test fun aNasThatMovedIsFoundAgainByItsId() = runTest {
+        nas.at = mapOf("10.0.0.5" to "stranger", "10.0.0.7" to "nas-1")
+        val places = listOf(app.backseat.protocol.NasPlace("Other", "10.0.0.5"), app.backseat.protocol.NasPlace("Home", "10.0.0.7"))
+        val fetcher = NasFetcher(nas, store, movies, movies, turn, gate, joined, StandardTestDispatcher(testScheduler), find = { places })
+        backgroundScope.launch { fetcher.run() }
+        runCurrent()
+        assertEquals("10.0.0.7", store.memory!!.account.address)
+        assertEquals(2, fetcher.status.value.shows.size)
+        assertEquals("the password went to the right one only", listOf("10.0.0.7"), nas.signedInAt.distinct())
+    }
+}

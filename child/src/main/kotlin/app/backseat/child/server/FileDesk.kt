@@ -1,5 +1,6 @@
 package app.backseat.child.server
 
+import app.backseat.child.library.InboxTurn
 import app.backseat.child.library.IncomingVideo
 import app.backseat.child.library.OpenVideo
 import app.backseat.child.library.VideoFiles
@@ -13,7 +14,6 @@ import app.backseat.protocol.isVideoMark
 import app.backseat.protocol.secure.SystemCrypto
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.IOException
@@ -29,7 +29,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class FileDesk(
     private val files: VideoFiles,
     private val inbox: VideoInbox?,
-    private val inboxTurn: Mutex,
+    private val inboxTurn: InboxTurn,
     private val turnTimeout: Duration = 5.seconds,
 ) : Closeable {
     private var outId: String? = null

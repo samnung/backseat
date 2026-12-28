@@ -148,4 +148,55 @@
         <item quantity="one">Es bleibt auf Ihren Wunsch auf dem Player.</item>
         <item quantity="other">Sie bleiben auf Ihren Wunsch auf dem Player.</item>
     </plurals>
+    <!-- nas -->
+    <string name="nas_title">Vom NAS</string>
+    <string name="nas_asking">Der Player wird gefragt…</string>
+    <string name="nas_lost">Der Player antwortet nicht. Neuer Versuch läuft.</string>
+    <string name="nas_intro">Der Player meldet sich bei Ihrem NAS an und lädt die Serien, die Sie ankreuzen. Das macht er allein, auch wenn diese App geschlossen ist.</string>
+    <string name="nas_searching">NAS wird gesucht…</string>
+    <string name="nas_found">In Ihrem Netzwerk gefunden</string>
+    <string name="nas_none_found">Kein NAS gefunden. Geben Sie die Adresse ein.</string>
+    <string name="nas_address">Adresse</string>
+    <string name="nas_share">Freigegebener Ordner</string>
+    <string name="nas_user">Benutzername</string>
+    <string name="nas_password">Passwort</string>
+    <string name="nas_advice">Am besten ein NAS-Benutzer, der nur diesen Ordner lesen darf. Das Passwort bleibt verschlüsselt und nur auf dem Player.</string>
+    <string name="nas_sign_in">Anmelden</string>
+    <string name="nas_signing_in">Anmeldung läuft…</string>
+    <string name="nas_not_found">Das NAS antwortet nicht</string>
+    <string name="nas_refused">Das NAS hat Benutzername oder Passwort abgelehnt</string>
+    <string name="nas_no_folder">Diesen Ordner gibt es auf dem NAS nicht</string>
+    <string name="nas_another">Unter dieser Adresse antwortet ein anderes NAS. Melden Sie sich neu an.</string>
+    <string name="nas_trouble">Mit dem NAS ging etwas schief. Neuer Versuch läuft.</string>
+    <string name="nas_where">Wo sind die Serien?</string>
+    <string name="nas_where_hint">Öffnen Sie den Ordner, in dem jede Serie einen eigenen Ordner hat.</string>
+    <string name="nas_use">Die Serien sind hier</string>
+    <string name="nas_up">Ein Ordner höher</string>
+    <string name="nas_no_folders">Hier sind keine Ordner</string>
+    <string name="nas_free">%1$s frei auf dem Player</string>
+    <string name="nas_looking">Der Inhalt des NAS wird gelesen…</string>
+    <string name="nas_tick">Kreuzen Sie an, was geladen werden soll</string>
+    <string name="nas_done">Alles Angekreuzte ist auf dem Player</string>
+    <string name="nas_fetching">„%1$s“ wird geladen</string>
+    <string name="nas_soon">Der Download beginnt gleich</string>
+    <string name="nas_may_close">Sie können diese App schließen. Der Player macht allein weiter.</string>
+    <string name="nas_waits">Der Download wartet</string>
+    <string name="nas_waits_busy">Es geht weiter, wenn kein Video läuft und Schlaf, Kamera und Ton aus sind.</string>
+    <string name="nas_waits_battery">Es geht weiter, wenn der Player lädt oder über %1$s hat.</string>
+    <string name="nas_waits_wifi">Es geht weiter, wenn der Player in Ihrem WLAN zu Hause ist.</string>
+    <string name="nas_waits_remote">Ein Handy kopiert gerade ein Video auf den Player. Danach geht es weiter.</string>
+    <string name="nas_full">Der Player ist voll. Es fehlen %1$s.</string>
+    <string name="nas_wont_fit">Nicht alles passt darauf. Es fehlen %1$s.</string>
+    <string name="nas_on_player">Auf dem Player</string>
+    <string name="nas_have">%1$d von %2$d auf dem Player</string>
+    <string name="nas_no_shows">In diesem Ordner sind keine Serien. Jede Serie braucht einen eigenen Ordner.</string>
+    <string name="nas_other_folder">Anderer Ordner</string>
+    <string name="nas_forget">NAS vergessen</string>
+    <string name="nas_forget_question">Dieses NAS vergessen?</string>
+    <string name="nas_forget_detail">Anmeldung und Auswahl werden vergessen. Es wird kein Video gelöscht.</string>
+    <string name="nas_forget_yes">Vergessen</string>
+    <plurals name="nas_videos">
+        <item quantity="one">%1$d Video, %2$s</item>
+        <item quantity="other">%1$d Videos, %2$s</item>
+    </plurals>
 </resources>

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +60,7 @@ import app.backseat.remote.resources.back
 import app.backseat.remote.resources.cant_play
 import app.backseat.remote.resources.drag_to_seek
 import app.backseat.remote.resources.getting_videos
+import app.backseat.remote.resources.nas_title
 import app.backseat.remote.resources.no_videos_player
 import app.backseat.remote.resources.nothing_playing
 import app.backseat.remote.resources.partly_watched
@@ -88,6 +90,8 @@ fun VideosScreen(
     thumbs: Thumbs = rememberOwnThumbs(thumb),
     /** The switch to the videos of this phone, where it can have any. */
     places: (@Composable () -> Unit)? = null,
+    /** Opens the shows on the NAS, where the player can fetch them. */
+    onNas: (() -> Unit)? = null,
 ) {
     val c = colors
     val player = ui.player
@@ -96,7 +100,7 @@ fun VideosScreen(
         Modifier.fillMaxSize().background(c.ground).windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = PAD, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        VideosHeader(onBackButton)
+        VideosHeader(onBackButton, onNas?.let { { NasKey(it) } })
         places?.invoke()
         if (player?.videoId != null) {
             NowPlaying(player, thumbs) { onCommand(Command.SeekTo(it)) }
@@ -133,12 +137,28 @@ fun VideosScreen(
 }
 
 @Composable
-internal fun VideosHeader(onBack: () -> Unit) {
+internal fun VideosHeader(onBack: () -> Unit, end: (@Composable () -> Unit)? = null) = ScreenHeader(stringResource(Res.string.videos), onBack, end)
+
+/** The back key, the screen's [title], and at the right a key of the screen's own. */
+@Composable
+internal fun ScreenHeader(title: String, onBack: () -> Unit, end: (@Composable () -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         BigButton("btn_back", Modifier.size(width = BUTTON_HEIGHT, height = BUTTON_MIN_HEIGHT), stringResource(Res.string.back), radius = 20.dp, onClick = onBack) {
             GlyphIcon(Glyph.Back, it, 30.dp)
         }
-        BasicText(stringResource(Res.string.videos), style = textStyle(26f, FontWeight.Bold))
+        Label(title, colors.ink, 26f, FontWeight.Bold, Modifier.weight(1f, fill = false), minSize = 13f)
+        if (end != null) {
+            Spacer(Modifier.weight(0.01f))
+            end()
+        }
+    }
+}
+
+/** Opens the shows on the NAS; at the right of the header. */
+@Composable
+internal fun NasKey(onClick: () -> Unit) {
+    BigButton("btn_nas", Modifier.size(width = 132.dp, height = BUTTON_MIN_HEIGHT), radius = 20.dp, onClick = onClick) {
+        Label(stringResource(Res.string.nas_title), it, 17f, FontWeight.SemiBold, Modifier.padding(horizontal = 10.dp), minSize = 12f)
     }
 }
 

@@ -36,18 +36,27 @@ import app.backseat.child.core.StateStore
 import app.backseat.child.device.AndroidBattery
 import app.backseat.child.device.AndroidDeviceControls
 import app.backseat.child.engine.ExoPlayerEngine
+import app.backseat.child.library.InboxTurn
 import app.backseat.child.library.MediaStoreVideoFiles
 import app.backseat.child.library.MediaStoreVideoInbox
 import app.backseat.child.library.MediaStoreVideoSource
 import app.backseat.child.lock.LockGuard
+import app.backseat.child.nas.FreeWifi
+import app.backseat.child.nas.NasDesk
+import app.backseat.child.nas.NasFetcher
+import app.backseat.child.nas.NasFinder
+import app.backseat.child.nas.SmbNas
+import app.backseat.child.nas.nasGate
 import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.server.Nsd
 import app.backseat.child.server.RemoteServer
 import app.backseat.child.sound.AndroidRecording
 import app.backseat.child.sound.Microphone
+import app.backseat.child.store.PrefsNasStore
 import app.backseat.child.store.PrefsStateStore
 import app.backseat.child.ui.Thumbnails
+import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +68,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -146,6 +158,8 @@ class PlayerService : Service() {
     private var server: RemoteServer? = null
     private var serverJob: Job? = null
     private var nsd: Nsd? = null
+    private var freeWifi: FreeWifi? = null
+    private val inboxTurn = InboxTurn()
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var blePort: AndroidBlePort? = null
@@ -190,6 +204,7 @@ class PlayerService : Service() {
             battery = AndroidBattery(this),
             filesAvailable = true,
             takesFiles = true,
+            fetchesFromNas = true,
         )
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
@@ -202,7 +217,7 @@ class PlayerService : Service() {
             libraryLoaded.value = true
         }
         acquireLocks()
-        startServer()
+        startServer(startNas())
         nsd = Nsd(this).also { it.start() }
         startBluetooth()
     }
@@ -222,6 +237,7 @@ class PlayerService : Service() {
         // the controller's last act is to save the position, which reads the player.
         nsd?.stop()
         bleLink?.stop()
+        freeWifi?.stop()
         runBlocking { serverJob?.cancelAndJoin() }
         server?.stop()
         scope.cancel()
@@ -237,8 +253,31 @@ class PlayerService : Service() {
         super.onDestroy()
     }
 
+    /** Fetches shows from the NAS while the phone is on the home Wi-Fi and nobody needs the player. */
+    private fun startNas(): NasDesk {
+        val wifi = FreeWifi(this).also { it.start() }
+        freeWifi = wifi
+        val finder = NasFinder(this)
+        val fetcher = NasFetcher(
+            nas = SmbNas { wifi.network.value?.socketFactory ?: SocketFactory.getDefault() },
+            store = PrefsNasStore(this),
+            files = videoFiles,
+            inbox = MediaStoreVideoInbox(this),
+            turn = inboxTurn,
+            gate = combine(controller.state, microphone.listenedTo, wifi.network) { state, listenedTo, network ->
+                nasGate(state, listenedTo, freeWifi = network != null)
+            }.distinctUntilChanged(),
+            joined = wifi.network.filterNotNull().map { },
+            io = Dispatchers.IO,
+            find = finder::find,
+            log = { Log.w(TAG, it) },
+        )
+        scope.launch(Dispatchers.Default) { fetcher.run() }
+        return NasDesk(fetcher, finder::find)
+    }
+
     /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
-    private fun startServer() {
+    private fun startServer(nas: NasDesk) {
         val remote = RemoteServer(
             controller, camera, controller.cameraWatchers,
             thumb = { thumbnails.jpeg(it) },
@@ -248,6 +287,8 @@ class PlayerService : Service() {
             sound = microphone,
             files = videoFiles,
             inbox = MediaStoreVideoInbox(this),
+            inboxTurn = inboxTurn,
+            nas = nas,
         )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {

@@ -162,4 +162,57 @@
         <item quantity="many">Zgodnie z wyborem zostają w odtwarzaczu.</item>
         <item quantity="other">Zgodnie z wyborem zostaje w odtwarzaczu.</item>
     </plurals>
+    <!-- nas -->
+    <string name="nas_title">Z NAS</string>
+    <string name="nas_asking">Pytam odtwarzacz…</string>
+    <string name="nas_lost">Odtwarzacz nie odpowiada. Próbuję ponownie.</string>
+    <string name="nas_intro">Odtwarzacz loguje się do twojego NAS i pobiera zaznaczone seriale. Robi to sam, także gdy ta aplikacja jest zamknięta.</string>
+    <string name="nas_searching">Szukam NAS…</string>
+    <string name="nas_found">Znalezione w twojej sieci</string>
+    <string name="nas_none_found">Nie znaleziono NAS. Wpisz jego adres.</string>
+    <string name="nas_address">Adres</string>
+    <string name="nas_share">Folder udostępniony</string>
+    <string name="nas_user">Nazwa użytkownika</string>
+    <string name="nas_password">Hasło</string>
+    <string name="nas_advice">Najlepiej użytkownik NAS, który może tylko czytać ten folder. Hasło pozostaje tylko w odtwarzaczu, zaszyfrowane.</string>
+    <string name="nas_sign_in">Zaloguj</string>
+    <string name="nas_signing_in">Logowanie…</string>
+    <string name="nas_not_found">NAS nie odpowiada</string>
+    <string name="nas_refused">NAS odrzucił nazwę użytkownika lub hasło</string>
+    <string name="nas_no_folder">Na NAS nie ma takiego folderu</string>
+    <string name="nas_another">Pod tym adresem odpowiada inny NAS. Zaloguj się ponownie.</string>
+    <string name="nas_trouble">Coś poszło nie tak z NAS. Próbuję ponownie.</string>
+    <string name="nas_where">Gdzie są seriale?</string>
+    <string name="nas_where_hint">Otwórz folder, w którym każdy serial ma swój folder.</string>
+    <string name="nas_use">Seriale są tutaj</string>
+    <string name="nas_up">Folder wyżej</string>
+    <string name="nas_no_folders">Nie ma tu folderów</string>
+    <string name="nas_free">%1$s wolne w odtwarzaczu</string>
+    <string name="nas_looking">Sprawdzam, co jest na NAS…</string>
+    <string name="nas_tick">Zaznacz seriale do pobrania</string>
+    <string name="nas_done">Wszystko, co zaznaczono, jest w odtwarzaczu</string>
+    <string name="nas_fetching">Pobieranie „%1$s”</string>
+    <string name="nas_soon">Pobieranie zaraz się zacznie</string>
+    <string name="nas_may_close">Możesz zamknąć tę aplikację. Odtwarzacz działa dalej sam.</string>
+    <string name="nas_waits">Pobieranie czeka</string>
+    <string name="nas_waits_busy">Ruszy dalej, gdy nie gra żaden film, a Sen, kamera i dźwięk są wyłączone.</string>
+    <string name="nas_waits_battery">Ruszy dalej, gdy odtwarzacz się ładuje lub ma ponad %1$s.</string>
+    <string name="nas_waits_wifi">Ruszy dalej, gdy odtwarzacz będzie w domowej sieci Wi-Fi.</string>
+    <string name="nas_waits_remote">Telefon kopiuje film do odtwarzacza. Potem ruszy dalej.</string>
+    <string name="nas_full">Odtwarzacz jest pełny. Brakuje %1$s.</string>
+    <string name="nas_wont_fit">Wszystko się nie zmieści. Brakuje %1$s.</string>
+    <string name="nas_on_player">W odtwarzaczu</string>
+    <string name="nas_have">W odtwarzaczu %1$d z %2$d</string>
+    <string name="nas_no_shows">W tym folderze nie ma seriali. Każdy serial musi mieć własny folder.</string>
+    <string name="nas_other_folder">Inny folder</string>
+    <string name="nas_forget">Zapomnij ten NAS</string>
+    <string name="nas_forget_question">Zapomnieć ten NAS?</string>
+    <string name="nas_forget_detail">Logowanie i zaznaczenia zostaną zapomniane. Żaden film nie zostanie usunięty.</string>
+    <string name="nas_forget_yes">Zapomnij</string>
+    <plurals name="nas_videos">
+        <item quantity="one">%1$d film, %2$s</item>
+        <item quantity="few">%1$d filmy, %2$s</item>
+        <item quantity="many">%1$d filmów, %2$s</item>
+        <item quantity="other">%1$d filmu, %2$s</item>
+    </plurals>
 </resources>
