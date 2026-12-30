@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sound_channel">Sonido del coche</string>
+    <string name="sound_on">Escuchando el coche</string>
+    <string name="sound_muted">El volumen está a cero: súbelo para oír el coche</string>
+    <string name="sound_lost">No llega sonido del coche</string>
+    <string name="sound_turn_off">Desactivar</string>
+</resources>

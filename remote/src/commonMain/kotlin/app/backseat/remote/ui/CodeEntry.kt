@@ -39,6 +39,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.backseat.remote.CodeNote
+import app.backseat.remote.resources.Res
+import app.backseat.remote.resources.code_again
+import app.backseat.remote.resources.code_headline
+import app.backseat.remote.resources.code_no_match
+import app.backseat.remote.resources.code_not_finished
+import app.backseat.remote.resources.code_spoken
+import app.backseat.remote.resources.delete
+import app.backseat.remote.resources.pairing
+import org.jetbrains.compose.resources.stringResource
 
 private const val CODE_DIGITS = 6
 private val PLACE_GAP = 8.dp
@@ -70,9 +79,9 @@ private val COMPACT = Sizes(place = 52.dp, gap = 8.dp, padGap = 8.dp, headline =
 private fun Sizes.topHeight(width: Dp): Dp {
     val text = width - 1.dp // a rounding there can only remove a line, never add one
     // At the normal font scale: the keys keep their size at any scale, and the top scrolls if the text outgrows it.
-    val h = rememberTextHeight(CODE_HEADLINE, headlineStyle(), text, atNormalFontScale = true)
-    val note = rememberTextHeight(NOT_FINISHED_HEADLINE, noteHeadlineStyle(), text, atNormalFontScale = true) + NOTE_GAP +
-        rememberTextHeight(CODE_AGAIN_DETAIL, noteDetailStyle(), text, atNormalFontScale = true)
+    val h = rememberTextHeight(stringResource(Res.string.code_headline), headlineStyle(), text, atNormalFontScale = true)
+    val note = rememberTextHeight(stringResource(Res.string.code_not_finished), noteHeadlineStyle(), text, atNormalFontScale = true) + NOTE_GAP +
+        rememberTextHeight(stringResource(Res.string.code_again), noteDetailStyle(), text, atNormalFontScale = true)
     return h + place + note + gap * 2
 }
 
@@ -136,14 +145,14 @@ private val PAD_GAP_LANDSCAPE = 8.dp // the height is short there
 @Composable
 private fun Top(sizes: Sizes, digits: String, note: CodeNote?, busy: Boolean, width: Dp, modifier: Modifier) {
     // Room for the longer headline always, so the places do not jump when "Pairing…" replaces it.
-    val headlineHeight = rememberTextHeight(CODE_HEADLINE, sizes.headlineStyle(), width - 1.dp)
+    val headlineHeight = rememberTextHeight(stringResource(Res.string.code_headline), sizes.headlineStyle(), width - 1.dp)
     Column(
         modifier.verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(sizes.gap),
     ) {
         BasicText(
-            if (busy) PAIRING_HEADLINE else CODE_HEADLINE,
+            stringResource(if (busy) Res.string.pairing else Res.string.code_headline),
             Modifier.fillMaxWidth().heightIn(min = headlineHeight).testTag("code_headline").semantics { liveRegion = LiveRegionMode.Polite },
             style = sizes.headlineStyle(),
         )
@@ -153,9 +162,9 @@ private fun Top(sizes: Sizes, digits: String, note: CodeNote?, busy: Boolean, wi
                 Modifier.fillMaxWidth().testTag("code_note").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(NOTE_GAP),
             ) {
-                val headline = if (note == CodeNote.NoMatch) NO_MATCH_HEADLINE else NOT_FINISHED_HEADLINE
+                val headline = stringResource(if (note == CodeNote.NoMatch) Res.string.code_no_match else Res.string.code_not_finished)
                 BasicText(headline, Modifier.fillMaxWidth().testTag("code_note_headline"), style = sizes.noteHeadlineStyle())
-                BasicText(CODE_AGAIN_DETAIL, Modifier.fillMaxWidth().testTag("code_note_detail"), style = sizes.noteDetailStyle())
+                BasicText(stringResource(Res.string.code_again), Modifier.fillMaxWidth().testTag("code_note_detail"), style = sizes.noteDetailStyle())
             }
         }
     }
@@ -165,7 +174,7 @@ private fun Top(sizes: Sizes, digits: String, note: CodeNote?, busy: Boolean, wi
 @Composable
 private fun Places(digits: String, busy: Boolean, height: Dp) {
     val c = colors
-    val spoken = "Code, ${digits.length} of $CODE_DIGITS digits entered" + if (digits.isEmpty()) "" else ": " + digits.toList().joinToString(" ")
+    val spoken = stringResource(Res.string.code_spoken, digits.length, CODE_DIGITS) + if (digits.isEmpty()) "" else ": " + digits.toList().joinToString(" ")
     Row(
         Modifier.fillMaxWidth().testTag("code_places").clearAndSetSemantics { contentDescription = spoken },
         horizontalArrangement = Arrangement.spacedBy(PLACE_GAP),
@@ -196,7 +205,7 @@ private fun Pad(rowHeight: Dp, gap: Dp, busy: Boolean, canDelete: Boolean, type:
         Row(Modifier.fillMaxWidth().height(rowHeight), horizontalArrangement = Arrangement.spacedBy(gap)) {
             Spacer(Modifier.weight(1f))
             DigitKey('0', !busy, type, Modifier.weight(1f))
-            BigButton("key_delete", Modifier.weight(1f).fillMaxHeight(), "Delete", enabled = !busy && canDelete, radius = 20.dp, onClick = delete) {
+            BigButton("key_delete", Modifier.weight(1f).fillMaxHeight(), stringResource(Res.string.delete), enabled = !busy && canDelete, radius = 20.dp, onClick = delete) {
                 GlyphIcon(Glyph.Backspace, it, 32.dp)
             }
         }

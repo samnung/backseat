@@ -1,0 +1,2 @@
+"NSLocalNetworkUsageDescription" = "Connects to the child's phone on your hotspot or Wi-Fi.";
+"NSBluetoothAlwaysUsageDescription" = "Backseat Remote uses Bluetooth to control the player when the phones are not on the same Wi-Fi.";
