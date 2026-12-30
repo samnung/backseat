@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import java.io.Closeable
 import java.io.IOException
 
+/** Without a user and a password: a NAS open to everybody. */
 @Serializable
 data class NasAccount(val address: String, val share: String, val user: String, val password: String) {
     override fun toString() = "NasAccount($address)" // never the password in a log

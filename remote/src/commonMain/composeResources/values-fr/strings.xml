@@ -165,6 +165,7 @@
     <string name="nas_none_found">Aucun NAS trouvé. Saisissez son adresse.</string>
     <string name="nas_address">Adresse</string>
     <string name="nas_share">Dossier partagé</string>
+    <string name="nas_open">Si le NAS ne demande pas de mot de passe, laissez ces deux champs vides.</string>
     <string name="nas_user">Nom d’utilisateur</string>
     <string name="nas_password">Mot de passe</string>
     <string name="nas_advice">De préférence un utilisateur du NAS qui ne peut que lire ce dossier. Le mot de passe reste sur le lecteur, chiffré.</string>
@@ -172,6 +173,7 @@
     <string name="nas_signing_in">Connexion…</string>
     <string name="nas_not_found">Le NAS ne répond pas</string>
     <string name="nas_refused">Le NAS a refusé le nom d’utilisateur ou le mot de passe</string>
+    <string name="nas_wants_user">Ce NAS demande un nom d’utilisateur et un mot de passe</string>
     <string name="nas_no_folder">Ce dossier n’existe pas sur le NAS</string>
     <string name="nas_another">Un autre NAS répond à cette adresse. Reconnectez-vous.</string>
     <string name="nas_trouble">Un problème est survenu avec le NAS. Nouvel essai en cours.</string>

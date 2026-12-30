@@ -165,6 +165,7 @@
     <string name="nas_none_found">No se ha encontrado ningún NAS. Escribe su dirección.</string>
     <string name="nas_address">Dirección</string>
     <string name="nas_share">Carpeta compartida</string>
+    <string name="nas_open">Si el NAS no pide contraseña, deja estos dos campos vacíos.</string>
     <string name="nas_user">Nombre de usuario</string>
     <string name="nas_password">Contraseña</string>
     <string name="nas_advice">Lo mejor es un usuario del NAS que solo pueda leer esta carpeta. La contraseña se guarda cifrada y solo en el reproductor.</string>
@@ -172,6 +173,7 @@
     <string name="nas_signing_in">Iniciando sesión…</string>
     <string name="nas_not_found">El NAS no responde</string>
     <string name="nas_refused">El NAS ha rechazado el usuario o la contraseña</string>
+    <string name="nas_wants_user">Este NAS pide un usuario y una contraseña</string>
     <string name="nas_no_folder">Esa carpeta no existe en el NAS</string>
     <string name="nas_another">En esta dirección responde otro NAS. Vuelve a iniciar sesión.</string>
     <string name="nas_trouble">Algo ha fallado con el NAS. Se intenta de nuevo.</string>

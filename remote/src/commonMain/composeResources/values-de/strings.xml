@@ -158,6 +158,7 @@
     <string name="nas_none_found">Kein NAS gefunden. Geben Sie die Adresse ein.</string>
     <string name="nas_address">Adresse</string>
     <string name="nas_share">Freigegebener Ordner</string>
+    <string name="nas_open">Verlangt das NAS kein Passwort, lassen Sie diese beiden Felder leer.</string>
     <string name="nas_user">Benutzername</string>
     <string name="nas_password">Passwort</string>
     <string name="nas_advice">Am besten ein NAS-Benutzer, der nur diesen Ordner lesen darf. Das Passwort bleibt verschlüsselt und nur auf dem Player.</string>
@@ -165,6 +166,7 @@
     <string name="nas_signing_in">Anmeldung läuft…</string>
     <string name="nas_not_found">Das NAS antwortet nicht</string>
     <string name="nas_refused">Das NAS hat Benutzername oder Passwort abgelehnt</string>
+    <string name="nas_wants_user">Dieses NAS verlangt Benutzername und Passwort</string>
     <string name="nas_no_folder">Diesen Ordner gibt es auf dem NAS nicht</string>
     <string name="nas_another">Unter dieser Adresse antwortet ein anderes NAS. Melden Sie sich neu an.</string>
     <string name="nas_trouble">Mit dem NAS ging etwas schief. Neuer Versuch läuft.</string>

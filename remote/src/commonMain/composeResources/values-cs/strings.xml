@@ -172,6 +172,7 @@
     <string name="nas_none_found">Žádný NAS se nenašel. Zadejte jeho adresu.</string>
     <string name="nas_address">Adresa</string>
     <string name="nas_share">Sdílená složka</string>
+    <string name="nas_open">Pokud NAS heslo nechce, nechte tato dvě pole prázdná.</string>
     <string name="nas_user">Uživatelské jméno</string>
     <string name="nas_password">Heslo</string>
     <string name="nas_advice">Nejlepší je uživatel NAS, který smí tuto složku jen číst. Heslo zůstává jen v přehrávači, zašifrované.</string>
@@ -179,6 +180,7 @@
     <string name="nas_signing_in">Přihlašuji…</string>
     <string name="nas_not_found">NAS neodpovídá</string>
     <string name="nas_refused">NAS odmítl jméno nebo heslo</string>
+    <string name="nas_wants_user">Tento NAS chce uživatelské jméno a heslo</string>
     <string name="nas_no_folder">Taková složka na NAS není</string>
     <string name="nas_another">Na této adrese odpovídá jiný NAS. Přihlaste se znovu.</string>
     <string name="nas_trouble">S NAS se něco nepovedlo. Zkouším to znovu.</string>

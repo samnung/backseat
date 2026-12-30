@@ -98,10 +98,18 @@ From the NAS                12 GB free
   it from offering the login to whatever has the same address on another network. It does not stop
   somebody who deliberately imitates the NAS; hence the advice to use a user who can only read that folder.
 
+## Added after the first try (30 December)
+
+- **A NAS open to everybody.** User and password left empty: the player comes as a guest, and if that is
+  refused, without any name. Such a session can be neither signed nor encrypted. With a password typed, being
+  let in as a guest only is still refused.
+- **Two bars.** The whole: what is here of all the ticked shows, by size, the half of the current video
+  included; it does not shrink when the downloading waits. Under it the current file, by name.
+
 ## Not now
 
 - **Remove from the player**, for a whole show, from the remote: the next step, its own pull request.
-- Playing straight from the NAS, a NAS without a sign-in, more than one NAS, reaching it from elsewhere.
+- Playing straight from the NAS, more than one NAS, reaching it from elsewhere.
 - Converting videos. One the player cannot play is marked so in its library, as today.
 - Choosing single episodes.
 

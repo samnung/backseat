@@ -40,6 +40,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -118,11 +120,13 @@ private fun SignIn(ui: NasUi, actions: NasActions) {
     var share by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") } // only for as long as this is on the screen
-    val ready = !ui.signingIn && address.isNotBlank() && share.isNotBlank() && user.isNotBlank() && password.isNotEmpty()
+    val ready = !ui.signingIn && address.isNotBlank() && share.isNotBlank() && user.isBlank() == password.isEmpty()
+    var asGuest by remember { mutableStateOf(false) } // the last try
     val focus = LocalFocusManager.current
     val go = {
         if (ready) {
             focus.clearFocus() // puts the keyboard away: the answer comes under it
+            asGuest = password.isEmpty()
             actions.signIn(address.trim(), share.trim(), user.trim(), password)
         }
     }
@@ -140,9 +144,10 @@ private fun SignIn(ui: NasUi, actions: NasActions) {
         }
         Field("nas_address", stringResource(Res.string.nas_address), address, KeyboardType.Uri) { address = it }
         Field("nas_share", stringResource(Res.string.nas_share), share) { share = it }
+        Line("nas_open", stringResource(Res.string.nas_open))
         Field("nas_user", stringResource(Res.string.nas_user), user) { user = it }
         Field("nas_password", stringResource(Res.string.nas_password), password, KeyboardType.Password, onDone = go) { password = it }
-        ui.problem?.let { Line("nas_problem", problemWords(it), warns = true) }
+        ui.problem?.let { Line("nas_problem", if (it == NasProblem.Refused && asGuest) stringResource(Res.string.nas_wants_user) else problemWords(it), warns = true) }
         Row(Modifier.fillMaxWidth()) {
             Key("nas_sign_in", stringResource(if (ui.signingIn) Res.string.nas_signing_in else Res.string.nas_sign_in), enabled = ready) { go() }
         }
@@ -199,7 +204,17 @@ private fun LazyListScope.folders(ui: NasUi, status: NasStatus, actions: NasActi
 
 // --- The shows ---
 
-internal data class NasWords(val line: String, val detail: String? = null, val warns: Boolean = false)
+/** Instead of a detail there may be a [file] on its way. */
+internal data class NasWords(val line: String, val detail: String? = null, val warns: Boolean = false, val file: String? = null)
+
+/** How much of all the shows that are ticked is on the player; null when that is not known, or none is. */
+internal fun nasProgress(status: NasStatus): Float? {
+    val wanted = status.shows.filter { it.wanted }
+    val all = wanted.sumOf { it.bytes }
+    if (all == 0L || wanted.any { it.videos == null }) return null
+    val left = wanted.sumOf { it.leftBytes }
+    return ((all - left + status.fetchedBytes).toDouble() / all).toFloat().coerceIn(0f, 1f)
+}
 
 /** The player's limit for downloading on its battery. */
 private const val HALF = "50\u00a0%"
@@ -218,7 +233,10 @@ internal fun nasWords(status: NasStatus): NasWords {
             else NasWords(stringResource(Res.string.nas_tick), stringResource(Res.string.nas_when, HALF))
         status.missingBytes > 0 -> NasWords(stringResource(Res.string.nas_full, formatBytes(status.missingBytes)), warns = true)
         left == 0L && wanted.isNotEmpty() && wanted.none { it.videos == null } -> NasWords(stringResource(Res.string.nas_done), stringResource(Res.string.nas_new))
-        status.fetching != null -> NasWords(stringResource(Res.string.nas_fetching, status.fetching!!), stringResource(Res.string.nas_may_close))
+        status.fetching != null -> NasWords(
+            stringResource(Res.string.nas_fetching, status.fetching!!),
+            if (status.file == null) stringResource(Res.string.nas_may_close) else null, file = status.file,
+        )
         waits -> NasWords(
             stringResource(Res.string.nas_waits),
             when (status.wait!!) {
@@ -247,23 +265,38 @@ private fun StatusCard(status: NasStatus) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BasicText(words.line, Modifier.testTag("nas_line"), style = textStyle(18f, FontWeight.SemiBold, if (words.warns) c.warn else c.ink))
-        // The bar and two lines keep their room: the rows below must not move away from under a finger that ticks several.
-        val done = if (status.fetching != null && status.fetchingBytes > 0) (status.fetchedBytes.toFloat() / status.fetchingBytes).coerceIn(0f, 1f) else null
+        // The bars and the lines keep their room: the rows below must not move away from under a finger that ticks several.
         if (status.shows.isNotEmpty()) {
-            Canvas(Modifier.fillMaxWidth().height(8.dp)) {
-                if (done == null) return@Canvas
-                val r = CornerRadius(size.height / 2)
-                drawRoundRect(c.segOff, cornerRadius = r)
-                drawRoundRect(c.segOn, size = Size(size.width * done, size.height), cornerRadius = r)
+            val whole = nasProgress(status)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Bar("nas_whole", whole, Modifier.weight(1f).height(10.dp))
+                BasicText(whole?.let { "${(it * 100).toInt()}\u00a0%" }.orEmpty(), Modifier.testTag("nas_percent"), style = textStyle(15f, FontWeight.SemiBold))
             }
         }
-        if (words.detail != null || status.shows.isNotEmpty()) BasicText(words.detail.orEmpty(), Modifier.testTag("nas_detail"), style = textStyle(15f, FontWeight.Medium, c.muted), minLines = 2)
+        if (words.detail != null || status.shows.isNotEmpty()) Box {
+            BasicText(words.detail.orEmpty(), Modifier.testTag("nas_detail"), style = textStyle(15f, FontWeight.Medium, c.muted), minLines = 2)
+            if (words.file != null) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BasicText(words.file, Modifier.testTag("nas_file"), style = textStyle(15f, FontWeight.Medium, c.muted), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Bar("nas_file_bar", if (status.fetchingBytes > 0) (status.fetchedBytes.toFloat() / status.fetchingBytes).coerceIn(0f, 1f) else 0f, Modifier.fillMaxWidth().height(4.dp))
+            }
+        }
         BasicText(stringResource(Res.string.nas_free, formatBytes(status.roomBytes)), style = textStyle(15f, FontWeight.Medium, c.muted))
         // Told before it is full; what fits is fetched all the same.
         val tooMuch = status.shows.filter { it.wanted }.sumOf { it.leftBytes } - status.roomBytes
         if (tooMuch > 0 && status.missingBytes == 0L) {
             BasicText(stringResource(Res.string.nas_wont_fit, formatBytes(tooMuch)), Modifier.testTag("nas_wont_fit"), style = textStyle(15f, FontWeight.SemiBold, c.warn))
         }
+    }
+}
+
+@Composable
+private fun Bar(tag: String, done: Float?, modifier: Modifier) {
+    val c = colors
+    Canvas(modifier.testTag(tag).then(if (done == null) Modifier else Modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo(done, 0f..1f) })) {
+        if (done == null) return@Canvas
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(c.segOff, cornerRadius = r)
+        drawRoundRect(c.segOn, size = Size(size.width * done, size.height), cornerRadius = r)
     }
 }
 

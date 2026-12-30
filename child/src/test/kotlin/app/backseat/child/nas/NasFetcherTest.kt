@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -70,6 +71,38 @@ class NasFetcherTest {
         assertEquals(listOf(2, 2, 0L, true), listOf(show.videos, show.have, show.leftBytes, show.wanted))
         assertNull(fetcher.status.value.fetching)
         assertEquals("every session closed", 0, nas.open)
+    }
+
+    /** What the remote's two bars show: all of the shows that are wanted, and the video on its way. */
+    @Test fun theWholeOnlyGrowsAndTheVideoOnItsWayIsNamed() = runTest {
+        val fetcher = fetcher()
+        val whole = mutableListOf<Long>()
+        val names = linkedSetOf<String?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            fetcher.status.collect { now ->
+                val wanted = now.shows.filter { it.wanted }
+                if (wanted.size == 2) whole += wanted.sumOf { it.bytes - it.leftBytes } + now.fetchedBytes
+                if (now.fetching != null) names += now.file
+            }
+        }
+        fetcher.want("Krtek", true)
+        fetcher.want("Pat a Mat", true)
+        pass()
+        assertEquals(whole.sorted(), whole)
+        assertEquals(0L to 5L * MB + 5 + 210, whole.first() to whole.last())
+        assertEquals(listOf("01.mp4", "02.mp4", "Díl 2.mp4", "Díl 10.mp4"), names.toList())
+    }
+
+    @Test fun aHalfOfAShowNoLongerWantedDoesNotCountForTheOthers() = runTest {
+        val fetcher = fetcher()
+        nas.onRead = { if (movies.added >= MB) gate.value = NasWait.Busy }
+        fetcher.want("Krtek", true)
+        fetcher.want("Pat a Mat", true)
+        pass()
+        assertTrue("the half counts while it waits", fetcher.status.value.fetchedBytes >= MB)
+        fetcher.want("Krtek", false)
+        runCurrent()
+        assertEquals(0L, fetcher.status.value.fetchedBytes)
     }
 
     @Test fun whatIsOnThePlayerIsNotFetchedWhateverItIsCalled() = runTest {

@@ -158,6 +158,7 @@
     <string name="nas_none_found">No NAS found. Type its address.</string>
     <string name="nas_address">Address</string>
     <string name="nas_share">Shared folder</string>
+    <string name="nas_open">If the NAS asks for no password, leave these two empty.</string>
     <string name="nas_user">User name</string>
     <string name="nas_password">Password</string>
     <string name="nas_advice">Best use a NAS user who can only read this folder. The password is kept on the player only, encrypted.</string>
@@ -165,6 +166,7 @@
     <string name="nas_signing_in">Signing in…</string>
     <string name="nas_not_found">The NAS does not answer</string>
     <string name="nas_refused">The NAS refused the user name or the password</string>
+    <string name="nas_wants_user">This NAS wants a user name and a password</string>
     <string name="nas_no_folder">The NAS has no such folder</string>
     <string name="nas_another">A different NAS answers at this address. Sign in again.</string>
     <string name="nas_trouble">Something went wrong with the NAS. Trying again.</string>
