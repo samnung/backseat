@@ -60,6 +60,7 @@ the phone: Android 13 goes on holding the processor awake, so that test would ha
 If it does not wake, this design is not built, and we choose again.
 
 3. After building: both again, with the real version.
+   *Result, 30 December:* 17 % of the battery in 24 hours, against about 60 % before.
 
 ## When the player stays awake
 
