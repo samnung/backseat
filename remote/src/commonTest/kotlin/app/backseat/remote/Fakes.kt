@@ -2,6 +2,8 @@ package app.backseat.remote
 
 import app.backseat.protocol.Command
 import app.backseat.protocol.LibraryResponse
+import app.backseat.protocol.NasReply
+import app.backseat.protocol.NasRequest
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.PingInfo
 import app.backseat.protocol.PlayerState
@@ -10,6 +12,8 @@ import app.backseat.protocol.secure.Pairing
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.FileLink
 import app.backseat.remote.net.Link
+import app.backseat.remote.net.NasLink
+import app.backseat.remote.net.NasLinkException
 import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.net.ServiceBrowser
 import app.backseat.remote.pairing.MemorySecretStore
@@ -144,6 +148,17 @@ class FakeConnector : Connector {
 
     /** Set to make [ping] throw, which a real connector never does. */
     var pingError: Exception? = null
+
+    /** Answers what is asked about the NAS; null: there is no such socket. */
+    var nasAnswers: ((NasRequest) -> NasReply)? = null
+
+    override suspend fun nas(host: String, pairing: Pairing): NasLink {
+        val answers = nasAnswers ?: throw NasLinkException("none")
+        return object : NasLink {
+            override suspend fun ask(request: NasRequest) = answers(request)
+            override fun close() = Unit
+        }
+    }
     val opened = recordList<String>()
 
     /** Each [open]: the host, the pairing it was given, and the id that host reported at that moment. */
