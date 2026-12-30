@@ -296,7 +296,7 @@ private fun Bar(tag: String, done: Float?, modifier: Modifier) {
         if (done == null) return@Canvas
         val r = CornerRadius(size.height / 2)
         drawRoundRect(c.segOff, cornerRadius = r)
-        drawRoundRect(c.segOn, size = Size(size.width * done, size.height), cornerRadius = r)
+        if (done > 0) drawRoundRect(c.segOn, size = Size(maxOf(size.height, size.width * done), size.height), cornerRadius = r) // never narrower than its round ends
     }
 }
 
