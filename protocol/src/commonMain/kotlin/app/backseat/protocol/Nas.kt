@@ -72,6 +72,9 @@ data class NasStatus(
     val roomBytes: Long = 0,
     /** The show being fetched now. */
     val fetching: String? = null,
+    /** The name of the video being fetched. */
+    val file: String? = null,
+    /** How much of that video is here. Stays while the fetching waits, so that the whole does not shrink. */
     val fetchedBytes: Long = 0,
     val fetchingBytes: Long = 0,
     val wait: NasWait? = null,
@@ -89,7 +92,7 @@ sealed interface NasRequest {
     /** What shares files on this network; takes some seconds. */
     @Serializable @SerialName("Find") data object Find : NasRequest
 
-    /** Answered with the status, or the problem. Nothing is kept unless it worked. */
+    /** Answered with the status, or the problem. Nothing is kept unless it worked. Without a password: as a guest. */
     @Serializable @SerialName("SignIn")
     data class SignIn(val address: String, val share: String, val user: String, val password: String) : NasRequest {
         override fun toString() = "SignIn" // never the password in a log

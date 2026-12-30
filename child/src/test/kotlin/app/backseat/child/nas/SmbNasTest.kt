@@ -15,7 +15,8 @@ import java.security.MessageDigest
 /**
  * Against a real server, so it runs only when there is one: `BACKSEAT_TEST_NAS=host:port|share|user|password|folder`,
  * where the folder on this computer is what the server shares. `BACKSEAT_TEST_NAS_GUEST=host:port` is one that lets
- * strangers in as guests.
+ * strangers in as guests, and `BACKSEAT_TEST_NAS_NAMELESS=host:port` one that lets in only those who give no name;
+ * both share the same folder under the same name.
  */
 class SmbNasTest {
     private val told = System.getenv("BACKSEAT_TEST_NAS")?.split('|')
@@ -80,4 +81,23 @@ class SmbNasTest {
         assumeTrue(guest != null)
         assertEquals(NasProblem.Refused, problemOf { nas.connect(account.copy(address = guest!!, user = "nobody-here"), null).close() })
     }
+
+    @Test fun withoutAPasswordAnOpenNasLetsItIn() {
+        val open = listOfNotNull(System.getenv("BACKSEAT_TEST_NAS_GUEST"), System.getenv("BACKSEAT_TEST_NAS_NAMELESS"))
+        assumeTrue(open.isNotEmpty())
+        val file = shared.walkTopDown().filter { it.isFile && it.extension == "mp4" && it.path.all { c -> c.code < 128 } }.first()
+        for (address in open) nas.connect(NasAccount(address, account.share, "", ""), null).use { session ->
+            val path = file.relativeTo(shared).path
+            assertEquals(address, file.length(), session.entry(path)!!.bytes)
+            session.open(path).use { assertArrayEquals(file.readBytes().copyOf(1000), it.read(0, 1000)) }
+            nas.connect(NasAccount(address, account.share, "", ""), session.serverId).close() // known again
+        }
+    }
+
+    @Test fun withoutAPasswordAClosedNasRefuses() {
+        assertEquals(NasProblem.Refused, problemOfOpen { nas.connect(account.copy(user = "", password = ""), null).close() })
+        assertEquals(NasProblem.Refused, problemOf { nas.connect(account.copy(password = ""), null).close() })
+    }
+
+    private fun problemOfOpen(work: () -> Unit): NasProblem? = try { work(); null } catch (e: NasException) { e.problem }
 }

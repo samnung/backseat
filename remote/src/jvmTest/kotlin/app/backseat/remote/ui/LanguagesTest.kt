@@ -109,7 +109,7 @@ class LanguagesTest {
         val videos = Shown("videos") { VideosScreen(connected(player, library("A" to listOf(video("v1"), video("x", playable = false)))), { null }, {}, {}) }
         val shows = listOf(NasShow("Krtek", 49, 3_100_000_000, 0, 49, true), NasShow("Bluey", 152, 48_400_000_000, 20_000_000_000, 114, true), NasShow("Pat a Mat", 1, 700_000_000, 700_000_000), NasShow("New"), NasShow("Empty", 0))
         val nas = buildList {
-            val signedIn = NasStatus("192.168.100.200", "video", "TV", shows, roomBytes = 12_300_000_000, fetching = "Bluey", fetchedBytes = 5, fetchingBytes = 10)
+            val signedIn = NasStatus("192.168.100.200", "video", "TV", shows, roomBytes = 12_300_000_000, fetching = "Bluey", file = "A quite long name of an episode, the one with the balloon.mp4", fetchedBytes = 5, fetchingBytes = 10)
             add("asking" to NasUi())
             add("lost" to NasUi(signedIn, lost = true))
             add("looking for one" to NasUi(NasStatus()))
@@ -136,7 +136,7 @@ class LanguagesTest {
     private val problems = mutableListOf<String>()
 
     /** Titles come from the parents' own files, and may be cut. */
-    private val ownNames = setOf("video_title", "nas_name")
+    private val ownNames = setOf("video_title", "nas_name", "nas_file")
 
     private fun ComposeUiTest.lookForCutTexts(where: String) {
         val texts = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()

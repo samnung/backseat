@@ -23,15 +23,28 @@ import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
-/** A NAS that speaks SMB 2.1 or newer, every message signed, and encrypted where the NAS can (SMB 3). Reads only. The address may end in `:port`. */
+/** A NAS that speaks SMB 2.1 or newer, every message signed, and encrypted where the NAS can (SMB 3); neither for a guest, who has no password to do it with. Reads only. The address may end in `:port`. */
 class SmbNas(private val sockets: () -> SocketFactory = { SocketFactory.getDefault() }) : Nas {
 
-    override fun connect(account: NasAccount, expected: String?): NasSession = told {
+    override fun connect(account: NasAccount, expected: String?): NasSession {
+        if (account.user.isNotEmpty()) return connect(account, AuthenticationContext(account.user, account.password.toCharArray(), null), expected)
+        // An open NAS takes a stranger as its guest, or only somebody who gives no name at all.
+        return try {
+            connect(account, AuthenticationContext.guest(), expected)
+        } catch (e: NasException) {
+            if (e.problem != NasProblem.Refused) throw e
+            connect(account, AuthenticationContext.anonymous(), expected)
+        }
+    }
+
+    private fun connect(account: NasAccount, login: AuthenticationContext, expected: String?): NasSession = told {
+        val open = account.password.isEmpty()
         val client = SMBClient(
             SmbConfig.builder()
-                .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
-                .withSigningRequired(true)
-                .withEncryptData(true) // where the server can; one that insists on it refuses a client that does not offer it
+                // For SMB 3 the library makes keys from the password's, and falls over where nobody gave a name.
+                .withDialects(if (login.isAnonymous) listOf(SMB2Dialect.SMB_2_1) else DIALECTS)
+                .withSigningRequired(!open) // a guest has no key to sign with
+                .withEncryptData(!login.isAnonymous) // where the server can; one that insists on it refuses a client that does not offer it
                 .withSocketFactory(sockets())
                 .withBufferSize(BUFFER_BYTES)
                 .withTimeout(TIMEOUT_S, TimeUnit.SECONDS)
@@ -44,10 +57,10 @@ class SmbNas(private val sockets: () -> SocketFactory = { SocketFactory.getDefau
             val id = connection.connectionContext.server.serverGUID.toString()
             // Before the sign-in: its proof of the password is not for a stranger at the same address.
             if (expected != null && expected != id) throw NasException(NasProblem.Another)
-            val session = connection.authenticate(AuthenticationContext(account.user, account.password.toCharArray(), null))
+            val session = connection.authenticate(login)
             // A NAS may let an unknown user in as a guest; that is not the sign-in the parent typed. (With
             // signing required the library mostly refuses a guest itself.)
-            if (session.isGuest || session.isAnonymous) throw NasException(NasProblem.Refused, "let in as a guest only")
+            if (!open && (session.isGuest || session.isAnonymous)) throw NasException(NasProblem.Refused, "let in as a guest only")
             val share = session.connectShare(account.share) as? DiskShare ?: throw NasException(NasProblem.NoFolder)
             Session(client, share, id)
         } catch (e: Throwable) {
@@ -96,6 +109,7 @@ class SmbNas(private val sockets: () -> SocketFactory = { SocketFactory.getDefau
     }
 
     private companion object {
+        val DIALECTS = listOf(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
         const val PORT = 445
         const val BUFFER_BYTES = 1024 * 1024
         const val TIMEOUT_S = 20L

@@ -138,7 +138,7 @@ class NasFetcher(
 
     fun use(path: String) {
         if (!isSafe(path)) return
-        change { it?.copy(root = path, wanted = if (it.root == path) it.wanted else emptyMap()) }
+        change(half = false) { it?.copy(root = path, wanted = if (it.root == path) it.wanted else emptyMap()) }
         looked = emptyMap()
         _status.update { it.copy(looking = store.memory?.root != null) } // at once, or it would seem that there are no shows
         startOver(fresh = true)
@@ -146,7 +146,7 @@ class NasFetcher(
 
     fun want(show: String, wanted: Boolean) {
         if ('/' in show || !isSafe(show) || show.isEmpty()) return
-        change { memory ->
+        change(half = wanted) { memory ->
             memory?.copy(wanted = if (wanted) memory.wanted + (show to memory.wanted[show].orEmpty()) else memory.wanted - show)
         }
         // A look under way goes on: what is wanted is only read after it, and starting over would leave it half done.
@@ -161,22 +161,24 @@ class NasFetcher(
 
     private fun isSafe(path: String) = path.isEmpty() || isSafeVideoPath(path, "a")
 
+    /** [half]: what is here of the video being fetched still counts. */
     @Synchronized
-    private fun change(how: (NasMemory?) -> NasMemory?) {
+    private fun change(half: Boolean = true, how: (NasMemory?) -> NasMemory?) {
         val before = store.memory
         val after = how(before)
         if (after != before) store.memory = after
         _status.update { it.copy(problem = null) }
-        publish()
+        publish(half)
     }
 
     /** Tells the remotes what is known. */
-    private fun publish() {
+    private fun publish(half: Boolean = true) {
         val memory = store.memory
         val looked = looked
         val names = (looked.keys + memory?.wanted?.keys.orEmpty()).sortedWith(::inOrder)
         _status.update { now ->
             if (memory == null) NasStatus() else now.copy(
+                fetchedBytes = if (half) now.fetchedBytes else 0, fetchingBytes = if (half) now.fetchingBytes else 0,
                 address = memory.account.address, share = memory.account.share, root = memory.root,
                 roomBytes = maxOf(0, inbox.freeBytes() - KEEP_FREE_BYTES),
                 shows = if (memory.root == null) emptyList() else names.map { show ->
@@ -290,7 +292,7 @@ class NasFetcher(
     private enum class Outcome { Settled, Wrong, NoRoom }
 
     /** This video need not be fetched any more: it is here, or cannot be. */
-    private fun settle(show: String, episode: Episode) = change { memory ->
+    private fun settle(show: String, episode: Episode) = change(half = false) { memory ->
         val settled = memory?.wanted?.get(show) ?: return@change memory // not wanted any more
         memory.copy(wanted = memory.wanted + (show to settled + episode.key))
     }
@@ -304,7 +306,7 @@ class NasFetcher(
                     val missing = KEEP_FREE_BYTES + episode.bytes - video.have - inbox.freeBytes()
                     _status.update { it.copy(missingBytes = maxOf(0, missing)) }
                     if (missing > 0) return Outcome.NoRoom
-                    _status.update { it.copy(fetching = show, fetchedBytes = video.have, fetchingBytes = episode.bytes, wait = null) }
+                    _status.update { it.copy(fetching = show, file = episode.name, fetchedBytes = video.have, fetchingBytes = episode.bytes, wait = null) }
                     if (copy(session, episode, video)) {
                         val now = session.entry(episode.path)
                         val right = now?.bytes == episode.bytes && now.changed == episode.changed && markOf(video, episode.bytes) == mark

@@ -172,6 +172,7 @@
     <string name="nas_none_found">Nie znaleziono NAS. Wpisz jego adres.</string>
     <string name="nas_address">Adres</string>
     <string name="nas_share">Folder udostępniony</string>
+    <string name="nas_open">Jeśli NAS nie wymaga hasła, zostaw te dwa pola puste.</string>
     <string name="nas_user">Nazwa użytkownika</string>
     <string name="nas_password">Hasło</string>
     <string name="nas_advice">Najlepiej użytkownik NAS, który może tylko czytać ten folder. Hasło pozostaje tylko w odtwarzaczu, zaszyfrowane.</string>
@@ -179,6 +180,7 @@
     <string name="nas_signing_in">Logowanie…</string>
     <string name="nas_not_found">NAS nie odpowiada</string>
     <string name="nas_refused">NAS odrzucił nazwę użytkownika lub hasło</string>
+    <string name="nas_wants_user">Ten NAS wymaga nazwy użytkownika i hasła</string>
     <string name="nas_no_folder">Na NAS nie ma takiego folderu</string>
     <string name="nas_another">Pod tym adresem odpowiada inny NAS. Zaloguj się ponownie.</string>
     <string name="nas_trouble">Coś poszło nie tak z NAS. Próbuję ponownie.</string>
