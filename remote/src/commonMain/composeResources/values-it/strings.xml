@@ -73,6 +73,7 @@
     <string name="add_from_photos">Aggiungi da Foto</string>
     <string name="add_from_files">Aggiungi da File</string>
     <string name="cant_play_here">Non riproducibile qui</string>
+    <string name="hold_to_close">Tenga premuto per chiudere</string>
     <string name="remove_from_phone">Rimuovi %1$s da questo telefono</string>
     <string name="copy_none">Nessuno</string>
     <string name="copy_all">Tutti</string>

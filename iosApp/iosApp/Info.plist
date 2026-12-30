@@ -16,7 +16,7 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>UIStatusBarStyle</key><string>UIStatusBarStyleDefault</string>
-	<key>UIViewControllerBasedStatusBarAppearance</key><false/>
+	<key>UIViewControllerBasedStatusBarAppearance</key><true/>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key><string>LaunchBackground</string>

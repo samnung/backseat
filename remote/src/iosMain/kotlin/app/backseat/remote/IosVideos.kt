@@ -3,7 +3,6 @@
 package app.backseat.remote
 
 import app.backseat.remote.net.Connector
-import app.backseat.remote.ui.VideoPlayer
 import app.backseat.remote.videos.PhoneVideos
 import app.backseat.remote.videos.SYNC_BATTERY_PERCENT
 import app.backseat.remote.videos.SyncChoice
@@ -21,15 +20,10 @@ import okio.FileSystem
 import okio.IOException
 import okio.Path.Companion.toPath
 import okio.SYSTEM
-import platform.AVFAudio.AVAudioSession
-import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFoundation.AVAssetImageGenerator
-import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.duration
-import platform.AVFoundation.play
 import platform.AVFoundation.playable
-import platform.AVKit.AVPlayerViewController
 import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGSizeMake
 import platform.CoreMedia.CMTimeGetSeconds
@@ -51,7 +45,6 @@ import platform.UIKit.UIDevice
 import platform.UIKit.UIDeviceBatteryState
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
-import platform.UIKit.UIViewController
 
 /**
  * The videos on this iPhone: the folder `Movies` in the app's documents, which the Files app shows, so a
@@ -109,12 +102,11 @@ private val copies = (NSTemporaryDirectory() + "/ForApple").toPath(normalize = t
  * A copy of the video at [path] that Apple's player takes, where only a name in the file keeps it from
  * that ([relabelForApple]); null when it is not so. The copy takes no room and no time: the system shares what is the same.
  */
-private fun copyForApple(path: String, name: String): String? {
+internal fun copyForApple(path: String): String? {
     if (!refusedByApple(FileSystem.SYSTEM, path.toPath())) return null
-    val copy = copies / "$name.${path.substringAfterLast('.')}"
+    val copy = copies / "${NSUUID().UUIDString}.${path.substringAfterLast('.')}"
     return try {
         FileSystem.SYSTEM.createDirectories(copies)
-        FileSystem.SYSTEM.delete(copy)
         if (!NSFileManager.defaultManager.copyItemAtPath(path, toPath = copy.toString(), error = null)) return null
         relabelForApple(FileSystem.SYSTEM, copy)
         copy.toString()
@@ -123,12 +115,14 @@ private fun copyForApple(path: String, name: String): String? {
     }
 }
 
+internal fun deleteCopy(copy: String) = FileSystem.SYSTEM.delete(copy.toPath())
+
 private inline fun <T> forApple(path: String, use: (String) -> T): T {
-    val copy = copyForApple(path, NSUUID().UUIDString)
+    val copy = copyForApple(path)
     try {
         return use(copy ?: path)
     } finally {
-        if (copy != null) FileSystem.SYSTEM.delete(copy.toPath())
+        if (copy != null) deleteCopy(copy)
     }
 }
 
@@ -162,21 +156,5 @@ private class AssetProbe : VideoProbe {
 
     private companion object {
         const val THUMB_PX = 480.0
-    }
-}
-
-/**
- * The system's full-screen player over [host]. Its sound is heard with the ringer switched to silent, as
- * with any video app; while the sound of the car is on that is so already ([IosSoundOutput]), and its
- * way of sharing the speaker is left alone.
- */
-internal class SystemVideoPlayer(private val host: () -> UIViewController?, private val soundIsOn: () -> Boolean) : VideoPlayer {
-    override fun play(path: String) {
-        val from = host() ?: return
-        if (from.presentedViewController != null) return // a second tap
-        if (!soundIsOn()) AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
-        val player = AVPlayer(uRL = NSURL.fileURLWithPath(copyForApple(path, "playing") ?: path)) // the copy stays until the next one
-        val screen = AVPlayerViewController().apply { this.player = player }
-        from.presentViewController(screen, animated = true) { player.play() }
     }
 }

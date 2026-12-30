@@ -194,13 +194,13 @@ class PhoneVideosScreenTest {
             connector, Discovery(connector, listOf("h")), FakeHostStore(), pairingStore(pairingWith(PLAYER_ID)), "Test", scope,
             silenceTimeoutMs = 3_600_000, videoSync = sync,
         )
-        val played = mutableListOf<String>()
+        val player = FakeVideoPlayer()
         val haptics = object : Haptics { override fun tick() {} }
         fun end() { vm.stop(); scope.cancel() }
     }
 
     private fun ComposeUiTest.show(rig: Rig) = setContent {
-        Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics, videoPlayer = { rig.played += it }) }
+        Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics, videoPlayer = rig.player) }
     }
 
     private fun ComposeUiTest.connect(rig: Rig, player: PlayerState = PlayerState(filesAvailable = true)) {
@@ -219,7 +219,25 @@ class PhoneVideosScreenTest {
         onNodeWithTag("btn_videos").assertIsEnabled().performClick()
         onNodeWithTag("place_player").assertDoesNotExist()
         onNodeWithTag("phone_video_own.mp4").performClick()
-        assertEquals(listOf("/docs/Movies/own.mp4"), rig.played)
+        waitForIdle()
+        assertEquals(listOf("/docs/Movies/own.mp4"), rig.player.opened.map { it.first })
+        rig.end()
+    }
+
+    @Test fun aVideoGoesOnWhenThePlayerComesOrGoes() = runComposeUiTest {
+        val rig = Rig(wanted = true)
+        rig.fixture.put("own.mp4", film(2))
+        runBlocking { rig.fixture.phone.refresh() }
+        show(rig)
+        rig.vm.start()
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("phone_video_own.mp4").performClick()
+        onNodeWithTag("phone_player").assertIsDisplayed()
+        connect(rig)
+        waitForIdle()
+        onNodeWithTag("phone_player").assertIsDisplayed()
+        assertEquals(1, rig.player.opened.size)
+        assertEquals(0, rig.player.closed)
         rig.end()
     }
 
@@ -238,7 +256,8 @@ class PhoneVideosScreenTest {
         waitUntil(timeoutMillis = 5_000) { rig.sync.status.value == SyncStatus.Same() }
         waitForIdle()
         onNodeWithTag("phone_video_red.mp4").performClick()
-        assertEquals(listOf("/docs/Movies/Cars/red.mp4"), rig.played)
+        waitForIdle()
+        assertEquals(listOf("/docs/Movies/Cars/red.mp4"), rig.player.opened.map { it.first })
         rig.end()
     }
 

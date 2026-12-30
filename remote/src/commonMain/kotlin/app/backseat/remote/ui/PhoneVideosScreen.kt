@@ -102,11 +102,6 @@ import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Plays a video of this phone, full screen, with the system's own player. */
-fun interface VideoPlayer {
-    fun play(path: String)
-}
-
 /** Lets the parent pick videos on this phone; the picked ones are copied in ([PhoneVideos.take]). */
 interface VideoAdder {
     fun fromPhotos()

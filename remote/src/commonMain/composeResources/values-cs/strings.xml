@@ -73,6 +73,7 @@
     <string name="add_from_photos">Přidat z Fotek</string>
     <string name="add_from_files">Přidat ze Souborů</string>
     <string name="cant_play_here">V tomto telefonu nejde přehrát</string>
+    <string name="hold_to_close">Zavřete podržením</string>
     <string name="remove_from_phone">Odebrat %1$s z tohoto telefonu</string>
     <string name="copy_none">Nic</string>
     <string name="copy_all">Vše</string>

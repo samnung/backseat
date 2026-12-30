@@ -6,11 +6,15 @@ import app.backseat.protocol.PlayerState
 import app.backseat.protocol.VideoItem
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.RemoteUiState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import kotlin.math.abs
 import org.jetbrains.skia.EncodedImageFormat
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.skia.Surface
 
 fun playing(
@@ -92,3 +96,25 @@ val ALL_MAIN_TAGS = listOf(
     "top_area", "progress", "btn_back10", "btn_playpause", "btn_fwd10", "btn_vol_down", "btn_vol_up",
     "btn_bright_down", "btn_bright_up", "btn_prev", "btn_next", "btn_lock", "btn_sleep", "btn_videos",
 )
+
+class FakeVideoPlayer : VideoPlayer {
+    /** Path and starting position. */
+    val opened = mutableListOf<Pair<String, Long>>()
+    var closed = 0
+    override val playing = MutableStateFlow(false)
+    override var positionMs = 0L
+    private var onEnd = {}
+
+    override fun open(path: String, fromMs: Long, onEnd: () -> Unit) {
+        opened += path to fromMs
+        positionMs = fromMs
+        this.onEnd = onEnd
+        playing.value = true
+    }
+    override fun play() { playing.value = true }
+    override fun pause() { playing.value = false }
+    override fun close() { closed++; playing.value = false }
+    fun ends() { playing.value = false; onEnd() }
+
+    @Composable override fun Picture(modifier: Modifier) = Box(modifier)
+}
