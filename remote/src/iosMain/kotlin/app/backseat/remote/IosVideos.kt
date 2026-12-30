@@ -10,12 +10,15 @@ import app.backseat.remote.videos.SyncChoice
 import app.backseat.remote.videos.VideoLook
 import app.backseat.remote.videos.VideoProbe
 import app.backseat.remote.videos.VideoSync
+import app.backseat.remote.videos.refusedByApple
+import app.backseat.remote.videos.relabelForApple
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import okio.FileSystem
+import okio.IOException
 import okio.Path.Companion.toPath
 import okio.SYSTEM
 import platform.AVFAudio.AVAudioSession
@@ -37,9 +40,11 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
 import platform.Foundation.NSNumber
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSURLVolumeAvailableCapacityForImportantUsageKey
+import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIDevice
@@ -60,6 +65,7 @@ internal fun iosVideoSync(connector: Connector): VideoSync {
     val parts = directory(NSApplicationSupportDirectory) + "/VideoParts"
     NSFileManager.defaultManager.createDirectoryAtPath(parts, withIntermediateDirectories = true, attributes = null, error = null)
     NSURL.fileURLWithPath(parts).setResourceValue(NSNumber(bool = true), forKey = NSURLIsExcludedFromBackupKey, error = null)
+    FileSystem.SYSTEM.deleteRecursively(copies) // what a stopped app left
     val phone = PhoneVideos(FileSystem.SYSTEM, movies.toPath(), parts.toPath(), AssetProbe(), Dispatchers.IO, free = ::freeBytes)
     val device = UIDevice.currentDevice.apply { batteryMonitoringEnabled = true }
     return VideoSync(connector, phone, DefaultsSyncChoice(), Dispatchers.IO, powered = { powered(device) })
@@ -96,24 +102,58 @@ private class DefaultsSyncChoice : SyncChoice {
     }
 }
 
+/** Copies for Apple's player alone; nothing in here is missed. */
+private val copies = (NSTemporaryDirectory() + "/ForApple").toPath(normalize = true)
+
+/**
+ * A copy of the video at [path] that Apple's player takes, where only a name in the file keeps it from
+ * that ([relabelForApple]); null when it is not so. The copy takes no room and no time: the system shares what is the same.
+ */
+private fun copyForApple(path: String, name: String): String? {
+    if (!refusedByApple(FileSystem.SYSTEM, path.toPath())) return null
+    val copy = copies / "$name.${path.substringAfterLast('.')}"
+    return try {
+        FileSystem.SYSTEM.createDirectories(copies)
+        FileSystem.SYSTEM.delete(copy)
+        if (!NSFileManager.defaultManager.copyItemAtPath(path, toPath = copy.toString(), error = null)) return null
+        relabelForApple(FileSystem.SYSTEM, copy)
+        copy.toString()
+    } catch (_: IOException) {
+        null
+    }
+}
+
+private inline fun <T> forApple(path: String, use: (String) -> T): T {
+    val copy = copyForApple(path, NSUUID().UUIDString)
+    try {
+        return use(copy ?: path)
+    } finally {
+        if (copy != null) FileSystem.SYSTEM.delete(copy.toPath())
+    }
+}
+
 private class AssetProbe : VideoProbe {
     override suspend fun look(path: String): VideoLook = withContext(Dispatchers.IO) {
-        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path), options = null)
-        val seconds = CMTimeGetSeconds(asset.duration)
-        VideoLook(if (seconds.isFinite() && seconds > 0) (seconds * 1000).toLong() else 0, asset.playable)
+        forApple(path) { file ->
+            val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(file), options = null)
+            val seconds = CMTimeGetSeconds(asset.duration)
+            VideoLook(if (seconds.isFinite() && seconds > 0) (seconds * 1000).toLong() else 0, asset.playable)
+        }
     }
 
     /** A little way in, as the first picture of a film is often black. */
-    override suspend fun thumb(path: String): ByteArray? = withContext(Dispatchers.IO) {
-        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path), options = null)
-        val seconds = CMTimeGetSeconds(asset.duration).takeIf { it.isFinite() } ?: return@withContext null
+    override suspend fun thumb(path: String): ByteArray? = withContext(Dispatchers.IO) { forApple(path, ::picture) }
+
+    private fun picture(file: String): ByteArray? {
+        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(file), options = null)
+        val seconds = CMTimeGetSeconds(asset.duration).takeIf { it.isFinite() } ?: return null
         val generator = AVAssetImageGenerator(asset = asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSizeMake(THUMB_PX, THUMB_PX)
         val image = generator.copyCGImageAtTime(CMTimeMakeWithSeconds(minOf(seconds / 10, 10.0), 600), actualTime = null, error = null)
-            ?: return@withContext null
-        try {
-            val jpeg = UIImageJPEGRepresentation(UIImage(cGImage = image), 0.8) ?: return@withContext null
+            ?: return null
+        return try {
+            val jpeg = UIImageJPEGRepresentation(UIImage(cGImage = image), 0.8) ?: return null
             jpeg.bytes?.readBytes(jpeg.length.toInt())
         } finally {
             CGImageRelease(image)
@@ -135,7 +175,7 @@ internal class SystemVideoPlayer(private val host: () -> UIViewController?, priv
         val from = host() ?: return
         if (from.presentedViewController != null) return // a second tap
         if (!soundIsOn()) AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
-        val player = AVPlayer(uRL = NSURL.fileURLWithPath(path))
+        val player = AVPlayer(uRL = NSURL.fileURLWithPath(copyForApple(path, "playing") ?: path)) // the copy stays until the next one
         val screen = AVPlayerViewController().apply { this.player = player }
         from.presentViewController(screen, animated = true) { player.play() }
     }
