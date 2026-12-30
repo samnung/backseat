@@ -11,7 +11,7 @@ class NasTest {
             NasRequest.Folders("TV/Dětské"), NasRequest.Use(""), NasRequest.Want("Pat a Mat", true), NasRequest.Forget,
         )
         for (request in requests) assertEquals(request, NasCodec.decodeRequest(NasCodec.encode(request)))
-        val status = NasStatus("a", "s", "r", listOf(NasShow("Krtek", 3, 10, 4, 2, true)), 5, "Krtek", 1, 2, NasWait.Remote, NasProblem.Another, 7, true)
+        val status = NasStatus("a", "s", "r", listOf(NasShow("Krtek", 3, 10, 4, 2, true)), 5, "Krtek", "01.mp4", 1, 2, NasWait.Remote, NasProblem.Another, 7, true)
         for (reply in listOf(NasReply.Now(status), NasReply.Places(listOf(NasPlace("n", "1.2.3.4"))), NasReply.Inside(listOf("x")), NasReply.Failed(NasProblem.Refused))) {
             assertEquals(reply, NasCodec.decodeReply(NasCodec.encode(reply)))
         }
