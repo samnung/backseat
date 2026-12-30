@@ -15,10 +15,16 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import app.backseat.protocol.Command
+import app.backseat.protocol.NasReply
+import app.backseat.protocol.NasRequest
+import app.backseat.protocol.NasStatus
 import app.backseat.remote.FakeConnector
 import app.backseat.remote.FakeHostStore
 import app.backseat.remote.FakeSoundOutput
@@ -174,6 +180,69 @@ class RemoteAppTest {
         waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount("btn_videos") == 1 }
         onNodeWithTag("status_line").assertExists()
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    /** On the NAS page of a player that is [signedIn] to one or not; what it is asked for goes to [asked]. */
+    private fun androidx.compose.ui.test.ComposeUiTest.onNas(rig: Rig, signedIn: Boolean = false, asked: MutableList<NasRequest> = mutableListOf()) {
+        var status = if (signedIn) NasStatus(address = "nas", share = "Video", root = "TV") else NasStatus()
+        rig.connector.nasAnswers = { request ->
+            asked += request
+            if (request is NasRequest.SignIn) status = NasStatus(address = request.address, share = request.share)
+            when (request) {
+                NasRequest.Find -> NasReply.Places(emptyList())
+                is NasRequest.Folders -> NasReply.Inside(listOf("TV"))
+                else -> NasReply.Now(status)
+            }
+        }
+        setContent { Box(Modifier.size(390.dp, 844.dp)) { RemoteApp(rig.vm, rig.haptics) } }
+        connect(rig)
+        rig.link.push(playing().copy(fetchesFromNas = true))
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player?.fetchesFromNas == true }
+        onNodeWithTag("btn_videos").performClick()
+        onNodeWithTag("btn_nas").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount(if (signedIn) "nas_card" else "nas_password") == 1 }
+    }
+
+    @Test fun thePasswordManagersPageDoesNotTakeTheNasFormAway() = runComposeUiTest {
+        val rig = Rig()
+        val asked = java.util.concurrent.CopyOnWriteArrayList<NasRequest>()
+        onNas(rig, asked = asked)
+        onNodeWithTag("nas_address").performTextInput("192.168.1.5")
+        onNodeWithTag("nas_share").performTextInput("Video")
+        onNodeWithTag("nas_user").performTextInput("backseat")
+        onNodeWithTag("nas_password").performClick().assertIsFocused()
+        // Its page covers the app: iOS makes the app inactive, and the remote leaves the player.
+        rig.vm.pause()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitForIdle()
+        onNodeWithTag("nas_password").assertIsFocused().performTextInput("secret")
+        rig.vm.resume()
+        waitUntil(timeoutMillis = 15_000) { rig.connector.links.size == 2 }
+        rig.link.push(playing().copy(fetchesFromNas = true))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount("nas_lost") == 0 }
+        onNodeWithTag("nas_sign_in").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { asked.any { it is NasRequest.SignIn } }
+        assertEquals(NasRequest.SignIn("192.168.1.5", "Video", "backseat", "secret"), asked.first { it is NasRequest.SignIn })
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun backFromTheNasFormWithoutAConnectionGoesToTheMainScreen() = runComposeUiTest {
+        val rig = Rig()
+        onNas(rig)
+        rig.vm.pause()
+        waitUntil(timeoutMillis = 5_000) { rig.vm.ui.value.player == null }
+        waitForIdle()
+        onNodeWithTag("btn_back").performClick()
+        onNodeWithTag("btn_videos").assertExists()
+        rig.vm.stop(); rig.scope.cancel()
+    }
+
+    @Test fun leavingConnectedClosesTheNasPageOnceSignedIn() = runComposeUiTest {
+        val rig = Rig()
+        onNas(rig, signedIn = true)
+        rig.vm.pause()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount("btn_videos") == 1 }
         rig.vm.stop(); rig.scope.cancel()
     }
 

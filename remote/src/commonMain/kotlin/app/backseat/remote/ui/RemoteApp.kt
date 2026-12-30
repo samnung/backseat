@@ -55,13 +55,17 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPla
     val sync = vm.videoSync
     val onPhone = sync != null && (phoneChosen || !connected)
 
-    // Leaving Connected while the player's list is open goes back to the driving screen.
-    LaunchedEffect(connected) { if (!connected && !phoneChosen) onVideos = false }
-
     // The player answers about its NAS over Wi-Fi only.
     var nasChosen by remember { mutableStateOf(false) }
     val nasThere = connected && ui.transport == Transport.WiFi && ui.player?.fetchesFromNas == true
     LaunchedEffect(onVideos) { if (!onVideos) nasChosen = false }
+    // A sign-in being filled in stays: a password manager's own page covers the app, which leaves the player
+    // for that long, and what it fills in needs the field to be there still.
+    val nasUi by vm.nas.ui.collectAsState()
+    val fillingIn = onVideos && nasChosen && nasUi.status.let { it != null && it.address == null }
+
+    // Leaving Connected while the player's list is open goes back to the driving screen.
+    LaunchedEffect(connected, fillingIn) { if (!connected && !phoneChosen && !fillingIn) onVideos = false }
 
     val send: (Command) -> Unit = { haptics.tick(); vm.send(it) }
 
@@ -77,15 +81,16 @@ private fun Screens(vm: RemoteViewModel, haptics: Haptics, videoPlayer: VideoPla
     val thumbs = if (ui.transport == Transport.Bluetooth) noThumbs else wifiThumbs
 
     val showsVideos = onVideos && (connected || sync != null)
-    val showsNas = showsVideos && !onPhone && nasChosen
-    systemBack(showsVideos) { if (showsNas) nasChosen = false else onVideos = false }
+    val showsNas = fillingIn || showsVideos && !onPhone && nasChosen
+    val leaveNas = { if (connected) nasChosen = false else onVideos = false }
+    systemBack(showsVideos || showsNas) { if (showsNas) leaveNas() else onVideos = false }
 
     val places: (@Composable () -> Unit)? = if (sync == null || !connected) null else ({
         VideoPlaces(onPhone) { haptics.tick(); phoneChosen = it }
     })
 
     if (showsNas) {
-        Nas(vm.nas, haptics, onBack = { haptics.tick(); nasChosen = false })
+        Nas(vm.nas, haptics, onBack = { haptics.tick(); leaveNas() })
     } else if (showsVideos && sync != null && onPhone) {
         PhoneVideos(sync, haptics, videoPlayer, videoAdder, thumbs, places, onBack = { haptics.tick(); onVideos = false })
     } else if (showsVideos) {
