@@ -75,6 +75,8 @@ fun ParentSettingsScreen(
     missing: List<SetupItem>,
     sideInsetDp: Int,
     onSideInsetDp: (Int) -> Unit,
+    saveBattery: Boolean,
+    onSaveBattery: (Boolean) -> Unit,
     /** The paired remotes, and the desk that pairs one. */
     remotes: RemoteRegistry,
     pairing: PairingDesk,
@@ -140,6 +142,9 @@ fun ParentSettingsScreen(
                 )
                 BigButton("+", Modifier.width(STEP_BUTTON)) { onSideInsetDp(SideMargin.larger(sideInsetDp)) }
                 Spacer(Modifier.weight(1f))
+            }
+            SettingsRow(stringResource(if (saveBattery) R.string.settings_save_battery_on else R.string.settings_save_battery_off)) {
+                onSaveBattery(!saveBattery)
             }
             if (hasBluetooth && bluetoothAllowed && !bluetoothOn) {
                 SettingsRow(stringResource(R.string.settings_bluetooth_turn_on)) { context.askToTurnOnBluetooth() }

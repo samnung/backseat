@@ -28,6 +28,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -83,7 +87,14 @@ class BleLink(
     private val heartbeat: Duration = 2.seconds,
     private val sentTimeout: Duration = 5.seconds,
     private val log: (String) -> Unit = {},
+    /** Called when a phone connects or writes, on the port's thread; see [app.backseat.child.power.StayAwake]. */
+    private val asked: () -> Unit = {},
 ) {
+    private val _sessions = MutableStateFlow(0)
+
+    /** Phones in a session: paired remotes. */
+    val sessions: StateFlow<Int> = _sessions.asStateFlow()
+
     private sealed interface Input {
         data class Event(val event: BleEvent) : Input
         data object Stop : Input
@@ -117,7 +128,10 @@ class BleLink(
                 }
             }
         }
-        port.start { inbox.trySend(Input.Event(it)) }
+        port.start {
+            if (it is BleEvent.Connected || it is BleEvent.Written) asked()
+            inbox.trySend(Input.Event(it))
+        }
     }
 
     /** Stops the port and every phone's session and pairing exchange. */
@@ -342,6 +356,11 @@ class BleLink(
         var exchange: PairingDesk.Exchange? = null
         var handshake: Handshake? = null
         var session: Session? = null
+            set(value) {
+                val change = (if (value == null) 0 else 1) - (if (field == null) 0 else 1)
+                field = value
+                _sessions.update { it + change }
+            }
 
         /** Refused handshakes on this connection; subscribing again does not undo them. */
         var refusals = 0

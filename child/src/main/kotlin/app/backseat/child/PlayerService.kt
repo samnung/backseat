@@ -42,13 +42,18 @@ import app.backseat.child.library.MediaStoreVideoInbox
 import app.backseat.child.library.MediaStoreVideoSource
 import app.backseat.child.lock.LockGuard
 import app.backseat.child.nas.FreeWifi
+import app.backseat.child.nas.NasAlarm
 import app.backseat.child.nas.NasDesk
 import app.backseat.child.nas.NasFetcher
 import app.backseat.child.nas.NasFinder
 import app.backseat.child.nas.SmbNas
 import app.backseat.child.nas.nasGate
 import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.PairingMode
 import app.backseat.child.pairing.RemoteRegistry
+import app.backseat.child.power.StayAwake
+import app.backseat.child.power.busy
+import app.backseat.child.power.keepsAwake
 import app.backseat.child.server.Nsd
 import app.backseat.child.server.RemoteServer
 import app.backseat.child.sound.AndroidRecording
@@ -65,13 +70,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -114,6 +123,13 @@ class PlayerService : Service() {
 
         /** The display's rotation while the activity is in front, so the camera knows how the phone is mounted. */
         fun displayRotation(rotation: Int) = this@PlayerService.camera.displayRotationSeen(rotation)
+
+        /** Whether the phone may sleep while nothing goes on, for parent settings. */
+        val saveBattery: StateFlow<Boolean> get() = this@PlayerService.saveBattery
+        fun saveBattery(on: Boolean) {
+            store.saveBattery = on
+            this@PlayerService.saveBattery.value = on
+        }
 
         /** The remotes paired with a code, for parent settings. */
         val remotes: RemoteRegistry get() = this@PlayerService.remotes
@@ -160,8 +176,9 @@ class PlayerService : Service() {
     private var nsd: Nsd? = null
     private var freeWifi: FreeWifi? = null
     private val inboxTurn = InboxTurn()
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var wakeLock: PowerManager.WakeLock? = null
+    private lateinit var stayAwake: StayAwake
+    private val saveBattery = MutableStateFlow(true)
+    private val screenOn = MutableStateFlow(true)
     private var blePort: AndroidBlePort? = null
     private var bleLink: BleLink? = null
 
@@ -216,10 +233,13 @@ class PlayerService : Service() {
             controller.refreshLibrary()
             libraryLoaded.value = true
         }
-        acquireLocks()
-        startServer(startNas())
+        saveBattery.value = store.saveBattery
+        stayAwake = StayAwake(scope, SystemClock::elapsedRealtime, hold = holdPhoneAwake())
+        val nas = startNas()
+        val remote = startServer(nas)
         nsd = Nsd(this).also { it.start() }
         startBluetooth()
+        watchWhatGoesOn(remote, nas)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -248,8 +268,7 @@ class PlayerService : Service() {
         if (::engine.isInitialized) engine.release() // onCreate may have failed before creating it
         if (::thumbnails.isInitialized) thumbnails.close()
         if (screenReceiverRegistered) unregisterReceiver(screen)
-        wifiLock?.release()
-        wakeLock?.release()
+        if (::stayAwake.isInitialized) stayAwake.close()
         super.onDestroy()
     }
 
@@ -258,6 +277,7 @@ class PlayerService : Service() {
         val wifi = FreeWifi(this).also { it.start() }
         freeWifi = wifi
         val finder = NasFinder(this)
+        val alarms = MutableSharedFlow<Unit>()
         val fetcher = NasFetcher(
             nas = SmbNas { wifi.network.value?.socketFactory ?: SocketFactory.getDefault() },
             store = PrefsNasStore(this),
@@ -267,17 +287,23 @@ class PlayerService : Service() {
             gate = combine(controller.state, microphone.listenedTo, wifi.network) { state, listenedTo, network ->
                 nasGate(state, listenedTo, freeWifi = network != null)
             }.distinctUntilChanged(),
-            joined = wifi.network.filterNotNull().map { },
+            again = merge(wifi.network.filterNotNull().map { stayAwake.touch() }, alarms),
             io = Dispatchers.IO,
             find = finder::find,
             log = { Log.w(TAG, it) },
         )
         scope.launch(Dispatchers.Default) { fetcher.run() }
+        // New episodes come by themselves, but the phone is only woken for them if somebody wants any.
+        val alarm = NasAlarm(this, woke = stayAwake::touch)
+        scope.launch {
+            fetcher.status.map { status -> status.shows.any { it.wanted } }.distinctUntilChanged()
+                .collectLatest { wanted -> if (wanted) alarm.rings.collect { alarms.emit(it) } }
+        }
         return NasDesk(fetcher, finder::find)
     }
 
     /** Starts the remote server; if the port is taken, tries again every few seconds. The player does not wait for it. */
-    private fun startServer(nas: NasDesk) {
+    private fun startServer(nas: NasDesk): RemoteServer {
         val remote = RemoteServer(
             controller, camera, controller.cameraWatchers,
             thumb = { thumbnails.jpeg(it) },
@@ -289,6 +315,7 @@ class PlayerService : Service() {
             inbox = MediaStoreVideoInbox(this),
             inboxTurn = inboxTurn,
             nas = nas,
+            asked = stayAwake::touch,
         )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {
@@ -305,6 +332,7 @@ class PlayerService : Service() {
                 delay(SERVER_RETRY_MS)
             }
         }
+        return remote
     }
 
     /**
@@ -317,7 +345,7 @@ class PlayerService : Service() {
         val port = AndroidBlePort(this, log = { Log.i(TAG, it) })
         // One coroutine at a time, as BleLink needs; off the main thread, which plays the video.
         val bleScope = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1))
-        val link = BleLink(port, controller, remotes, pairing, bleScope, log = { Log.i(TAG, it) })
+        val link = BleLink(port, controller, remotes, pairing, bleScope, log = { Log.i(TAG, it) }, asked = stayAwake::touch)
         blePort = port
         bleLink = link
         try {
@@ -329,11 +357,31 @@ class PlayerService : Service() {
 
     // Up to Android 13 the only Wi-Fi lock mode that holds with the screen off; from Android 14 on none does.
     @Suppress("DEPRECATION")
-    private fun acquireLocks() {
-        val wifi = getSystemService(WifiManager::class.java)
-        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "backseat:remote").apply { acquire() }
-        val power = getSystemService(PowerManager::class.java)
-        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "backseat:remote").apply { acquire() }
+    private fun holdPhoneAwake(): (Boolean) -> Unit {
+        val wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "backseat:remote")
+        val processor = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "backseat:remote")
+        return { hold ->
+            Log.i(TAG, if (hold) "power: keeping the phone awake" else "power: the phone may sleep")
+            if (hold) {
+                processor.acquire()
+                wifi.acquire()
+            } else {
+                wifi.release()
+                processor.release()
+            }
+        }
+    }
+
+    /** Tells [stayAwake] what goes on. A remote wakes the sleeping phone by connecting, over Wi-Fi or Bluetooth. */
+    private fun watchWhatGoesOn(remotes: RemoteServer, nas: NasDesk) {
+        val busy = busy(
+            saveBattery, screenOn, controller.state,
+            wifi = remotes.sessions, bluetooth = bleLink?.sessions ?: flowOf(0), pairing = pairing.mode,
+        )
+        scope.launch {
+            combine(busy, controller.state.map { it.sleeping }, nas.status.map { it.keepsAwake }, ::Triple).distinctUntilChanged()
+                .collect { (busy, sleeping, atWork) -> stayAwake.now(busy, sleeping, atWork) }
+        }
     }
 
     /**
@@ -366,10 +414,12 @@ class PlayerService : Service() {
         // System broadcasts reach a not-exported receiver; it runs on the main thread.
         ContextCompat.registerReceiver(this, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         screenReceiverRegistered = true
-        controller.onScreenChanged(getSystemService(PowerManager::class.java).isInteractive)
+        screenOn.value = getSystemService(PowerManager::class.java).isInteractive
+        controller.onScreenChanged(screenOn.value)
     }
 
     private fun screenChanged(on: Boolean) {
+        screenOn.value = on
         lockGuard.screenChanged(on)
         controller.onScreenChanged(on)
     }

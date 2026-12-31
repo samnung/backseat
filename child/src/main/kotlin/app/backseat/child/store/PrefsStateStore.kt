@@ -72,6 +72,10 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         get() = prefs.getInt(BRIGHTNESS, BRIGHTNESS_MAX)
         set(value) = write { putInt(BRIGHTNESS, value) }
 
+    override var saveBattery: Boolean
+        get() = prefs.getBoolean(SAVE_BATTERY, true)
+        set(value) = write { putBoolean(SAVE_BATTERY, value) }
+
     override var remotes: List<PairedRemote>
         get() = storedRemotes.read(prefs.getString(REMOTES, null))
         set(value) {
@@ -112,6 +116,7 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         const val SETUP_DONE_ONCE = "setup_completed_once"
         const val SIDE_INSET = "side_inset_dp"
         const val LEGACY_BLUETOOTH_REMOTES = "bluetooth_remotes"
+        const val SAVE_BATTERY = "save_battery"
         const val REMOTES = "remotes"
         const val PLAYER_ID = "player_id"
         const val TAG = "Backseat"

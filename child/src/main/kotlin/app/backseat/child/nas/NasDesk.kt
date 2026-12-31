@@ -4,9 +4,13 @@ import app.backseat.protocol.NasPlace
 import app.backseat.protocol.NasProblem
 import app.backseat.protocol.NasReply
 import app.backseat.protocol.NasRequest
+import app.backseat.protocol.NasStatus
+import kotlinx.coroutines.flow.StateFlow
 
 /** Answers the remotes on `/v3/nas`. The password goes in here and never out again. */
 class NasDesk(private val fetcher: NasFetcher, private val find: suspend () -> List<NasPlace>) {
+
+    val status: StateFlow<NasStatus> get() = fetcher.status
 
     /** A parent opened the screen. */
     fun opened() = fetcher.opened()
