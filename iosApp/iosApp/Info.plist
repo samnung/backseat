@@ -14,6 +14,9 @@
 	<key>CFBundleShortVersionString</key><string>1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSRequiresIPhoneOS</key><true/>
+	<!-- The links between the phones are encrypted, but only with what iOS itself supplies (CommonCrypto, Security),
+	     and for that Apple asks for no documents. An algorithm from anywhere else, a library's too, changes this answer. -->
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>UIStatusBarStyle</key><string>UIStatusBarStyleDefault</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key><true/>
