@@ -28,6 +28,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Familiar controls.** Play and pause, seek bar, 10 seconds back and forward, previous and next, volume and brightness. Each video resumes where it stopped.
 - **Lock mode.** Touches do nothing and the child cannot leave the app. A parent unlocks from the remote, or on the phone by holding a screen corner for 3 seconds and entering a PIN.
 - **Starts with the phone.** The app is the phone's home screen, so it is there after every boot.
+- **Stops after so many episodes.** With **Limit** on the remote a parent says how many may still play: this one, 2, 3 or 5. A child tapping another video uses one up as well. After the last one the player shows a note, in the phone's language, locks, and goes dark after a minute. **Play** on the remote goes on with the next episode.
 - **Pauses with the screen.** Pressing the power button pauses the video. While locked it carries on when the screen comes back on; unlocked, it waits for a tap.
 - **Camera and Sleep.** The remote can switch on the phone's camera. Sleep pauses the video, blacks out the screen, locks it and starts the camera in one step. Nothing is recorded.
 - **Seeing in the dark.** During Sleep the Light keys light up the child's screen in a warm white, from very dim to full; it shines only while someone is looking at the camera picture. **Night**, on the picture, lets the camera expose longer: brighter, but fewer pictures a second. It is offered only when the phone's camera can do it.
@@ -48,6 +49,12 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.
 - **Bluetooth when there is no Wi-Fi.** A paired remote connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture, the sound and thumbnails need Wi-Fi.
 - **Reconnects quietly** after a dropped connection, and says plainly when it cannot find the player.
+
+### Languages
+
+English, Czech, German, French, Spanish, Italian, Polish and Brazilian Portuguese. Both apps follow the phone's language, and use English for any other. iOS, and Android 13 or newer, can also set a language for one app in the system settings.
+
+Only the main Czech words have been checked by a person who speaks the language. The other six languages were translated by an AI and read by nobody else, so corrections are very welcome, as an issue or a pull request.
 
 ## How it works
 
@@ -199,6 +206,8 @@ cd iosApp && xcodegen
 xcodebuild -project iosApp.xcodeproj -scheme iosApp -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
+
+A new text has to be written in all eight languages: `TranslationsTest` fails when one lacks it, or has other placeholders or plural forms. `LanguagesTest` lays out the remote's screens in every language, and in a made-up one 40 % longer than English, and fails when a text is cut off or a key covers another. The texts are in `remote/src/commonMain/composeResources`, `child/src/main/res`, `remoteApp/src/main/res` and `iosApp/iosApp/*.lproj`.
 
 The player's state logic, the server, discovery and the remote's screens are all tested without phones. Hotspot behaviour can only be checked on real devices.
 

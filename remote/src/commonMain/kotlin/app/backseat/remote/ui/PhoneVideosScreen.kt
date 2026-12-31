@@ -38,12 +38,69 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.backseat.remote.resources.Res
+import app.backseat.remote.resources.add_failed
+import app.backseat.remote.resources.add_from_files
+import app.backseat.remote.resources.add_from_photos
+import app.backseat.remote.resources.adding
+import app.backseat.remote.resources.ask_here
+import app.backseat.remote.resources.ask_line
+import app.backseat.remote.resources.ask_new
+import app.backseat.remote.resources.ask_there
+import app.backseat.remote.resources.cant_play_here
+import app.backseat.remote.resources.copy
+import app.backseat.remote.resources.copy_all
+import app.backseat.remote.resources.copy_none
+import app.backseat.remote.resources.copy_now
+import app.backseat.remote.resources.copy_videos
+import app.backseat.remote.resources.copying_detail
+import app.backseat.remote.resources.copying_here
+import app.backseat.remote.resources.copying_there
+import app.backseat.remote.resources.full_detail
+import app.backseat.remote.resources.keep
+import app.backseat.remote.resources.looking
+import app.backseat.remote.resources.no_videos_here
+import app.backseat.remote.resources.not_now
+import app.backseat.remote.resources.old_player
+import app.backseat.remote.resources.old_player_detail
+import app.backseat.remote.resources.on_the_player
+import app.backseat.remote.resources.on_this_phone
+import app.backseat.remote.resources.only_on_the_player
+import app.backseat.remote.resources.only_on_the_player_hint
+import app.backseat.remote.resources.phone_full
+import app.backseat.remote.resources.player_full
+import app.backseat.remote.resources.remove
+import app.backseat.remote.resources.remove_detail
+import app.backseat.remote.resources.remove_from_phone
+import app.backseat.remote.resources.remove_question
+import app.backseat.remote.resources.same
+import app.backseat.remote.resources.same_but
+import app.backseat.remote.resources.same_but_detail
+import app.backseat.remote.resources.size_gb
+import app.backseat.remote.resources.size_mb
+import app.backseat.remote.resources.stays_on_player
+import app.backseat.remote.resources.sync_off
+import app.backseat.remote.resources.sync_off_detail
+import app.backseat.remote.resources.to_be_copied
+import app.backseat.remote.resources.trouble
+import app.backseat.remote.resources.trouble_detail
+import app.backseat.remote.resources.turn_off
+import app.backseat.remote.resources.wait_wifi
+import app.backseat.remote.resources.wait_wifi_detail
+import app.backseat.remote.resources.waits
+import app.backseat.remote.resources.waits_busy
+import app.backseat.remote.resources.waits_hotspot
+import app.backseat.remote.resources.waits_hotspot_detail
+import app.backseat.remote.resources.waits_phone_battery
+import app.backseat.remote.resources.waits_player_battery
 import app.backseat.remote.videos.PhoneVideo
-import app.backseat.remote.videos.SyncStatus
-import app.backseat.remote.videos.SyncWait
 import app.backseat.remote.videos.PhoneVideos
 import app.backseat.remote.videos.PlayerVideo
+import app.backseat.remote.videos.SyncStatus
+import app.backseat.remote.videos.SyncWait
 import kotlinx.coroutines.flow.StateFlow
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 /** Plays a video of this phone, full screen, with the system's own player. */
 fun interface VideoPlayer {
@@ -76,7 +133,7 @@ private val SMALL_KEY = 48.dp
 @Composable
 internal fun VideoPlaces(onPhone: Boolean, onSelect: (onPhone: Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        for ((tag, name, here) in listOf(Triple("place_player", "On the player", false), Triple("place_phone", "On this phone", true))) {
+        for ((tag, name, here) in listOf(Triple("place_player", stringResource(Res.string.on_the_player), false), Triple("place_phone", stringResource(Res.string.on_this_phone), true))) {
             BigButton(
                 tag, Modifier.weight(1f).height(SMALL_KEY + KEY_EDGE).semantics { selected = here == onPhone },
                 on = here == onPhone, radius = 16.dp, onClick = { if (here != onPhone) onSelect(here) },
@@ -120,7 +177,7 @@ internal fun PhoneVideosScreen(
             if (adder != null) item(key = "add") { AddKeys(adder) }
             if (videos != null && videos.isEmpty()) {
                 item(key = "empty") {
-                    Label("No videos on this phone yet.", c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().padding(24.dp).testTag("phone_empty"))
+                    Label(stringResource(Res.string.no_videos_here), c.muted, 20f, FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().padding(24.dp).testTag("phone_empty"))
                 }
             }
             videos.orEmpty().groupBy { it.folder }.forEach { (folder, inFolder) ->
@@ -143,8 +200,8 @@ internal fun PhoneVideosScreen(
             if (playerOnly.isNotEmpty()) {
                 item(key = "player_only") {
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp).testTag("player_only"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        BasicText("Only on the player", style = textStyle(20f, FontWeight.Bold))
-                        BasicText("Tap a video to choose whether it is copied to this phone.", style = textStyle(15f, FontWeight.Medium, c.muted))
+                        BasicText(stringResource(Res.string.only_on_the_player), style = textStyle(20f, FontWeight.Bold))
+                        BasicText(stringResource(Res.string.only_on_the_player_hint), style = textStyle(15f, FontWeight.Medium, c.muted))
                     }
                 }
                 playerOnly.groupBy { it.folder }.forEach { (folder, inFolder) ->
@@ -163,13 +220,13 @@ private fun AddKeys(adder: VideoAdder) {
     val adding = status is AddStatus.Adding
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallKey("add_photos", "Add from Photos", enabled = !adding, kind = KeyKind.Plain, onClick = adder::fromPhotos)
-            SmallKey("add_files", "Add from Files", enabled = !adding, kind = KeyKind.Plain, onClick = adder::fromFiles)
+            SmallKey("add_photos", stringResource(Res.string.add_from_photos), enabled = !adding, kind = KeyKind.Plain, onClick = adder::fromPhotos)
+            SmallKey("add_files", stringResource(Res.string.add_from_files), enabled = !adding, kind = KeyKind.Plain, onClick = adder::fromFiles)
         }
         val (text, warns) = when (val s = status) {
             AddStatus.Idle -> null to false
-            is AddStatus.Adding -> (if (s.left == 1) "Adding 1 video…" else "Adding ${s.left} videos…") to false
-            is AddStatus.Failed -> (if (s.count == 1) "1 video could not be added." else "${s.count} videos could not be added.") to true
+            is AddStatus.Adding -> pluralStringResource(Res.plurals.adding, s.left, s.left) to false
+            is AddStatus.Failed -> pluralStringResource(Res.plurals.add_failed, s.count, s.count) to true
         }
         if (text != null) BasicText(text, Modifier.padding(horizontal = 4.dp).testTag("add_line"), style = textStyle(16f, FontWeight.SemiBold, if (warns) c.warn else c.muted))
     }
@@ -191,12 +248,12 @@ private fun PhoneVideoRow(video: PhoneVideo, thumbs: Thumbs, onPlay: () -> Unit,
                 Thumb(image, 100.dp, 56.dp, video.path, video.playable)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     BasicText(video.title, style = textStyle(18f, FontWeight.SemiBold, ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val sub = if (video.playable) formatTime(video.durationMs) else "Can’t play on this phone"
-                    BasicText(sub, style = textStyle(15f, FontWeight.Medium, if (video.playable) c.muted else ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val sub = if (video.playable) formatTime(video.durationMs) else stringResource(Res.string.cant_play_here)
+                    BasicText(sub, style = textStyle(15f, FontWeight.Medium, if (video.playable) c.muted else ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        BigButton("remove_${video.name}", Modifier.size(width = SMALL_KEY, height = SMALL_KEY + KEY_EDGE), "Remove ${video.title} from this phone", radius = 16.dp, onClick = onRemove) {
+        BigButton("remove_${video.name}", Modifier.size(width = SMALL_KEY, height = SMALL_KEY + KEY_EDGE), stringResource(Res.string.remove_from_phone, video.title), radius = 16.dp, onClick = onRemove) {
             GlyphIcon(Glyph.Cross, it, 22.dp)
         }
     }
@@ -212,7 +269,7 @@ private fun PlayerFolder(folder: String, videos: List<PlayerVideo>, onSkip: (Lis
             folder.ifEmpty { "Movies" }, Modifier.weight(1f), style = textStyle(17f, FontWeight.SemiBold, c.muted), maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         BigButton("skip_folder_$folder", Modifier.size(width = 112.dp, height = SMALL_KEY + KEY_EDGE), radius = 16.dp, onClick = { onSkip(videos.map { it.mark }, someWanted) }) {
-            Label(if (someWanted) "Copy none" else "Copy all", it, 16f, FontWeight.SemiBold, minSize = 13f)
+            Label(stringResource(if (someWanted) Res.string.copy_none else Res.string.copy_all), it, 16f, FontWeight.SemiBold, minSize = 13f)
         }
     }
 }
@@ -221,7 +278,7 @@ private fun PlayerFolder(folder: String, videos: List<PlayerVideo>, onSkip: (Lis
 private fun PlayerOnlyRow(video: PlayerVideo, thumbs: Thumbs, onToggle: () -> Unit) {
     val c = colors
     val image = rememberThumb(thumbs, video.id)
-    val fate = if (video.skipped) "stays on the player" else "to be copied"
+    val fate = stringResource(if (video.skipped) Res.string.stays_on_player else Res.string.to_be_copied, formatBytes(video.bytes))
     BigButton(
         "player_video_${video.name}", Modifier.fillMaxWidth().heightIn(min = ROW_MIN_HEIGHT).semantics { selected = !video.skipped },
         radius = 20.dp, edgeHeight = 3.dp, onClick = onToggle,
@@ -230,7 +287,7 @@ private fun PlayerOnlyRow(video: PlayerVideo, thumbs: Thumbs, onToggle: () -> Un
             Thumb(image, 100.dp, 56.dp, video.id, playable = true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 BasicText(video.title, style = textStyle(18f, FontWeight.SemiBold, if (video.skipped) c.muted else ink), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                BasicText("${formatBytes(video.bytes)}, $fate", style = textStyle(15f, FontWeight.Medium, c.muted), maxLines = 2)
+                BasicText(fate, style = textStyle(15f, FontWeight.Medium, c.muted), maxLines = 2)
             }
             // A box to tick: filled with a tick while the video is wanted.
             Box(
@@ -249,11 +306,11 @@ private fun RemoveRow(video: PhoneVideo, onKeep: () -> Unit, onRemove: () -> Uni
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.card).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BasicText("Remove “${video.title}” from this phone?", style = textStyle(18f, FontWeight.SemiBold))
-        BasicText("It will not be copied here again. If the player has it, it stays there.", style = textStyle(15f, FontWeight.Medium, c.muted))
+        BasicText(stringResource(Res.string.remove_question, video.title), style = textStyle(18f, FontWeight.SemiBold))
+        BasicText(stringResource(Res.string.remove_detail), style = textStyle(15f, FontWeight.Medium, c.muted))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallKey("remove_yes", "Remove", onClick = onRemove)
-            SmallKey("remove_no", "Keep", onClick = onKeep)
+            SmallKey("remove_yes", stringResource(Res.string.remove), onClick = onRemove)
+            SmallKey("remove_no", stringResource(Res.string.keep), onClick = onKeep)
         }
     }
 }
@@ -269,37 +326,36 @@ private fun RowScope.SmallKey(tag: String, text: String, enabled: Boolean = true
 /** What the card says: a line, what it means, and at most one thing to do about it next to turning copying off. */
 internal data class SyncWords(val line: String, val detail: String? = null, val warns: Boolean = false)
 
+@Composable
 internal fun syncWords(status: SyncStatus): SyncWords = when (status) {
-    SyncStatus.Off -> SyncWords("Not copying between the phones", "The videos already on them stay.")
-    is SyncStatus.Ask -> SyncWords(
-        "Keep the same videos on both phones?",
-        listOfNotNull(
-            status.count.takeIf { it > 0 }?.let { "${videos(it)} (${formatBytes(status.bytes)}) would be copied to this phone." },
-            status.toPlayer.takeIf { it > 0 }?.let { "${videos(it)} (${formatBytes(status.bytesToPlayer)}) would be copied to the player." },
-            "New ones will then be copied by themselves.",
-        ).joinToString(" "),
-    )
-    SyncStatus.Looking -> SyncWords("Comparing the phones’ videos…")
-    is SyncStatus.Copying -> SyncWords(
-        "Copying ${status.number} of ${status.of} ${if (status.toPlayer) "to the player" else "to this phone"}",
-        "${formatBytes(status.copied)} of ${formatBytes(status.bytes)}. Keep Backseat Remote open.",
-    )
-    is SyncStatus.Same -> when (status.skipped) {
-        0 -> SyncWords("Both phones have the same videos")
-        1 -> SyncWords("All copied, but for 1 video", "You chose to leave it on the player.")
-        else -> SyncWords("All copied, but for ${status.skipped} videos", "You chose to leave them on the player.")
+    SyncStatus.Off -> SyncWords(stringResource(Res.string.sync_off), stringResource(Res.string.sync_off_detail))
+    is SyncStatus.Ask -> {
+        val here = if (status.count > 0) pluralStringResource(Res.plurals.ask_here, status.count, status.count, formatBytes(status.bytes)) else null
+        val there = if (status.toPlayer > 0) pluralStringResource(Res.plurals.ask_there, status.toPlayer, status.toPlayer, formatBytes(status.bytesToPlayer)) else null
+        SyncWords(stringResource(Res.string.ask_line), listOfNotNull(here, there, stringResource(Res.string.ask_new)).joinToString(" "))
     }
-    is SyncStatus.NoRoom -> SyncWords(
-        if (status.onPlayer) "The player is full" else "This phone is full", "Free ${formatBytes(status.missing)} more on it to copy the next video.", warns = true,
+    SyncStatus.Looking -> SyncWords(stringResource(Res.string.looking))
+    is SyncStatus.Copying -> SyncWords(
+        stringResource(if (status.toPlayer) Res.string.copying_there else Res.string.copying_here, status.number, status.of),
+        stringResource(Res.string.copying_detail, formatBytes(status.copied), formatBytes(status.bytes)),
     )
-    SyncStatus.Trouble -> SyncWords("Some videos could not be copied", "Backseat keeps trying while the phones are connected.", warns = true)
+    is SyncStatus.Same ->
+        if (status.skipped == 0) SyncWords(stringResource(Res.string.same))
+        else SyncWords(
+            pluralStringResource(Res.plurals.same_but, status.skipped, status.skipped),
+            pluralStringResource(Res.plurals.same_but_detail, status.skipped),
+        )
+    is SyncStatus.NoRoom -> SyncWords(
+        stringResource(if (status.onPlayer) Res.string.player_full else Res.string.phone_full), stringResource(Res.string.full_detail, formatBytes(status.missing)), warns = true,
+    )
+    SyncStatus.Trouble -> SyncWords(stringResource(Res.string.trouble), stringResource(Res.string.trouble_detail), warns = true)
     is SyncStatus.Waiting -> when (status.why) {
-        SyncWait.NoWifi -> SyncWords("New videos are copied over Wi-Fi", "When both phones are on the same Wi-Fi and this app is open.")
-        SyncWait.OldPlayer -> SyncWords("Update Backseat on the player", "This one cannot share videos.", warns = true)
-        SyncWait.Busy -> SyncWords("Copying waits", "It goes on when nothing plays and Sleep, the camera and Sound are off.")
-        SyncWait.Hotspot -> SyncWords("Copying waits on the hotspot", "It uses no mobile data, but both phones’ batteries.")
-        SyncWait.PlayerBattery -> SyncWords("Copying waits", "The player’s battery is low. Plug it in.")
-        SyncWait.PhoneBattery -> SyncWords("Copying waits", "This phone’s battery is low. Plug it in.")
+        SyncWait.NoWifi -> SyncWords(stringResource(Res.string.wait_wifi), stringResource(Res.string.wait_wifi_detail))
+        SyncWait.OldPlayer -> SyncWords(stringResource(Res.string.old_player), stringResource(Res.string.old_player_detail), warns = true)
+        SyncWait.Busy -> SyncWords(stringResource(Res.string.waits), stringResource(Res.string.waits_busy))
+        SyncWait.Hotspot -> SyncWords(stringResource(Res.string.waits_hotspot), stringResource(Res.string.waits_hotspot_detail))
+        SyncWait.PlayerBattery -> SyncWords(stringResource(Res.string.waits), stringResource(Res.string.waits_player_battery))
+        SyncWait.PhoneBattery -> SyncWords(stringResource(Res.string.waits), stringResource(Res.string.waits_phone_battery))
     }
 }
 
@@ -323,26 +379,25 @@ private fun SyncCard(status: SyncStatus, onSync: (Boolean) -> Unit, onCopyNow: (
         if (words.detail != null) BasicText(words.detail, Modifier.testTag("sync_detail"), style = textStyle(15f, FontWeight.Medium, c.muted))
         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
-                status == SyncStatus.Off -> SmallKey("sync_on", "Copy videos") { onSync(true) }
+                status == SyncStatus.Off -> SmallKey("sync_on", stringResource(Res.string.copy_videos)) { onSync(true) }
                 status is SyncStatus.Ask -> {
-                    SmallKey("sync_on", "Copy") { onSync(true) }
-                    SmallKey("sync_off", "Not now") { onSync(false) }
+                    SmallKey("sync_on", stringResource(Res.string.copy)) { onSync(true) }
+                    SmallKey("sync_off", stringResource(Res.string.not_now)) { onSync(false) }
                 }
                 else -> {
-                    if (status == SyncStatus.Waiting(SyncWait.Hotspot)) SmallKey("sync_now", "Copy now", onClick = onCopyNow)
-                    SmallKey("sync_off", "Turn off") { onSync(false) }
+                    if (status == SyncStatus.Waiting(SyncWait.Hotspot)) SmallKey("sync_now", stringResource(Res.string.copy_now), onClick = onCopyNow)
+                    SmallKey("sync_off", stringResource(Res.string.turn_off)) { onSync(false) }
                 }
             }
         }
     }
 }
 
-private fun videos(count: Int) = if (count == 1) "1 video" else "$count videos"
-
-/** 950 MB, 3.2 GB: in thousands, as phones count their storage; never "0 MB". */
+/** 950 MB, 3.2 GB: in thousands, as phones count their storage, with the language's decimal mark; never "0 MB". */
+@Composable
 internal fun formatBytes(bytes: Long): String {
     val mb = (bytes + 500_000) / 1_000_000
-    if (mb < 1_000) return "${maxOf(1, mb)} MB"
+    if (mb < 1_000) return stringResource(Res.string.size_mb, maxOf(1, mb).toInt())
     val tenths = (bytes + 50_000_000) / 100_000_000
-    return "${tenths / 10}.${tenths % 10} GB"
+    return stringResource(Res.string.size_gb, (tenths / 10).toInt(), (tenths % 10).toInt())
 }

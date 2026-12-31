@@ -75,7 +75,7 @@ class CodeEntryTest {
         tap("123")
         busy = true
         waitForIdle()
-        onNodeWithTag("code_headline").assertTextEquals(PAIRING_HEADLINE)
+        onNodeWithTag("code_headline").assertTextEquals("Pairing…")
         tap("4567")
         onNodeWithTag("key_delete").performClick()
         places("Code, 3 of 6 digits entered: 1 2 3") // digits and delete alike leave it as it was
@@ -96,7 +96,7 @@ class CodeEntryTest {
         var note by mutableStateOf<CodeNote?>(null)
         setContent { Box(size) { CodeEntry(note, busy = false, onCode = {}) } }
         onNodeWithTag("code_note_headline", useUnmergedTree = true).assertDoesNotExist()
-        onNodeWithTag("code_headline").assertTextEquals(CODE_HEADLINE)
+        onNodeWithTag("code_headline").assertTextEquals("Enter the code shown on the player")
         note = CodeNote.NoMatch
         onNodeWithTag("code_note_headline", useUnmergedTree = true).assertTextEquals("That code did not match.")
         onNodeWithTag("code_note_detail", useUnmergedTree = true).assertTextEquals("Enter the code the player shows now.")

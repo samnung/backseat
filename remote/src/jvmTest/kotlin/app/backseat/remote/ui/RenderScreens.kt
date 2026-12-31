@@ -178,6 +178,17 @@ class RenderScreens {
             override fun fromPhotos() {}
             override fun fromFiles() {}
         }
+        val limited = locked.copy(player = locked.player!!.copy(limitsEpisodes = true, episodesLeft = 2, soundAvailable = true))
+        val noLimit = locked.copy(player = limited.player!!.copy(episodesLeft = null))
+        val over = connected(playing(title = null, videoId = null, locked = true).copy(limitsEpisodes = true, episodesOver = true))
+        for (dark in listOf(false, true)) {
+            val theme = if (dark) "dark" else "light"
+            render("episodes-2-$theme", 393, 759, listOf("top_thumb")) { BackseatTheme(dark) { MainScreen(limited, null, {}, {}, thumbs, sound = SoundStatus.Off) } }
+            render("episodes-over-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(over, null, {}, {}, thumbs, sound = SoundStatus.Off) } }
+        }
+        render("episodes-none-320x568", 320, 568, listOf("top_thumb")) { BackseatTheme(false) { MainScreen(noLimit, null, {}, {}, thumbs, sound = SoundStatus.Off) } }
+        render("episodes-2-landscape-667x375", 667, 375, listOf("top_thumb")) { BackseatTheme(false) { MainScreen(limited, null, {}, {}, thumbs, sound = SoundStatus.Off) } }
+        render("episodes-2-bluetooth-320x568", 320, 568) { BackseatTheme(false) { MainScreen(limited.copy(transport = Transport.Bluetooth), null, {}, {}, thumbs) } }
         val own = listOf(phoneVideo("Holiday.mp4"), phoneVideo("Farm animals 03.mp4", "Animals"), phoneVideo("Old film.mkv", "Animals", playable = false))
         for ((name, status) in mapOf(
             "ask" to SyncStatus.Ask(7, 3_240_000_000, 2, 450_000_000), "copying" to SyncStatus.Copying(2, 9, 1_100_000_000, 3_690_000_000, toPlayer = true),

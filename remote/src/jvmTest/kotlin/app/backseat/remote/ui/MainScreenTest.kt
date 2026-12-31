@@ -96,6 +96,36 @@ class MainScreenTest {
         assertEquals(Command.SetNight(false), sent.last())
     }
 
+    @Test fun theLimitStepsRoundAndSaysWhatIsLeft() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        var player by mutableStateOf(playing())
+        var transport by mutableStateOf(Transport.WiFi)
+        setContent { Box(portrait) { MainScreen(connected(player).copy(transport = transport), null, { sent += it }, {}) } }
+        onNodeWithTag("btn_episodes").assertDoesNotExist() // an older player
+        player = player.copy(limitsEpisodes = true)
+        onNodeWithTag("btn_episodes").assertContentDescriptionEquals("No episode limit")
+        onNodeWithText("Limit", useUnmergedTree = true).assertExists()
+        for ((left, next) in listOf(null to 1, 1 to 2, 2 to 3, 3 to 5, 4 to 5, 5 to null)) {
+            player = player.copy(episodesLeft = left)
+            if (left != null) onNodeWithText("$left left", useUnmergedTree = true).assertExists()
+            onNodeWithTag("btn_episodes").performClick()
+            assertEquals(Command.SetEpisodeLimit(next), sent.last()) // and nothing reached the picture under it
+        }
+        onNodeWithTag("btn_episodes").assertContentDescriptionEquals("Stops after 5 episodes")
+        transport = Transport.Bluetooth
+        onNodeWithTag("btn_episodes").assertIsDisplayed().performClick()
+        assertEquals(7, sent.size)
+    }
+
+    @Test fun theEndOfTheEpisodesIsSaidAndPlayGoesOn() = runComposeUiTest {
+        val sent = mutableListOf<Command>()
+        val player = playing(title = null, videoId = null, locked = true).copy(limitsEpisodes = true, episodesOver = true)
+        setContent { Box(portrait) { MainScreen(connected(player), null, { sent += it }, {}) } }
+        onNodeWithTag("video_title", useUnmergedTree = true).assertTextEquals("Episodes over")
+        onNodeWithTag("btn_playpause").performClick()
+        assertEquals(1, sent.size)
+    }
+
     @Test fun soundIsOfferedOnWiFiByAPlayerThatHasIt() = runComposeUiTest {
         var player by mutableStateOf(playing().copy(soundAvailable = true)) // whether or not the camera is on
         var transport by mutableStateOf(Transport.WiFi)
@@ -585,13 +615,15 @@ class MainScreenTest {
         min88: Boolean,
         picture: Boolean = false,
         sound: SoundStatus? = null,
+        episodes: Boolean = false,
     ): DpRect {
-        val ui = status?.ui ?: connected(playing(cameraOn = picture, batteryPercent = 100).copy(nightAvailable = true, soundAvailable = true))
+        val ui = (status?.ui ?: connected(playing(cameraOn = picture, batteryPercent = 100).copy(nightAvailable = true, soundAvailable = true)))
+            .let { if (episodes) it.copy(player = it.player?.copy(limitsEpisodes = true)) else it }
         val frame = if (picture) jpegBytes() else null
         setContent { Box(Modifier.size(w.dp, h.dp).testTag("root")) { MainScreen(ui, frame, {}, {}, sound = sound) } }
         if (picture) waitUntil(timeoutMillis = 5_000) { pictureShown() }
         val root = onNodeWithTag("root").getBoundsInRoot()
-        val where = "${w}x$h status=$status picture=$picture sound=$sound"
+        val where = "${w}x$h status=$status picture=$picture sound=$sound episodes=$episodes"
         fun inside(b: DpRect, tag: String) =
             assertTrue(b.left >= root.left && b.top >= root.top && b.right <= root.right && b.bottom <= root.bottom, "$tag $b outside $root at $where")
         val heights = mutableListOf<Float>()
@@ -633,15 +665,20 @@ class MainScreenTest {
         inside(box, "status_box")
         assertTrue(box.bottom <= top.top, "status ${box} overlaps the picture ${top} at $where")
         assertShownInFull("status_line", status?.word ?: "Connected", box)
-        if (sound != null) {
-            val chip = onNodeWithTag("btn_sound").getBoundsInRoot()
-            assertTrue(chip.top >= top.top && chip.bottom <= top.bottom && chip.left >= top.left && chip.right <= top.right, "Sound $chip outside the picture area $top at $where")
-            assertTrue(chip.height >= 44.dp && chip.width >= 44.dp, "Sound is $chip at $where")
-            for (tag in listOf("btn_camera", "btn_night", "status_headline", "status_detail")) {
-                if (onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) continue
-                val other = onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+        if (sound != null) onNodeWithTag("btn_sound").assertExists()
+        if (episodes && ui.status == ConnectionStatus.Connected) onNodeWithTag("btn_episodes").assertExists()
+        // The keys on the picture: inside it, large enough, and none over another or over the message.
+        val chips = listOf("btn_camera", "btn_night", "btn_sound", "btn_episodes")
+        val there = (chips + "status_headline" + "status_detail")
+            .filter { onAllNodesWithTag(it, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            .associateWith { onNodeWithTag(it, useUnmergedTree = true).getBoundsInRoot() }
+        for (tag in chips) {
+            val chip = there[tag] ?: continue
+            assertTrue(chip.top >= top.top && chip.bottom <= top.bottom && chip.left >= top.left && chip.right <= top.right, "$tag $chip outside the picture area $top at $where")
+            assertTrue(chip.height >= 44.dp && chip.width >= 44.dp, "$tag is $chip at $where")
+            for ((otherTag, other) in there - tag) {
                 val apart = chip.top >= other.bottom || chip.bottom <= other.top || chip.left >= other.right || chip.right <= other.left
-                assertTrue(apart, "Sound $chip over $tag $other at $where")
+                assertTrue(apart, "$tag $chip over $otherTag $other at $where")
             }
         }
 
@@ -678,8 +715,8 @@ class MainScreenTest {
             assertTrue(message.top >= top.top && message.bottom <= top.bottom && message.left >= top.left && message.right <= top.right, "message $message outside the picture area $top at $where")
             assertShownInFull("status_headline", status.headline, message)
             val detailShown = onAllNodesWithTag("status_detail", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            // Only for the Sound key, and only where both do not fit.
-            if (sound != null && w != 393 && !detailShown) return top
+            // Only for the Sound or the Limit key, and only where both do not fit.
+            if ((sound != null || episodes) && w != 393 && !detailShown) return top
             if (status.detail != null) {
                 assertShownInFull("status_detail", status.detail, message)
             } else {
@@ -709,6 +746,10 @@ class MainScreenTest {
         for ((w, h, _) in iphoneSizes) {
             for (picture in listOf(false, true)) assertMainLayout(w, h, null, min88 = false, picture = picture, sound = SoundStatus.Lost)
             for (status in statuses) assertMainLayout(w, h, status, min88 = false, sound = SoundStatus.Lost)
+            for (sound in listOf(null, SoundStatus.Muted)) {
+                for (picture in listOf(false, true)) assertMainLayout(w, h, null, min88 = false, picture = picture, sound = sound, episodes = true)
+                for (status in statuses) assertMainLayout(w, h, status, min88 = false, sound = sound, episodes = true)
+            }
         }
     }
 

@@ -28,4 +28,10 @@ sealed interface Command {
 
     /** The camera's night setting: longer exposure, fewer pictures. Remembered by the player. */
     @Serializable @SerialName("SetNight") data class SetNight(val on: Boolean) : Command
+
+    /**
+     * Stop after so many [episodes], the one that is playing included; null takes the limit away. Only to a
+     * player that says [PlayerState.limitsEpisodes]. Ignored without a PIN, as a lock is.
+     */
+    @Serializable @SerialName("SetEpisodeLimit") data class SetEpisodeLimit(val episodes: Int?) : Command
 }

@@ -44,6 +44,7 @@ import app.backseat.child.setup.completedOnce
 import app.backseat.child.ui.Cover
 import app.backseat.child.ui.LibraryScreen
 import app.backseat.child.ui.LocalSideInset
+import app.backseat.child.ui.EpisodesOverOverlay
 import app.backseat.child.ui.LockOverlay
 import app.backseat.child.ui.ParentEntry
 import app.backseat.child.ui.ParentSettingsScreen
@@ -102,6 +103,9 @@ class MainActivity : ComponentActivity() {
 
     /** Setup has been completed once (stored); read with [setupStatus]. */
     private var setupDoneOnce by mutableStateOf(false)
+
+    /** Raised when the app is seen again, as after the screen was off: the note after the last episode shows anew. */
+    private var screenOns by mutableIntStateOf(0)
     private var sideInsetDp by mutableIntStateOf(SideMargin.DEFAULT_DP)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,6 +138,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        screenOns++
         // Here, not in onResume: the shade or a system dialog pauses and resumes the activity (and so
         // does every try of the lock guard) without stopping it, and none of that changes the videos.
         service?.rescan() // on first start the service scans by itself
@@ -251,8 +256,11 @@ class MainActivity : ComponentActivity() {
 
         val sleepLight by controller.sleepLight.collectAsState()
 
-        LaunchedEffect(state.playing, sleepLight > 0) {
-            if (state.playing || sleepLight > 0) {
+        // The note after the last episode keeps the screen on for as long as it shows.
+        var noteShown by remember { mutableStateOf(false) }
+        val noteUp = state.episodesOver && !state.sleeping && noteShown
+        LaunchedEffect(state.playing, sleepLight > 0, noteUp) {
+            if (state.playing || sleepLight > 0 || noteUp) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -307,7 +315,7 @@ class MainActivity : ComponentActivity() {
         val status = setupStatus
         val checks = setupChecks
         val bluetoothOn by service.bluetoothOn.collectAsState()
-        val cover = coverOf(state.sleeping, state.locked, status, setupDoneOnce, setupAgain, settingsOpen)
+        val cover = coverOf(state.sleeping, state.episodesOver, state.locked, status, setupDoneOnce, setupAgain, settingsOpen)
 
         val send: (Command) -> Unit = { controller.handle(it, Source.Touch) }
         ParentEntry(
@@ -359,6 +367,7 @@ class MainActivity : ComponentActivity() {
         // locked phone never offers the setup buttons. Sleep (always locked) is the lock in black.
         when (cover) {
             Cover.Sleep -> SleepOverlay(lit = sleepLight > 0, attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
+            Cover.EpisodesOver -> EpisodesOverOverlay(pinAttempts, controller::unlockWithPin, screenOns, shown = { noteShown = it })
             Cover.Lock -> LockOverlay(attempts = pinAttempts, unlockWithPin = controller::unlockWithPin)
             else -> Unit
         }
