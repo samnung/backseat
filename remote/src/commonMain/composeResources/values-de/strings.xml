@@ -73,6 +73,7 @@
     <string name="add_from_photos">Aus Fotos</string>
     <string name="add_from_files">Aus Dateien</string>
     <string name="cant_play_here">Hier nicht abspielbar</string>
+    <string name="hold_to_close">Zum Schließen halten</string>
     <string name="remove_from_phone">%1$s von diesem Handy entfernen</string>
     <string name="copy_none">Keine</string>
     <string name="copy_all">Alle</string>

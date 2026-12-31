@@ -73,6 +73,7 @@
     <string name="add_from_photos">Adicionar de Fotos</string>
     <string name="add_from_files">Adicionar de Arquivos</string>
     <string name="cant_play_here">Não toca neste celular</string>
+    <string name="hold_to_close">Segure para fechar</string>
     <string name="remove_from_phone">Remover %1$s deste celular</string>
     <string name="copy_none">Nenhum</string>
     <string name="copy_all">Todos</string>

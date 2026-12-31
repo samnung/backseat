@@ -35,8 +35,9 @@ private const val REMOTE_NAME = "iPhone"
  * while the app is active: every time the app comes to the front it connects afresh, over Wi-Fi and
  * Bluetooth (CoreBluetooth calls back on the main queue, the same thread). Only the sound of the car,
  * if it is on, goes on in between, and notifications say when it cannot be heard. The pairing is kept in [secrets]: Swift passes its Keychain store.
+ * [onWatching] is told when a video of this phone opens and closes.
  */
-fun MainViewController(secrets: SecretStore): UIViewController {
+fun MainViewController(secrets: SecretStore, onWatching: (Boolean) -> Unit): UIViewController {
     val connector = KtorConnector(Darwin.create())
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val override = NSProcessInfo.processInfo.environment["BACKSEAT_HOST"] as? String
@@ -75,7 +76,7 @@ fun MainViewController(secrets: SecretStore): UIViewController {
     }
 
     var self: UIViewController? = null
-    val videoPlayer = SystemVideoPlayer(host = { self }, soundIsOn = { vm.sound.value.let { it != null && it != SoundStatus.Off } })
+    val videoPlayer = IosVideoPlayer(soundIsOn = { vm.sound.value.let { it != null && it != SoundStatus.Off } })
     val videoAdder = IosVideoAdder(videoSync.phone, scope, host = { self })
     return ComposeUIViewController {
         DisposableEffect(Unit) {
@@ -95,6 +96,6 @@ fun MainViewController(secrets: SecretStore): UIViewController {
                 connector.close()
             }
         }
-        RemoteApp(vm, haptics, videoPlayer = videoPlayer, videoAdder = videoAdder)
+        RemoteApp(vm, haptics, videoPlayer = videoPlayer, videoAdder = videoAdder, onWatching = onWatching)
     }.also { self = it }
 }

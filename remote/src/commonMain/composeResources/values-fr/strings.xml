@@ -73,6 +73,7 @@
     <string name="add_from_photos">Depuis Photos</string>
     <string name="add_from_files">Depuis Fichiers</string>
     <string name="cant_play_here">Illisible sur ce téléphone</string>
+    <string name="hold_to_close">Maintenez pour fermer</string>
     <string name="remove_from_phone">Retirer %1$s de ce téléphone</string>
     <string name="copy_none">Aucune</string>
     <string name="copy_all">Toutes</string>

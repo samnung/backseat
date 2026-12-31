@@ -73,6 +73,7 @@
     <string name="add_from_photos">Dodaj ze Zdjęć</string>
     <string name="add_from_files">Dodaj z Plików</string>
     <string name="cant_play_here">Nie działa na tym telefonie</string>
+    <string name="hold_to_close">Przytrzymaj, aby zamknąć</string>
     <string name="remove_from_phone">Usuń %1$s z tego telefonu</string>
     <string name="copy_none">Żaden</string>
     <string name="copy_all">Wszystkie</string>

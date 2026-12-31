@@ -73,6 +73,7 @@
     <string name="add_from_photos">Add from Photos</string>
     <string name="add_from_files">Add from Files</string>
     <string name="cant_play_here">Can’t play on this phone</string>
+    <string name="hold_to_close">Hold to close</string>
     <string name="remove_from_phone">Remove %1$s from this phone</string>
     <string name="copy_none">Copy none</string>
     <string name="copy_all">Copy all</string>
