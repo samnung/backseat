@@ -57,4 +57,7 @@ interface Connector {
 
     /** The `/v3/audio` session with [pairing], one piece of sound per item; otherwise as [camera]. */
     fun audio(host: String, pairing: Pairing): Flow<ByteArray>
+
+    /** The `/v3/files` session with [pairing]; throws as [open] does. */
+    suspend fun files(host: String, pairing: Pairing): FileLink = throw UnsupportedOperationException()
 }

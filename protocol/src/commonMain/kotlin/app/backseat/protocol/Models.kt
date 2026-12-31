@@ -51,4 +51,6 @@ data class PlayerState(
     val batteryPercent: Int? = null,
     /** Power is connected to the player phone (plugged in), whatever the charger is doing. */
     val charging: Boolean = false,
+    /** Whether the player hands out its videos on `/v3/files`; false from a player that does not know how. */
+    val filesAvailable: Boolean = false,
 )

@@ -8,6 +8,7 @@ import app.backseat.protocol.PlayerState
 import app.backseat.protocol.Reply
 import app.backseat.protocol.secure.Pairing
 import app.backseat.remote.net.Connector
+import app.backseat.remote.net.FileLink
 import app.backseat.remote.net.Link
 import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.net.ServiceBrowser
@@ -170,6 +171,15 @@ class FakeConnector : Connector {
     var pairsCancelled = 0
 
     fun playerAt(host: String): String = playerOf[host] ?: player
+
+    /** What `/v3/files` hands out; without it no such session opens. */
+    var fileLink: (() -> FileLink)? = null
+    var fileOpens = 0
+
+    override suspend fun files(host: String, pairing: Pairing): FileLink {
+        fileOpens++
+        return fileLink?.invoke() ?: error("no files")
+    }
 
     override suspend fun ping(host: String, timeoutMs: Long): PingInfo? {
         pinged += host

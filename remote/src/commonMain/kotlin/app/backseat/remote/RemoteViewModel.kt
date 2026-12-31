@@ -17,6 +17,9 @@ import app.backseat.remote.net.NotPairedException
 import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.pairing.PairingOffer
 import app.backseat.remote.pairing.PairingStore
+import app.backseat.remote.videos.SyncGate
+import app.backseat.remote.videos.VideoSync
+import app.backseat.remote.videos.syncGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -139,6 +143,8 @@ class RemoteViewModel(
     private val bluetooth: BluetoothFinder? = null,
     /** This phone's speaker; without one there is no [sound]. */
     soundOutput: SoundOutput? = null,
+    /** The videos on this phone and their copying from the player; without it there are none. */
+    val videoSync: VideoSync? = null,
 ) {
     private val _ui = MutableStateFlow(RemoteUiState())
     val ui: StateFlow<RemoteUiState> = _ui.asStateFlow()
@@ -275,6 +281,25 @@ class RemoteViewModel(
         bluetooth?.let { finder -> run.scope.launch { inFront.collectLatest { if (it) bluetoothLoop(run, finder) } } }
         // A job of its own, beside the control loop: nothing on the camera's path can end or delay that.
         cameraJob = scope.launch { camera.follow(cameraTarget()) }
+        videoSync?.let { sync ->
+            run.scope.launch { sync.phone.tryRefresh() }
+            run.scope.launch {
+                inFront.collectLatest { if (it) sync.run(syncGates(sync)) }
+            }
+        }
+    }
+
+    /** Looked at again every [POWER_CHECK_MS] for this phone's battery, otherwise whenever something changes. */
+    private fun syncGates(sync: VideoSync): Flow<SyncGate> {
+        val powered = flow {
+            while (true) {
+                emit(sync.powered())
+                delay(POWER_CHECK_MS)
+            }
+        }
+        return combine(_ui, _wifi, sound, sync.now, powered) { ui, wifi, sound, now, power ->
+            syncGate(ui.player, wifi, listening = sound != null && sound != SoundStatus.Off, hotspotToo = now, powered = power)
+        }
     }
 
     /** Ends everything this run started, a code being tried included. */
@@ -781,5 +806,6 @@ class RemoteViewModel(
         const val MAX_FAILED_ATTEMPTS = 3
         const val OPEN_TIMEOUT_MS = 3_000L
         const val BLUETOOTH_RETRY_MS = 1_000L
+        const val POWER_CHECK_MS = 30_000L
     }
 }

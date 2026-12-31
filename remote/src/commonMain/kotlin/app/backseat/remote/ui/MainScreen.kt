@@ -230,6 +230,8 @@ fun MainScreen(
     onCode: (String) -> Unit = {},
     sound: SoundStatus? = null,
     onSound: (Boolean) -> Unit = {},
+    /** This phone has videos of its own to show, so Videos works without a player too. */
+    ownVideos: Boolean = false,
 ) {
     val connected = ui.status == ConnectionStatus.Connected
     // Not connected, and the player takes a code: the entry stands in for the controls, the header stays.
@@ -287,7 +289,7 @@ fun MainScreen(
         }
         val title = @Composable { TitleBlock(player, titleHeight) }
         val videos: @Composable (Dp) -> Unit = { rowHeight ->
-            BigButton("btn_videos", Modifier.fillMaxWidth().height(rowHeight), "Videos", enabled = connected, radius = 20.dp, onClick = onVideos) {
+            BigButton("btn_videos", Modifier.fillMaxWidth().height(rowHeight), "Videos", enabled = connected || ownVideos, radius = 20.dp, onClick = onVideos) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GlyphIcon(Glyph.List, it, 24.dp)
                     Label("Videos", it, 19f, FontWeight.SemiBold)

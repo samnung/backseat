@@ -15,6 +15,7 @@ import kotlinx.cinterop.plus
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.CoreCrypto.CCCryptorCreateWithMode
@@ -24,7 +25,11 @@ import platform.CoreCrypto.CCCryptorRelease
 import platform.CoreCrypto.CCCryptorUpdate
 import platform.CoreCrypto.CCHmac
 import platform.CoreCrypto.CC_SHA256
+import platform.CoreCrypto.CC_SHA256_CTX
 import platform.CoreCrypto.CC_SHA256_DIGEST_LENGTH
+import platform.CoreCrypto.CC_SHA256_Final
+import platform.CoreCrypto.CC_SHA256_Init
+import platform.CoreCrypto.CC_SHA256_Update
 import platform.CoreCrypto.kCCAlgorithmAES
 import platform.CoreCrypto.kCCEncrypt
 import platform.CoreCrypto.kCCHmacAlgSHA256
@@ -209,3 +214,22 @@ private fun CFDataRef.toByteArray(): ByteArray {
  */
 private inline fun <R> ByteArray.withPointer(block: (CPointer<ByteVar>) -> R): R =
     (if (isEmpty()) ByteArray(1) else this).usePinned { block(it.addressOf(0)) }
+
+/** The context is a plain struct without pointers into itself, so it can live in an array between calls. */
+internal actual fun systemSha256(): Sha256 = object : Sha256 {
+    private val context = ByteArray(sizeOf<CC_SHA256_CTX>().toInt())
+
+    init {
+        withContext { CC_SHA256_Init(it) }
+    }
+
+    private inline fun withContext(use: (CPointer<CC_SHA256_CTX>) -> Unit) = context.usePinned { use(it.addressOf(0).reinterpret()) }
+
+    override fun add(data: ByteArray) = withContext { sha -> data.withPointer { CC_SHA256_Update(sha, it, data.size.convert()) } }
+
+    override fun digest(): ByteArray {
+        val digest = ByteArray(CC_SHA256_DIGEST_LENGTH)
+        withContext { sha -> digest.usePinned { CC_SHA256_Final(it.addressOf(0).reinterpret(), sha) } }
+        return digest
+    }
+}

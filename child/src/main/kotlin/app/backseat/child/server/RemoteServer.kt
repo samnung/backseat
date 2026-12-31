@@ -4,6 +4,9 @@ import app.backseat.child.camera.CameraFeed
 import app.backseat.child.camera.CameraWatchers
 import app.backseat.child.core.CarController
 import app.backseat.child.core.Source
+import app.backseat.child.library.NoVideoFiles
+import app.backseat.child.library.OpenVideo
+import app.backseat.child.library.VideoFiles
 import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.PairingMode
 import app.backseat.child.pairing.RemoteRegistry
@@ -12,6 +15,10 @@ import app.backseat.child.sound.SoundFeed
 import app.backseat.protocol.CAMERA_MAX_FRAME_BYTES
 import app.backseat.protocol.Codec
 import app.backseat.protocol.DEFAULT_PORT
+import app.backseat.protocol.FILE_PIECE_BYTES
+import app.backseat.protocol.FileCodec
+import app.backseat.protocol.FileReply
+import app.backseat.protocol.FileRequest
 import app.backseat.protocol.Paths
 import app.backseat.protocol.PingInfo
 import app.backseat.protocol.PlayerState
@@ -19,6 +26,7 @@ import app.backseat.protocol.Reply
 import app.backseat.protocol.Request
 import app.backseat.protocol.secure.PairingFailure
 import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.SystemCrypto
 import app.backseat.protocol.thumbReply
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -45,6 +53,7 @@ import io.ktor.websocket.readBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
@@ -53,12 +62,15 @@ import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -76,7 +88,7 @@ import app.backseat.protocol.secure.Channel as SessionChannel
  * android.* here, so it runs in plain JVM tests.
  *
  * `/v3/ping` answers anyone: the player's id, and whether pairing mode is open. `/v3/pair` carries one
- * pairing exchange of the [desk]. `/v3/control`, `/v3/camera` and `/v3/audio` start with the session handshake
+ * pairing exchange of the [desk]. `/v3/control`, `/v3/camera`, `/v3/audio` and `/v3/files` start with the session handshake
  * ([SessionDoor]): until Ready verifies, a socket is sent nothing but Welcome or NotPaired, and after
  * it every message is sealed. A message that does not open ends the socket unanswered, and a socket
  * whose remote leaves the [registry], or is paired again with a new key, is closed at once.
@@ -114,6 +126,7 @@ class RemoteServer(
     private val peerAllowed: (String) -> Boolean = { PeerRule.allows(it) },
     private val log: (String) -> Unit = {},
     private val sound: SoundFeed = NoSound,
+    private val files: VideoFiles = NoVideoFiles,
 ) {
     private var engine: EmbeddedServer<*, *>? = null
     private val sockets = AtomicInteger()
@@ -147,6 +160,7 @@ class RemoteServer(
             control()
             camera()
             audio()
+            files()
         }
     }
 
@@ -300,6 +314,64 @@ class RemoteServer(
                 { readUntilTheEnd(link) },
             )
             end()
+        }
+    }
+
+    /**
+     * A remote copying videos: each request gets its one reply before the next is read, so a remote that
+     * does not take its replies holds up only itself. The file asked for last stays open between pieces.
+     */
+    private fun Route.files() {
+        webSocket(Paths.FILES) {
+            val link = door.open(this, SessionChannel.Files) ?: return@webSocket end()
+            var openId: String? = null
+            var open: OpenVideo? = null
+            suspend fun fileOf(id: String): OpenVideo? {
+                if (openId != id) {
+                    open?.close()
+                    openId = null
+                    open = files.open(id)
+                    openId = id
+                }
+                return open
+            }
+            try {
+                runSession(link, onStart = {}, {
+                    for (frame in incoming) {
+                        val request = FileCodec.decodeRequest(link.open(frame) ?: break) ?: break
+                        val reply = try {
+                            withContext(Dispatchers.IO) {
+                                when (request) {
+                                    FileRequest.List -> FileReply.Listing(files.entries())
+                                    is FileRequest.Piece -> if (request.from < 0) null else fileOf(request.id)?.let { FileReply.Piece(it.read(request.from, FILE_PIECE_BYTES)) }
+                                    is FileRequest.Sum -> fileOf(request.id)?.let { FileReply.Sum(sumOf(it)) }
+                                } ?: FileReply.Gone
+                            }
+                        } catch (e: IOException) {
+                            openId = null // a file that went away is looked for afresh
+                            open?.close()
+                            open = null
+                            FileReply.Gone
+                        }
+                        link.send(FileCodec.encode(reply))
+                    }
+                })
+            } finally {
+                open?.close()
+            }
+            end()
+        }
+    }
+
+    private suspend fun sumOf(file: OpenVideo): String {
+        val sum = SystemCrypto.sha256()
+        var at = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive() // the remote may be gone long before the end of a film
+            val bytes = file.read(at, SUM_READ_BYTES)
+            if (bytes.isEmpty()) return sum.digest().toHexString()
+            sum.add(bytes)
+            at += bytes.size
         }
     }
 
@@ -462,6 +534,7 @@ class RemoteServer(
 
     private companion object {
         /** What a remote may send in one message (its requests are a few hundred bytes); not the camera limit. */
+        const val SUM_READ_BYTES = 1024 * 1024
         const val MAX_INCOMING_FRAME_BYTES = 64L * 1024
         const val MAX_REFUSED_LOGGED = 256
         const val GRACE_MS = 100L

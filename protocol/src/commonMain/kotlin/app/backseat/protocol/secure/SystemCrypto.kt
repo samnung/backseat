@@ -19,6 +19,9 @@ object SystemCrypto {
 
     fun sha256(data: ByteArray): ByteArray = systemSha256(data)
 
+    /** SHA-256 of something too large to hold: [Sha256.add] its parts in order, then [Sha256.digest] once. */
+    fun sha256(): Sha256 = systemSha256()
+
     fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray = systemHmacSha256(key, data)
 
     /**
@@ -102,3 +105,13 @@ internal expect fun systemP256Generate(): P256KeyPair
 
 /** Null when the platform refuses [peerPublicKey] or the agreement fails. */
 internal expect fun systemP256SharedSecret(own: P256KeyPair, peerPublicKey: ByteArray): ByteArray?
+
+/** One running SHA-256; not thread-safe. */
+interface Sha256 {
+    fun add(data: ByteArray)
+
+    /** The digest of everything added. Call it once, at the end. */
+    fun digest(): ByteArray
+}
+
+internal expect fun systemSha256(): Sha256

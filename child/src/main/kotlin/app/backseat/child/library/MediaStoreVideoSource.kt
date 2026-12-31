@@ -25,6 +25,8 @@ class MediaStoreVideoSource(private val context: Context) : VideoSource {
             MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.RELATIVE_PATH,
             MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_MODIFIED,
         )
         val cursor = context.contentResolver.query(collection, projection, null, null, null)
             ?: return emptyList()
@@ -34,6 +36,8 @@ class MediaStoreVideoSource(private val context: Context) : VideoSource {
             val nameCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
             val pathCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.RELATIVE_PATH)
             val durationCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+            val sizeCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+            val changedCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
             while (it.moveToNext()) {
                 val relativePath = it.getString(pathCol) ?: continue
                 if (!relativePath.startsWith("Movies/")) continue
@@ -46,6 +50,8 @@ class MediaStoreVideoSource(private val context: Context) : VideoSource {
                     displayName = displayName,
                     durationMs = durationMs,
                     playable = durationMs > 0,
+                    bytes = if (it.isNull(sizeCol)) 0L else it.getLong(sizeCol),
+                    changedS = if (it.isNull(changedCol)) 0L else it.getLong(changedCol),
                 )
             }
         }

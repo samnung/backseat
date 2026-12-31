@@ -26,6 +26,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- The videos of this phone, in the Files app. -->
+	<key>UIFileSharingEnabled</key><true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UIBackgroundModes</key>
 	<array><string>audio</string></array>
 	<key>NSLocalNetworkUsageDescription</key>

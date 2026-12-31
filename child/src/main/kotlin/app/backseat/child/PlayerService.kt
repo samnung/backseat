@@ -36,6 +36,7 @@ import app.backseat.child.core.StateStore
 import app.backseat.child.device.AndroidBattery
 import app.backseat.child.device.AndroidDeviceControls
 import app.backseat.child.engine.ExoPlayerEngine
+import app.backseat.child.library.MediaStoreVideoFiles
 import app.backseat.child.library.MediaStoreVideoSource
 import app.backseat.child.lock.LockGuard
 import app.backseat.child.pairing.PairingDesk
@@ -119,6 +120,7 @@ class PlayerService : Service() {
     // Main.immediate: every engine call the controller makes is on the main thread, as ExoPlayer requires.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var engine: ExoPlayerEngine
+    private lateinit var videoFiles: MediaStoreVideoFiles
     private lateinit var controller: CarController
     private lateinit var thumbnails: Thumbnails
     private lateinit var lockGuard: LockGuard
@@ -173,16 +175,19 @@ class PlayerService : Service() {
         pairing = PairingDesk(remotes, scope, clock = SystemClock::elapsedRealtime)
         cameraLifecycle.registry.currentState = Lifecycle.State.RESUMED
         camera = CameraStreamer(this, cameraLifecycle)
+        val videoSource = MediaStoreVideoSource(this)
+        videoFiles = MediaStoreVideoFiles(this, videoSource)
         controller = CarController(
             engine = engine,
             device = AndroidDeviceControls(this),
             store = store,
-            source = MediaStoreVideoSource(this),
+            source = videoSource,
             camera = camera,
             scope = scope,
             onError = { Log.e(TAG, "player call failed", it) },
             // Collected in this service's scope: the receiver goes when the scope is cancelled in onDestroy.
             battery = AndroidBattery(this),
+            filesAvailable = true,
         )
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
@@ -239,6 +244,7 @@ class PlayerService : Service() {
             desk = pairing,
             log = { Log.w(TAG, it) },
             sound = microphone,
+            files = videoFiles,
         )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {

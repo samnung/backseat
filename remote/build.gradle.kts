@@ -44,6 +44,7 @@ kotlin {
             implementation(libs.compose.components.resources) // decodeToImageBitmap, Skia on desktop and iOS
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.websockets)
+            implementation(libs.okio) // the videos on this phone
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)
@@ -67,6 +68,7 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
+            implementation(libs.okio.fakefilesystem)
         }
         jvmTest.dependencies {
             implementation(libs.compose.ui.test)

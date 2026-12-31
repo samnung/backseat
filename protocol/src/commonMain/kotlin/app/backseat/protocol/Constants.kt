@@ -37,4 +37,5 @@ object Paths {
     const val CONTROL = "/v3/control"
     const val CAMERA = "/v3/camera"
     const val AUDIO = "/v3/audio"
+    const val FILES = "/v3/files"
 }
