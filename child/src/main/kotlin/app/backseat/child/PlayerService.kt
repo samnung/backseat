@@ -7,7 +7,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
@@ -20,6 +23,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -29,12 +33,17 @@ import app.backseat.child.ble.BleLink
 import app.backseat.child.camera.CameraStreamer
 import app.backseat.child.core.CarController
 import app.backseat.child.core.StateStore
+import app.backseat.child.device.AndroidBattery
 import app.backseat.child.device.AndroidDeviceControls
 import app.backseat.child.engine.ExoPlayerEngine
 import app.backseat.child.library.MediaStoreVideoSource
 import app.backseat.child.lock.LockGuard
+import app.backseat.child.pairing.PairingDesk
+import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.server.Nsd
 import app.backseat.child.server.RemoteServer
+import app.backseat.child.sound.AndroidRecording
+import app.backseat.child.sound.Microphone
 import app.backseat.child.store.PrefsStateStore
 import app.backseat.child.ui.Thumbnails
 import kotlinx.coroutines.CancellationException
@@ -58,9 +67,10 @@ import kotlinx.coroutines.runBlocking
  * Owns the player and the [CarController] for as long as the app runs. It is started and bound by
  * [MainActivity] and keeps playing in the foreground while the activity is away.
  *
- * It also owns the camera feed, which must keep running with the screen off. It starts in the
- * foreground as media playback only (with the camera type and no camera permission, Android 14+ throws);
- * once the permission is granted and the activity is in front, it adds the camera type.
+ * It also owns the camera feed and the microphone, which must keep running with the screen off. It
+ * starts in the foreground as media playback only (with the camera or microphone type and without its
+ * permission, Android 14+ throws); once a permission is granted and the activity is in front, it adds
+ * the type.
  */
 class PlayerService : Service() {
 
@@ -82,17 +92,23 @@ class PlayerService : Service() {
         val store: StateStore get() = this@PlayerService.store
 
         /**
-         * The activity is in front: the one moment the camera may be added to the foreground types
-         * (never from the background). Does nothing without the camera permission, or once added.
+         * The activity is in front: the one moment the camera and the microphone may be added to the
+         * foreground types (never from the background). Does nothing without their permissions, or once added.
          * Also starts Bluetooth remotes if a permission for them was granted meanwhile.
          */
-        fun appInFront() = this@PlayerService.addCameraToForeground()
+        fun appInFront() = this@PlayerService.addCaptureToForeground()
 
         /** The display's rotation while the activity is in front, so the camera knows how the phone is mounted. */
         fun displayRotation(rotation: Int) = this@PlayerService.camera.displayRotationSeen(rotation)
 
-        /** Bluetooth remotes, for parent settings; null on a phone without Bluetooth LE. */
-        val bluetooth: BleLink? get() = this@PlayerService.bleLink
+        /** The remotes paired with a code, for parent settings. */
+        val remotes: RemoteRegistry get() = this@PlayerService.remotes
+
+        /** Pairing mode and its code, for parent settings. */
+        val pairing: PairingDesk get() = this@PlayerService.pairing
+
+        /** The phone has Bluetooth LE, so remotes can reach the player that way too; for parent settings. */
+        val hasBluetooth: Boolean get() = this@PlayerService.bleLink != null
 
         /** Bluetooth is on; always false without Bluetooth LE. */
         val bluetoothOn: StateFlow<Boolean> get() = this@PlayerService.blePort?.enabled ?: NO_BLUETOOTH
@@ -107,9 +123,15 @@ class PlayerService : Service() {
     private lateinit var thumbnails: Thumbnails
     private lateinit var lockGuard: LockGuard
     private lateinit var store: StateStore
+    private lateinit var remotes: RemoteRegistry
+    private lateinit var pairing: PairingDesk
     private lateinit var camera: CameraStreamer
-    /** True once the foreground types include the camera. */
-    private var cameraInForeground = false
+
+    /** Runs only while a remote listens, and only offered once its foreground type is there. */
+    private val microphone = Microphone({ AndroidRecording() }, scope, Dispatchers.IO, log = { Log.w(TAG, it) })
+
+    /** The camera and microphone among the foreground types so far. */
+    private var captureTypes = 0
 
     /** The camera's lifecycle: resumed from [onCreate] to [onDestroy], so CameraX lets go of the camera with the service. */
     private val cameraLifecycle = object : LifecycleOwner {
@@ -130,11 +152,25 @@ class PlayerService : Service() {
         override fun onChange(selfChange: Boolean) = rescan()
     }
 
+    /** The screen turning on and off, by whatever cause; both listeners live on the main thread. */
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> screenChanged(on = true)
+                Intent.ACTION_SCREEN_OFF -> screenChanged(on = false)
+            }
+        }
+    }
+    private var screenReceiverRegistered = false
+
     override fun onCreate() {
         super.onCreate()
         startInForeground()
         engine = ExoPlayerEngine(this)
         store = PrefsStateStore(this)
+        // One registry and one desk for every link, so pairing and removal hold everywhere at once.
+        remotes = RemoteRegistry(store)
+        pairing = PairingDesk(remotes, scope, clock = SystemClock::elapsedRealtime)
         cameraLifecycle.registry.currentState = Lifecycle.State.RESUMED
         camera = CameraStreamer(this, cameraLifecycle)
         controller = CarController(
@@ -145,10 +181,13 @@ class PlayerService : Service() {
             camera = camera,
             scope = scope,
             onError = { Log.e(TAG, "player call failed", it) },
+            // Collected in this service's scope: the receiver goes when the scope is cancelled in onDestroy.
+            battery = AndroidBattery(this),
         )
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
         lockGuard = LockGuard(this, scope, locked)
+        watchScreen()
         scope.launch { controller.wakeRequests.collect { wakeScreen() } }
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
         scope.launch {
@@ -185,7 +224,7 @@ class PlayerService : Service() {
         }
         if (::engine.isInitialized) engine.release() // onCreate may have failed before creating it
         if (::thumbnails.isInitialized) thumbnails.close()
-        if (::lockGuard.isInitialized) lockGuard.close()
+        if (screenReceiverRegistered) unregisterReceiver(screen)
         wifiLock?.release()
         wakeLock?.release()
         super.onDestroy()
@@ -196,7 +235,10 @@ class PlayerService : Service() {
         val remote = RemoteServer(
             controller, camera, controller.cameraWatchers,
             thumb = { thumbnails.jpeg(it) },
+            registry = remotes,
+            desk = pairing,
             log = { Log.w(TAG, it) },
+            sound = microphone,
         )
         server = remote
         serverJob = scope.launch(Dispatchers.IO) {
@@ -225,7 +267,7 @@ class PlayerService : Service() {
         val port = AndroidBlePort(this, log = { Log.i(TAG, it) })
         // One coroutine at a time, as BleLink needs; off the main thread, which plays the video.
         val bleScope = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1))
-        val link = BleLink(port, controller, store, bleScope, clock = SystemClock::elapsedRealtime, log = { Log.i(TAG, it) })
+        val link = BleLink(port, controller, remotes, pairing, bleScope, log = { Log.i(TAG, it) })
         blePort = port
         bleLink = link
         try {
@@ -235,7 +277,7 @@ class PlayerService : Service() {
         }
     }
 
-    // FULL_HIGH_PERF is deprecated, but it is the only Wi-Fi lock mode that holds with the screen off.
+    // Up to Android 13 the only Wi-Fi lock mode that holds with the screen off; from Android 14 on none does.
     @Suppress("DEPRECATION")
     private fun acquireLocks() {
         val wifi = getSystemService(WifiManager::class.java)
@@ -266,6 +308,22 @@ class PlayerService : Service() {
         }
     }
 
+    private fun watchScreen() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        // System broadcasts reach a not-exported receiver; it runs on the main thread.
+        ContextCompat.registerReceiver(this, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
+        controller.onScreenChanged(getSystemService(PowerManager::class.java).isInteractive)
+    }
+
+    private fun screenChanged(on: Boolean) {
+        lockGuard.screenChanged(on)
+        controller.onScreenChanged(on)
+    }
+
     /** Rescans after changes settle; a burst of MediaStore changes (a folder being copied) gives one scan. */
     private fun rescan() {
         rescanJob?.cancel()
@@ -276,15 +334,23 @@ class PlayerService : Service() {
     }
 
     /** See [LocalBinder.appInFront]. */
-    private fun addCameraToForeground() {
+    private fun addCaptureToForeground() {
         blePort?.refresh() // a Bluetooth permission may have been granted meanwhile
-        if (cameraInForeground) return
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
-        cameraInForeground = true
-        if (!startInForeground()) cameraInForeground = false // stays media playback only; logged
+        addToForeground(Manifest.permission.CAMERA, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        addToForeground(Manifest.permission.RECORD_AUDIO, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        controller.onSoundAvailable(captureTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0)
     }
 
-    /** Goes (or stays) in the foreground, with the camera type once [addCameraToForeground] added it. False if refused. */
+    /** One at a time, so one that is refused does not take the other with it. */
+    private fun addToForeground(permission: String, type: Int) {
+        if (captureTypes and type != 0) return
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return
+        val before = captureTypes
+        captureTypes = before or type
+        if (!startInForeground()) captureTypes = before // stays as it was; logged
+    }
+
+    /** Goes (or stays) in the foreground, with the types [addCaptureToForeground] added. False if refused. */
     private fun startInForeground(): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -301,8 +367,7 @@ class PlayerService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .build()
-        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        if (cameraInForeground) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or captureTypes
         return try {
             startForeground(NOTIFICATION_ID, notification, types)
             true
@@ -313,8 +378,8 @@ class PlayerService : Service() {
             Log.e(TAG, "cannot start in the foreground", e)
             false
         } catch (e: SecurityException) {
-            // The camera type without the camera permission, or without the app in front (Android 14+).
-            Log.w(TAG, "cannot add the camera to the foreground service", e)
+            // The camera or microphone type without its permission, or without the app in front (Android 14+).
+            Log.w(TAG, "cannot add a type to the foreground service", e)
             false
         }
     }

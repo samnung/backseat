@@ -172,6 +172,8 @@ private fun rowFor(item: SetupItem, checks: SetupChecks): Row = when (item) {
     SetupItem.Pin -> Row(R.string.setup_pin, R.string.setup_pin_why, R.string.setup_set_pin, RowAction.Pin)
     SetupItem.Videos -> permissionRow(R.string.setup_videos, R.string.setup_videos_why, SetupChecks.VIDEO_PERMISSION, checks)
     SetupItem.Camera -> permissionRow(R.string.setup_camera, R.string.setup_camera_why, SetupChecks.CAMERA_PERMISSION, checks)
+    SetupItem.Microphone ->
+        permissionRow(R.string.setup_microphone, R.string.setup_microphone_why, SetupChecks.MICROPHONE_PERMISSION, checks)
     SetupItem.Overlay ->
         Row(R.string.setup_overlay, R.string.setup_overlay_why, R.string.setup_allow, RowAction.Screen(checks.overlayIntent()))
     SetupItem.Home -> {
@@ -198,6 +200,7 @@ internal val SetupItem.title: Int
         SetupItem.Pin -> R.string.setup_pin
         SetupItem.Videos -> R.string.setup_videos
         SetupItem.Camera -> R.string.setup_camera
+        SetupItem.Microphone -> R.string.setup_microphone
         SetupItem.Overlay -> R.string.setup_overlay
         SetupItem.Home -> R.string.setup_home
         SetupItem.Battery -> R.string.setup_battery

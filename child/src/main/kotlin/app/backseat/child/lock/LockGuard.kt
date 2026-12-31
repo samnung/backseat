@@ -1,13 +1,10 @@
 package app.backseat.child.lock
 
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import androidx.core.content.ContextCompat
 import app.backseat.child.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -34,32 +31,14 @@ class LockGuard(private val context: Context, scope: CoroutineScope, locked: Sta
     )
     private var warned = false
 
-    private val screen = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                Intent.ACTION_SCREEN_ON -> schedule.screenChanged(on = true)
-                Intent.ACTION_SCREEN_OFF -> schedule.screenChanged(on = false)
-            }
-        }
-    }
-
-    init {
-        // System broadcasts reach a not-exported receiver; it runs on the main thread, like the schedule.
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-        }
-        ContextCompat.registerReceiver(context, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-    }
-
     /** The activity lost focus or stopped. Reported whether locked or not; costs nothing while unlocked. */
     fun activityLeft() = schedule.activityLeft()
 
     /** The activity is resumed and has focus. */
     fun activityBack() = schedule.activityBack()
 
-    /** Stops listening for the screen; the schedule ends with the service's scope. */
-    fun close() = context.unregisterReceiver(screen)
+    /** The screen turned on or off: nothing is tried while it is off. */
+    fun screenChanged(on: Boolean) = schedule.screenChanged(on)
 
     private fun relaunch() {
         // With the screen off (before its broadcast arrived) the activity cannot come to the front: wait

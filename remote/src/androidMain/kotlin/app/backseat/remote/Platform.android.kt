@@ -9,19 +9,21 @@ import androidx.core.content.edit
 
 private const val PREFERENCES = "remote"
 private const val LAST_HOST_KEY = "lastHost"
-private const val PAIRED_PLAYER_KEY = "pairedPlayer"
 
-/** The host and the paired player, in the app's own preferences file (the keys iOS uses in UserDefaults). */
+/** Where Bluetooth version 1 kept the system-paired player; pairing by code replaced it. */
+private const val OLD_PAIRED_PLAYER_KEY = "pairedPlayer"
+
+/** The last host, in the app's own preferences file (the key iOS uses in UserDefaults). */
 class PreferencesHostStore(context: Context) : HostStore {
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    init {
+        if (preferences.contains(OLD_PAIRED_PLAYER_KEY)) preferences.edit { remove(OLD_PAIRED_PLAYER_KEY) }
+    }
 
     override var lastHost: String?
         get() = preferences.getString(LAST_HOST_KEY, null)
         set(value) = put(LAST_HOST_KEY, value)
-
-    override var pairedPlayer: String?
-        get() = preferences.getString(PAIRED_PLAYER_KEY, null)
-        set(value) = put(PAIRED_PLAYER_KEY, value)
 
     private fun put(key: String, value: String?) {
         preferences.edit { if (value == null) remove(key) else putString(key, value) }

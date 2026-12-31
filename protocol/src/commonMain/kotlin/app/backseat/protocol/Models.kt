@@ -32,9 +32,23 @@ data class PlayerState(
     val durationMs: Long = 0,
     val volume: Int = 0,
     val volumeMax: Int = 0,
+    /** The screen's brightness; while sleeping, the level of the light on the otherwise black screen (0 at first). */
     val brightness: Int = BRIGHTNESS_MAX,
     val locked: Boolean = false,
     val sleeping: Boolean = false,
     val cameraOn: Boolean = false,
+    /** The camera's night setting, whether or not the camera is on. */
+    val night: Boolean = false,
+    /** Whether the camera in use has a night setting at all. */
+    val nightAvailable: Boolean = false,
+    /** Whether the player may use its microphone, so a remote can listen on `/v3/audio`. */
+    val soundAvailable: Boolean = false,
     val libraryRevision: Int = 0,
+    /**
+     * The player phone's battery, 0 to 100; null when unknown. Both this and [charging] have
+     * defaults, so a state without them still decodes and an older remote ignores them.
+     */
+    val batteryPercent: Int? = null,
+    /** Power is connected to the player phone (plugged in), whatever the charger is doing. */
+    val charging: Boolean = false,
 )

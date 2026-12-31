@@ -3,8 +3,9 @@ package app.backseat.remote
 import app.backseat.protocol.Command
 import app.backseat.protocol.PROTOCOL_VERSION
 import app.backseat.protocol.PlayerState
-import app.backseat.protocol.ServerMessage
+import app.backseat.protocol.Reply
 import app.backseat.remote.net.Discovery
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -15,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private const val ANDROID = "172.20.10.5"
@@ -27,7 +29,8 @@ class RemoteViewModelTest {
             clock = { scope.currentTime }
         }
         val store = FakeHostStore(lastHost)
-        val vm = RemoteViewModel(connector, Discovery(connector), store, scope.backgroundScope)
+        val pairings = pairingStore(pairingWith(PLAYER_ID))
+        val vm = RemoteViewModel(connector, Discovery(connector), store, pairings, "Test", scope.backgroundScope)
         val ui get() = vm.ui.value
         val link get() = connector.links.last()
 
@@ -245,7 +248,7 @@ class RemoteViewModelTest {
     @Test fun errorFramesAreIgnored() = runTest {
         val h = harness()
         h.connect(PlayerState(volume = 4))
-        h.link.push(ServerMessage.Error("bad_message"))
+        h.link.push(Reply.Error("bad_message"))
         runCurrent()
         assertEquals(ConnectionStatus.Connected, h.ui.status)
         assertEquals(4, h.ui.player?.volume)
@@ -528,7 +531,15 @@ class RemoteViewModelTest {
         assertEquals(listOf(ANDROID), h.connector.opened)
     }
 
-    @Test fun thumbAsksTheConnectedHostAndIsNullWhenNotConnected() = runTest {
+    @Test fun theLinkIsOpenedWithTheStoredPairing() = runTest {
+        val h = harness()
+        h.connect()
+        assertSame(h.pairings.pairing, h.connector.opens.single().pairing)
+        assertTrue(h.connector.pairCalls.isEmpty())
+        assertNull(h.ui.pairing)
+    }
+
+    @Test fun thumbComesFromTheLinkInUseAndIsNullWithoutOne() = runTest {
         val h = harness()
         h.connector.thumbResult = byteArrayOf(1, 2)
         assertNull(h.vm.thumb("v1"))
@@ -538,6 +549,60 @@ class RemoteViewModelTest {
         h.link.close()
         runCurrent()
         assertNull(h.vm.thumb("v1"))
+        assertEquals(1, h.connector.thumbCalls.size)
+    }
+
+    @Test fun thumbnailsAreAskedForOneAtATimeAndCancelledCallersLeaveTheQueue() = runTest {
+        val h = harness()
+        h.connector.thumbResult = byteArrayOf(1)
+        h.connector.thumbDelayMs = 1_000
+        h.connect()
+        val asked = (1..20).map { n -> backgroundScope.async { h.vm.thumb("v$n") } }
+        runCurrent()
+        assertEquals(listOf("v1"), h.connector.thumbCalls.map { it.second }) // one at a time
+        // The list is scrolled on: everyone after the second gives up.
+        asked.drop(2).forEach { it.cancel() }
+        h.link.push(PlayerState()) // keeps the link alive
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(listOf("v1", "v2"), h.connector.thumbCalls.map { it.second })
+        assertNotNull(asked[0].await())
+        assertNotNull(asked[1].await())
+    }
+
+    @Test fun aCallerThatGivesUpHoldsTheNextOneBackOnlyUntilItsAnswer() = runTest {
+        val h = harness()
+        h.connector.thumbResult = byteArrayOf(1)
+        h.connector.thumbDelayMs = 1_000
+        h.connect()
+        val first = backgroundScope.async { h.vm.thumb("v1") }
+        val second = backgroundScope.async { h.vm.thumb("v2") }
+        advanceTimeBy(500)
+        first.cancel() // its request is out: it runs to its answer, and the link stays
+        advanceTimeBy(499)
+        runCurrent()
+        assertEquals(listOf("v1"), h.connector.thumbCalls.map { it.second })
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("v1", "v2"), h.connector.thumbCalls.map { it.second })
+        h.link.push(PlayerState())
+        advanceTimeBy(1_000)
+        assertNotNull(second.await())
+        assertEquals(1, h.connector.links.size)
+        assertFalse(h.link.closed)
+    }
+
+    @Test fun aCommandIsNotHeldUpByAThumbnail() = runTest {
+        val h = harness()
+        h.connector.thumbResult = byteArrayOf(1)
+        h.connector.thumbDelayMs = 4_000
+        h.connect()
+        backgroundScope.async { h.vm.thumb("v1") }
+        backgroundScope.async { h.vm.thumb("v2") }
+        advanceTimeBy(100)
+        h.vm.send(Command.Play)
+        runCurrent()
+        assertEquals(listOf<Command>(Command.Play), h.link.sent)
     }
 
     // Silence: a dead Android sends no FIN, so a link that says nothing is as good as closed.
@@ -595,7 +660,7 @@ class RemoteViewModelTest {
         h.connect(PlayerState(protocolVersion = PROTOCOL_VERSION + 1))
         repeat(10) {
             advanceTimeBy(4_000)
-            h.link.push(if (it % 2 == 0) ServerMessage.Error("bad_message") else ServerMessage.State(PlayerState(protocolVersion = PROTOCOL_VERSION + 1)))
+            h.link.push(if (it % 2 == 0) Reply.Error("bad_message") else Reply.State(PlayerState(protocolVersion = PROTOCOL_VERSION + 1)))
             runCurrent()
         }
         assertEquals(ConnectionStatus.VersionMismatch, h.ui.status)

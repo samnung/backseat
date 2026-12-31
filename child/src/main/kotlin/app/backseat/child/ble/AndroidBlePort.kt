@@ -43,9 +43,8 @@ import java.util.concurrent.ConcurrentHashMap
  * permission it does nothing, quietly. Every system call that can throw is guarded: nothing here can
  * stop the player.
  *
- * The two data characteristics and the notify descriptor carry encrypted permissions, so Android
- * delivers nothing from them before the link is encrypted (bonded): an unbonded phone's attempt makes
- * the system pairing prompt appear instead. The info characteristic is plain read.
+ * No characteristic or descriptor needs an encrypted link, so the system never asks to pair: who may
+ * do what is [BleLink]'s to decide, from the remotes paired with a code.
  *
  * Callbacks come on Binder threads; state shared with the callers is guarded by [lock] or concurrent.
  */
@@ -191,19 +190,19 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
             BluetoothGattCharacteristic(
                 TO_PLAYER,
                 BluetoothGattCharacteristic.PROPERTY_WRITE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED,
+                BluetoothGattCharacteristic.PERMISSION_WRITE,
             ),
         )
         addCharacteristic(
             BluetoothGattCharacteristic(
                 FROM_PLAYER,
                 BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED,
+                BluetoothGattCharacteristic.PERMISSION_READ,
             ).apply {
                 addDescriptor(
                     BluetoothGattDescriptor(
                         CLIENT_CONFIG,
-                        BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED,
+                        BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
                     ),
                 )
             },
@@ -282,27 +281,17 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         }
     }
 
+    // The error is "write not permitted" (ATT 0x03): a real one-byte ATT code that Android's and iOS's
+    // centrals both report as a failed write (status 3 in onCharacteristicWrite and onDescriptorWrite,
+    // CBATTError.writeNotPermitted in didWriteValueFor and didUpdateNotificationStateFor). Unlike the
+    // "insufficient authentication / encryption" codes it never makes a central start system pairing,
+    // and unlike GATT_FAILURE (0x101) it is not cut to another code on its way into one byte.
     override fun answer(device: String, requestId: Int, ok: Boolean) {
-        respond(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else INSUFFICIENT_AUTHORIZATION)
-    }
-
-    override fun isBonded(device: String): Boolean {
-        val target = devices[device] ?: return false
-        return try {
-            target.bondState == BluetoothDevice.BOND_BONDED
-        } catch (e: SecurityException) {
-            false
-        }
+        respond(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
     }
 
     override fun fragmentSize(device: String): Int =
         ((mtus[device] ?: DEFAULT_MTU) - ATT_HEADER).coerceIn(DEFAULT_MTU - ATT_HEADER, MAX_ATTRIBUTE)
-
-    override fun nameOf(device: String): String? = try {
-        devices[device]?.name
-    } catch (e: SecurityException) {
-        null
-    }
 
     override fun disconnect(device: String) {
         val target = devices[device] ?: return
@@ -396,6 +385,10 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
                 // One write is one fragment: long (prepared) writes are not part of the link.
                 preparedWrite || offset != 0 ->
                     if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED)
+                // A connection this server never saw begin (it was opened before the server) is no
+                // phone of the link's: refused here, as the link would, since answer() could not reach it.
+                !devices.containsKey(device.address) ->
+                    if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
                 else -> emit(BleEvent.Written(device.address, requestId.takeIf { responseNeeded }, value ?: ByteArray(0)))
             }
         }
@@ -420,6 +413,10 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         ) {
             if (descriptor.uuid != CLIENT_CONFIG || preparedWrite || offset != 0 || value == null || value.size != 2) {
                 if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED)
+                return
+            }
+            if (!devices.containsKey(device.address)) { // as for a write
+                if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
                 return
             }
             // Bit 0: notifications. Indications (bit 1) are not offered.
@@ -452,8 +449,6 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         val NOTIFY_ON = byteArrayOf(0x01, 0x00)
         val NOTIFY_OFF = byteArrayOf(0x00, 0x00)
 
-        /** ATT error 0x08, BluetoothGatt.GATT_INSUFFICIENT_AUTHORIZATION (named in the SDK only from API 33). */
-        const val INSUFFICIENT_AUTHORIZATION = 0x08
         const val DEFAULT_MTU = 23
         const val ATT_HEADER = 3
         const val MAX_ATTRIBUTE = 512

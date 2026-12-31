@@ -56,6 +56,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -68,6 +69,7 @@ import app.backseat.protocol.SEEK_STEP_MS
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.SoundStatus
 import app.backseat.remote.Transport
 
 // The header's status word.
@@ -80,15 +82,28 @@ internal const val STATUS_NOT_CONNECTED = "Not connected"
 internal const val STATUS_VERSION = "Update the app on both phones"
 internal const val STATUS_HINT = "Is the hotspot on?\nBackseat keeps looking for the player."
 
-// Bluetooth: the picture area while connected over it, and the pairing hints while not connected.
+// Bluetooth: the picture area while connected over it.
 internal const val BLUETOOTH_NO_PICTURE = "No picture over Bluetooth"
 internal const val BLUETOOTH_NO_PICTURE_DETAIL = "Join the same Wi-Fi as the player to see the camera."
+
+// Pairing: the message while the player's pairing mode is closed, and the texts of the code entry.
 internal const val PAIR_HEADLINE = "Pair this phone"
-internal const val PAIR_DETAIL = "On the player, open parent settings and tap “Add a Bluetooth remote”."
+internal const val PAIR_DETAIL = "On the player, open parent settings and tap “Add a remote”."
+internal const val CODE_HEADLINE = "Enter the code shown on the player"
 internal const val PAIRING_HEADLINE = "Pairing…"
-internal const val PAIRING_DETAIL = "Accept the pairing request on both phones."
+internal const val NO_MATCH_HEADLINE = "That code did not match."
+internal const val NOT_FINISHED_HEADLINE = "Pairing did not finish."
+internal const val CODE_AGAIN_DETAIL = "Enter the code the player shows now."
 
 internal const val NOTHING_PLAYING = "Nothing playing"
+
+/** At this level or below, and not charging, the player's battery is shown in the warning colour. */
+internal const val BATTERY_LOW_PERCENT = 20
+
+internal fun batteryWarns(percent: Int, charging: Boolean): Boolean = !charging && percent <= BATTERY_LOW_PERCENT
+
+internal fun batteryDescription(percent: Int, charging: Boolean): String =
+    "Player battery $percent percent" + if (charging) ", charging" else ""
 
 private val H_PAD = 16.dp
 private val V_PAD = 8.dp
@@ -100,6 +115,15 @@ private val MIN_TOP_AREA = 56.dp
 private const val PORTRAIT_ROWS = 4 // play/seek, the cards' keys, navigation, Videos
 private const val RIGHT_ROWS = 3 // landscape: play/seek, the cards' keys, navigation
 private val HEADER_MIN = 28.dp
+private val LOGO = 22.dp
+private val LOGO_GAP = 8.dp // logo to name
+private val HEADER_GAP = 12.dp // before the battery and before the status, at least
+private val STATUS_DOT = 10.dp
+private val STATUS_DOT_GAP = 8.dp
+private val BATTERY_GLYPH = 24.dp
+private val BATTERY_GAP = 4.dp // glyph to number
+private const val BRAND_SP = 19f
+private const val BRAND_MIN_SP = 15f // the name shrinks this far for the battery, then goes
 private val TITLE_GAP = 8.dp
 private val BAR = 10.dp
 private val CARD_PAD = 12.dp
@@ -109,6 +133,10 @@ private val METER_GAP = 10.dp // meter to keys
 private val MESSAGE_PAD = 16.dp
 private val MESSAGE_GAP = 6.dp
 private val MESSAGE_ICON = 40.dp
+private val CHIP = 44.dp
+private val CHIP_PAD = 12.dp
+private val CHIP_ROOM = CHIP + CHIP_PAD // under a message, for the Sound chip
+private val TWO_CHIPS = CHIP * 2 + CHIP_PAD * 2 + 4.dp // a picture this high has a chip in the corner over another
 private const val VOLUME_SEGMENTS_UNKNOWN = 15
 private const val MAX_SEGMENTS = 20 // above this the meter is one bar
 
@@ -135,15 +163,16 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
     ConnectionStatus.Connected ->
         if (ui.transport == Transport.Bluetooth) Message(BLUETOOTH_NO_PICTURE, BLUETOOTH_NO_PICTURE_DETAIL, Glyph.Bluetooth, warn = false) else null
     ConnectionStatus.Searching, ConnectionStatus.NotConnected -> when (ui.pairing) {
-        PairingHint.PairThisPhone -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Bluetooth)
-        PairingHint.Pairing -> Message(PAIRING_HEADLINE, PAIRING_DETAIL, Glyph.Bluetooth, warn = false)
+        PairingHint.PairThisPhone -> Message(PAIR_HEADLINE, PAIR_DETAIL, Glyph.Phone)
+        // The code entry takes the place of the controls, not of the picture area's message.
+        PairingHint.EnterCode, PairingHint.Pairing -> null
         null -> Message(STATUS_NOT_CONNECTED, STATUS_HINT)
     }
     ConnectionStatus.VersionMismatch -> Message(STATUS_VERSION, null)
 }
 
 // Type, as in the mock-ups.
-@Composable private fun brandStyle() = textStyle(19f, FontWeight.Bold)
+@Composable private fun brandStyle() = textStyle(BRAND_SP, FontWeight.Bold)
 @Composable private fun statusStyle() = textStyle(15f, FontWeight.Medium, colors.muted)
 @Composable private fun titleStyle() = textStyle(21f, FontWeight.Bold)
 @Composable private fun timeStyle() = textStyle(16f, FontWeight.Medium, colors.muted)
@@ -156,12 +185,19 @@ private fun messageFor(ui: RemoteUiState): Message? = when (ui.status) {
  * the layout arithmetic counts what the text really needs and nothing can be clipped.
  */
 @Composable
-private fun rememberTextHeight(text: String, style: TextStyle, width: Dp? = null, maxLines: Int = Int.MAX_VALUE): Dp {
+internal fun rememberTextHeight(
+    text: String,
+    style: TextStyle,
+    width: Dp? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    atNormalFontScale: Boolean = false,
+): Dp {
     val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
+    val system = LocalDensity.current
+    val density = if (atNormalFontScale) Density(system.density, 1f) else system
     return remember(text, style, width, maxLines, density, measurer) {
         val constraints = if (width == null) Constraints() else Constraints(maxWidth = with(density) { width.roundToPx() }.coerceAtLeast(1))
-        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints)
+        val laidOut = measurer.measure(text, style, maxLines = maxLines, constraints = constraints, density = density)
         with(density) { laidOut.size.height.toDp() }
     }
 }
@@ -179,7 +215,10 @@ private fun rememberMessageHeight(message: Message?, width: Dp): Dp {
 
 /**
  * The driving screen. Shows only what [ui] says; a press calls [onCommand] and nothing else changes.
- * [thumbs] supplies the current video's thumbnail for the picture area (none without it).
+ * [thumbs] supplies the current video's thumbnail for the picture area (none without it). While the
+ * player takes a code, [onCode] gets the six digits (see [CodeEntry]). [sound] is this phone's own
+ * setting, not the player's: null where there is no speaker for it. Once on, its key stays whatever the
+ * connection does, so a phone that beeps can always be silenced.
  */
 @Composable
 fun MainScreen(
@@ -188,15 +227,20 @@ fun MainScreen(
     onCommand: (Command) -> Unit,
     onVideos: () -> Unit,
     thumbs: Thumbs? = null,
+    onCode: (String) -> Unit = {},
+    sound: SoundStatus? = null,
+    onSound: (Boolean) -> Unit = {},
 ) {
     val connected = ui.status == ConnectionStatus.Connected
+    // Not connected, and the player takes a code: the entry stands in for the controls, the header stays.
+    val codeEntry = !connected && (ui.pairing == PairingHint.EnterCode || ui.pairing == PairingHint.Pairing)
     val player = ui.player.takeIf { connected }
-    val message = messageFor(ui)
     // No picture of any kind over Bluetooth: the picture area holds the message, and a tap does nothing.
     val pictures = connected && ui.transport == Transport.WiFi
     // Only with the camera on: a frame the view model has not cleared yet never outlives what the Android reports.
     val cameraOn = pictures && player?.cameraOn == true
     val frame = cameraFrame.takeIf { cameraOn }
+    val soundShown = sound?.takeIf { it != SoundStatus.Off || (pictures && player?.soundAvailable == true) }
     val c = colors
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c.ground).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -207,10 +251,21 @@ fun MainScreen(
         val labelHeight = max(20.dp, rememberTextHeight("Ag", cardLabelStyle(), maxLines = 1))
         val cardExtra = CARD_PAD * 2 + labelHeight + CARD_GAP + METER + METER_GAP // a card is this and its keys
         val pictureWidth = if (landscape) (maxWidth - H_PAD * 2 - COLUMN_GAP) * LEFT_SHARE else maxWidth - H_PAD * 2
-        val messageHeight = rememberMessageHeight(message, pictureWidth)
+        val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3 // landscape: the left column but its picture and key
+        val fixed = V_PAD * 2 + headerHeight + titleHeight + cardExtra + GAP * 6 // portrait: all but the picture and the keys
+        val mostTop = maxHeight - if (landscape) leftFixed + BUTTON_MIN_HEIGHT else fixed + BUTTON_MIN_HEIGHT * PORTRAIT_ROWS
+        val chipRoom = if (soundShown != null) CHIP_ROOM else 0.dp
+        // On a small phone the hint gives way to the Sound key: a phone that beeps must be easy to silence.
+        val message = messageFor(ui).let { full ->
+            val tooHigh = rememberMessageHeight(full, pictureWidth) + chipRoom + MESSAGE_PAD * 2 > mostTop
+            if (full != null && soundShown != null && tooHigh) Message(full.headline, null, full.glyph, full.warn) else full
+        }
+        val messageHeight = rememberMessageHeight(message, pictureWidth) + chipRoom
         val minTop = if (message != null) max(MIN_TOP_AREA, messageHeight + MESSAGE_PAD * 2) else MIN_TOP_AREA
 
-        val header = @Composable { Header(statusWord(ui), connected, headerHeight) }
+        // The battery only while connected (player is null otherwise) and only with a known level.
+        val battery = player?.batteryPercent?.coerceIn(0, 100)
+        val header = @Composable { Header(statusWord(ui), connected, battery, player?.charging == true, headerHeight) }
         val picture: @Composable (Modifier, Dp) -> Unit = { modifier, height ->
             PictureArea(
                 message = message,
@@ -222,6 +277,11 @@ fun MainScreen(
                 cameraOn = cameraOn,
                 enabled = pictures && player != null,
                 onTap = { player?.let { onCommand(Command.SetCamera(!it.cameraOn)) } },
+                night = player?.night?.takeIf { cameraOn && player.nightAvailable },
+                onNight = { player?.let { onCommand(Command.SetNight(!it.night)) } },
+                sound = soundShown,
+                onSound = onSound,
+                compact = soundShown != null && height < TWO_CHIPS,
                 modifier = modifier,
             )
         }
@@ -235,10 +295,18 @@ fun MainScreen(
             }
         }
 
-        if (landscape) {
+        if (codeEntry) {
+            Column(Modifier.fillMaxSize().padding(horizontal = H_PAD, vertical = V_PAD), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                header()
+                if (soundShown != null) SoundChip(soundShown, onSound, words = true)
+                // Every finished try is a new entry: empty, whatever states were or were not seen in between.
+                key(ui.codeTries) {
+                    CodeEntry(ui.codeNote, busy = ui.pairing == PairingHint.Pairing, onCode = onCode, modifier = Modifier.weight(1f).fillMaxWidth())
+                }
+            }
+        } else if (landscape) {
             // Picture, title and Videos on the left; the control rows have a column of their own on the
             // right. The rows shrink (88 -> 72 dp) rather than scroll; the camera changes nothing here.
-            val leftFixed = V_PAD * 2 + headerHeight + titleHeight + GAP * 3
             val rightFit = (maxHeight - V_PAD * 2 - GAP * (RIGHT_ROWS - 1) - cardExtra) / RIGHT_ROWS
             val fit = min(rightFit, maxHeight - leftFixed - minTop)
             val rowHeight = fit.coerceIn(BUTTON_MIN_HEIGHT, BUTTON_HEIGHT)
@@ -267,7 +335,6 @@ fun MainScreen(
         } else {
             // Four rows of keys share what the other parts leave, keeping at least minTop for the picture
             // (and the message in it); they shrink (88 -> 72 dp) rather than scroll.
-            val fixed = V_PAD * 2 + headerHeight + titleHeight + cardExtra + GAP * 6
             val fit = (maxHeight - fixed - minTop) / PORTRAIT_ROWS
             // With the camera on (as the Android reports it, not whether a frame is in), the rows give the
             // picture all they can: their floor. Following the frames would make them jump at every stall.
@@ -289,19 +356,76 @@ fun MainScreen(
     }
 }
 
-/** Logo mark and name; the connection's dot and word on the right, never cut short. */
+/** Width of [text] on one line, in this platform's font and text size, rounded up to whole pixels. */
 @Composable
-private fun Header(status: String, connected: Boolean, height: Dp) {
+private fun rememberTextWidth(text: String, style: TextStyle): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, style, density, measurer) {
+        val laidOut = measurer.measure(text, style, softWrap = false, maxLines = 1)
+        with(density) { laidOut.size.width.toDp() }
+    }
+}
+
+/**
+ * Logo mark and name; on the right the player's battery ([percent], null when unknown or not connected),
+ * then the connection's dot and word. The word and the battery's glyph are never cut short: when room
+ * runs out the name gives way first (it shrinks, down to [BRAND_MIN_SP], then goes), then the battery's number.
+ */
+@Composable
+private fun Header(status: String, connected: Boolean, percent: Int?, charging: Boolean, height: Dp) {
     val c = colors
-    Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LogoMark(22.dp)
-            BasicText("Backseat", style = brandStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(height).testTag("header")) {
+        // The arithmetic uses the texts' measured widths; 1 dp to spare covers any rounding in the layout.
+        val statusWidth = STATUS_DOT + STATUS_DOT_GAP + rememberTextWidth(status, statusStyle())
+        val nameWidth = LOGO_GAP + rememberTextWidth("Backseat", brandStyle().copy(fontSize = BRAND_MIN_SP.sp))
+        val number = percent?.let { "$it%" }
+        val numberWidth = number?.let { BATTERY_GAP + rememberTextWidth(it, statusStyle()) } ?: 0.dp
+        val glyphWidth = if (percent != null) BATTERY_GLYPH + HEADER_GAP else 0.dp
+        val fixed = LOGO + glyphWidth + HEADER_GAP + statusWidth + 1.dp
+        val showNumber = number != null && fixed + numberWidth <= maxWidth
+        val showName = fixed + (if (showNumber) numberWidth else 0.dp) + nameWidth <= maxWidth
+
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            LogoMark(LOGO)
+            // Takes what the parts on the right leave (they are measured first), keeping a gap before the battery.
+            Box(Modifier.weight(1f).padding(start = LOGO_GAP, end = if (percent != null) HEADER_GAP else 0.dp)) {
+                if (showName) {
+                    BasicText(
+                        "Backseat", Modifier.width(IntrinsicSize.Max).testTag("brand_name"), style = brandStyle(),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(BRAND_MIN_SP.sp, BRAND_SP.sp, 1.sp),
+                    )
+                }
+            }
+            if (percent != null) {
+                PlayerBattery(percent, charging, if (showNumber) number else null)
+            }
+            Spacer(Modifier.width(HEADER_GAP))
+            Row(Modifier.testTag("status_box"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(STATUS_DOT_GAP)) {
+                Box(Modifier.size(STATUS_DOT).background(if (connected) c.ok else c.warn, CircleShape))
+                // One line at its own width, never cut short.
+                BasicText(status, Modifier.width(IntrinsicSize.Max).testTag("status_line"), style = statusStyle(), softWrap = false, maxLines = 1)
+            }
         }
-        Row(Modifier.testTag("status_box"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(10.dp).background(if (connected) c.ok else c.warn, CircleShape))
-            // One line at its own width: it is measured before the name, which gives way if room runs out.
-            BasicText(status, Modifier.width(IntrinsicSize.Max).testTag("status_line"), style = statusStyle(), softWrap = false, maxLines = 1)
+    }
+}
+
+/**
+ * The player's battery: the glyph, filled as far as [percent], with a bolt while [charging]; then [number]
+ * unless there is no room for it. In the muted colour, or the warning colour when low and not charging.
+ */
+@Composable
+private fun PlayerBattery(percent: Int, charging: Boolean, number: String?) {
+    val c = colors
+    val color = if (batteryWarns(percent, charging)) c.warn else c.muted
+    Row(
+        Modifier.testTag("player_battery").semantics(mergeDescendants = true) { contentDescription = batteryDescription(percent, charging) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BATTERY_GAP),
+    ) {
+        BatteryIcon(percent, charging, color, c.ground, BATTERY_GLYPH, Modifier.testTag("player_battery_glyph"))
+        if (number != null) {
+            BasicText(number, Modifier.width(IntrinsicSize.Max).testTag("player_battery_level"), style = statusStyle().copy(color = color), softWrap = false, maxLines = 1)
         }
     }
 }
@@ -435,7 +559,10 @@ private fun Meter(filled: Int, segments: Int) {
 
 /**
  * The camera picture, the video's thumbnail, or (not connected) the message. A tap anywhere turns the
- * camera on or off; the Camera chip in the corner does the same, visibly.
+ * camera on or off; the Camera chip in the corner does the same, visibly. The Night chip is there while
+ * [night] is known: with the camera on, and one that has a night setting. The Sound chip is there while
+ * [sound] is known, over a message too. In a [compact] area the chips are one row, and
+ * three of them lose their words, all but a Sound chip that warns.
  */
 @Composable
 private fun PictureArea(
@@ -447,9 +574,15 @@ private fun PictureArea(
     cameraOn: Boolean,
     enabled: Boolean,
     onTap: () -> Unit,
+    night: Boolean?,
+    onNight: () -> Unit,
+    sound: SoundStatus?,
+    onSound: (Boolean) -> Unit,
+    compact: Boolean,
     modifier: Modifier,
 ) {
     val c = colors
+    val words = !compact || night == null
     // Keyed by the video: a new video starts without a picture, never with the previous one's.
     // Not fetched at all under a message (over Bluetooth there is no thumbnail to fetch).
     val thumb = if (message == null && thumbs != null && videoId != null) key(videoId) { rememberThumb(thumbs, videoId) } else null
@@ -462,12 +595,33 @@ private fun PictureArea(
         contentAlignment = Alignment.Center,
     ) {
         if (message != null) {
-            StatusMessage(message, messageIcon)
+            StatusMessage(message, messageIcon, Modifier.padding(bottom = if (sound != null) CHIP_ROOM else 0.dp))
         } else {
             val video = @Composable { VideoPicture(thumb) }
             // Until the first frame has decoded, the video's thumbnail stays.
             if (cameraFrame != null) CameraView(cameraFrame, Modifier.fillMaxSize(), placeholder = video) else video()
-            if (enabled) CameraChip(cameraOn, onTap, Modifier.align(Alignment.TopEnd).padding(12.dp))
+            if (enabled) {
+                // A corner each, over the picture's black sides where there are any: the child is in the middle.
+                val corner = Modifier.padding(CHIP_PAD)
+                if (night != null) {
+                    PictureChip(
+                        "btn_night", "Night", Glyph.Eye, night, if (night) "Night picture on" else "Night picture off",
+                        onNight, corner.align(Alignment.TopStart), words = words,
+                    )
+                }
+                PictureChip(
+                    "btn_camera", "Camera", Glyph.Camera, cameraOn, if (cameraOn) "Camera on" else "Camera off",
+                    onTap, corner.align(Alignment.TopEnd), words = words,
+                )
+            }
+        }
+        if (sound != null) {
+            val place = when {
+                !compact || message != null -> Alignment.BottomStart
+                night == null -> Alignment.TopStart
+                else -> Alignment.TopCenter
+            }
+            SoundChip(sound, onSound, words, Modifier.padding(CHIP_PAD).align(place))
         }
     }
 }
@@ -482,35 +636,73 @@ private fun VideoPicture(thumb: ImageBitmap?) {
     }
 }
 
-/** Shows whether the camera is on (the inverse fill), as the Android reports it; a press toggles it. */
 @Composable
-private fun CameraChip(on: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun SoundChip(sound: SoundStatus, onSound: (Boolean) -> Unit, words: Boolean, modifier: Modifier = Modifier) {
+    val description = when (sound) {
+        SoundStatus.Off -> "Sound off"
+        SoundStatus.On -> "Sound on"
+        SoundStatus.Muted -> "Sound on, but this phone's volume is off"
+        SoundStatus.Lost -> "Sound on, nothing heard"
+    }
+    val trouble = when (sound) {
+        SoundStatus.Muted -> "Phone muted" // not "volume": the screen shows the player's
+        SoundStatus.Lost -> "No sound"
+        else -> null
+    }
+    PictureChip(
+        "btn_sound", trouble ?: "Sound", Glyph.Ear, sound != SoundStatus.Off, description,
+        onClick = { onSound(sound == SoundStatus.Off) }, modifier, words || trouble != null, warn = trouble != null,
+    )
+}
+
+/**
+ * A switch on the picture: shows whether it is on (the inverse fill), Camera and Night as the Android
+ * reports them; a press toggles it. With [warn] it stands out: it is on, but does not do its work.
+ */
+@Composable
+private fun PictureChip(
+    tag: String,
+    word: String,
+    glyph: Glyph,
+    on: Boolean,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    words: Boolean,
+    warn: Boolean = false,
+) {
     val c = colors
-    val fg = if (on) c.onFg else c.chipFg
+    val fg = if (warn) c.ground else if (on) c.onFg else c.chipFg
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier
-            .height(44.dp)
+            .height(CHIP)
             .clip(RoundedCornerShape(22.dp))
-            .background(if (on) (if (pressed) c.onEdge else c.onBg) else (if (pressed) c.edge else c.chipBg))
-            .testTag("btn_camera")
-            .semantics(mergeDescendants = true) { contentDescription = if (on) "Camera on" else "Camera off" }
+            .background(
+                when {
+                    pressed -> if (on) c.onEdge else c.edge
+                    warn -> c.warn
+                    else -> if (on) c.onBg else c.chipBg
+                },
+            )
+            .testTag(tag)
+            .semantics(mergeDescendants = true) { contentDescription = description }
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        GlyphIcon(Glyph.Camera, fg, 22.dp)
-        BasicText("Camera", style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
+        GlyphIcon(glyph, fg, 22.dp)
+        if (words) BasicText(word, style = textStyle(15f, FontWeight.SemiBold, fg), maxLines = 1)
     }
 }
 
 @Composable
-private fun StatusMessage(message: Message, icon: Boolean) {
+private fun StatusMessage(message: Message, icon: Boolean, modifier: Modifier) {
     val c = colors
     Column(
-        Modifier.fillMaxWidth().padding(MESSAGE_PAD).testTag("status_message").semantics(mergeDescendants = true) {},
+        modifier.fillMaxWidth().padding(MESSAGE_PAD).testTag("status_message").semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MESSAGE_GAP),
     ) {

@@ -17,9 +17,15 @@ interface CameraFeed {
     /**
      * Starts the feed with the back camera when [useBackCamera], else the front one. Throws
      * [SecurityException] without the camera permission, after logging why. Anything else it throws is
-     * unexpected: the caller reports it and calls [stop].
+     * unexpected: the caller reports it and calls [stop]. [night] is the night setting to start with.
      */
-    fun start(useBackCamera: Boolean)
+    fun start(useBackCamera: Boolean, night: Boolean)
+
+    /** Changes the night setting of the running feed; the picture goes on. Only between [start] and [stop]. */
+    fun setNight(on: Boolean)
+
+    /** Whether the back camera ([useBackCamera]) or the front one has a night setting. Never throws. */
+    fun nightAvailable(useBackCamera: Boolean): Boolean
 
     /** Stops the feed and releases the camera. Harmless when not started. */
     fun stop()

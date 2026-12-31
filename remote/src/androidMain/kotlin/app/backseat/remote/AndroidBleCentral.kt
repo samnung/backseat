@@ -52,7 +52,7 @@ import java.util.UUID
 /*
  * The Android remote's Bluetooth LE central, on BluetoothLeScanner and BluetoothGatt: the counterpart
  * of the iPhone's CoreBluetoothCentral, and as thin. Every rule is in the common code (BluetoothFinder,
- * BluetoothLink); this turns the platform's callbacks into suspending calls and a channel. It has never
+ * BlePipe); this turns the platform's callbacks into suspending calls and a channel. It has never
  * run on a phone; it has run between two API 36 emulators, whose virtual radios see each other.
  *
  * Only Android 12+ (API 31): BLUETOOTH_SCAN (never for location) and BLUETOOTH_CONNECT, asked for once
@@ -64,10 +64,9 @@ import java.util.UUID
  * the thread the view model and the common code run on. Nothing here is touched from another thread.
  *
  * The identifier is BluetoothDevice.getAddress(). The player advertises with a rotating private address,
- * so before bonding the address changes every few minutes. Once bonded, the stack resolves each new
- * private address with the player's key and reports the address the bond was made with (AOSP's
- * "pseudo address", btm_ble_addr.cc), so the address remembered after pairing (HostStore.pairedPlayer)
- * is the one later scans report. See the report's real-phone checklist.
+ * and nothing asks the system to bond any more, so the address may change every few minutes; the common
+ * code knows the player by the id its info characteristic tells, not by the address. A bond left from
+ * Bluetooth version 1 is neither used nor removed here.
  */
 
 private val SERVICE = UUID.fromString(BLE_SERVICE_UUID)
@@ -90,25 +89,6 @@ private const val REQUESTED_MTU = 517
  * seconds while it fails; lingering keeps one scan running across attempts.
  */
 private const val SCAN_LINGER_MS = 8_000L
-
-/** The failure an operation's status means (`onCharacteristicRead`/`Write`, `onDescriptorWrite`). */
-internal fun operationFailure(status: Int): BleFailure = when (status) {
-    0x08 -> BleFailure.NotAuthorized // GATT_INSUFFICIENT_AUTHORIZATION: bonded, but not on the player's list
-    0x05, // GATT_INSUFFICIENT_AUTHENTICATION
-    0x0C, // ATT insufficient encryption key size
-    0x0F, // GATT_INSUFFICIENT_ENCRYPTION
-    0x89, // the stack's GATT_AUTH_FAIL: pairing declined, failed or timed out
-    -> BleFailure.NotPaired
-    else -> BleFailure.Failed
-}
-
-/** The failure a dropped connection means; its status is an HCI reason, where 0x08 is a timeout. */
-internal fun disconnectFailure(status: Int): BleFailure = when (status) {
-    0x05, // authentication failure
-    0x06, // PIN or key missing: the player no longer has this phone's bond
-    -> BleFailure.NotPaired
-    else -> BleFailure.Failed
-}
 
 /** ATT_MTU − 3, which the player takes in one write, never more than 512 and never less than the default 20. */
 internal fun fragmentFor(mtu: Int): Int = (mtu - 3).coerceIn(20, 512)
@@ -352,10 +332,9 @@ class AndroidBleCentral(context: Context) : BleCentral {
         }
 
         /**
-         * Notifications on, then the descriptor written. The descriptor needs an encrypted link: without a
-         * bond the player answers "insufficient authentication", and Android's BluetoothGatt then asks
-         * the stack to pair (the system's prompt) and writes again by itself, reporting only the last
-         * answer; so this returns when pairing is over, as the port asks.
+         * Notifications on, then the descriptor written; returns with the player's answer to that write,
+         * so the subscription is confirmed before anything is written, as the link needs. The descriptor
+         * needs no encryption: no pairing prompt.
          */
         override suspend fun subscribe() {
             val g = gatt ?: throw BleException(BleFailure.Failed, "not open")
@@ -381,11 +360,11 @@ class AndroidBleCentral(context: Context) : BleCentral {
             } catch (e: SecurityException) {
                 // permission revoked: close() below releases it anyway
             }
-            end(why, BleFailure.Failed)
+            end(why)
         }
 
         /** The connection is over: the client is released, nothing more comes, every wait ends. Idempotent. */
-        private fun end(why: String, failure: BleFailure) {
+        private fun end(why: String) {
             if (ended) return
             ended = true
             Log.i(TAG, "ble $peripheral ended: $why")
@@ -396,7 +375,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
                 // nothing more to release
             }
             gatt = null
-            val gone = BleException(failure, why)
+            val gone = BleException(BleFailure.Failed, why)
             connecting?.completeExceptionally(gone)
             pending?.result?.completeExceptionally(gone)
             incoming.close()
@@ -426,7 +405,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
             if (status == GATT_SUCCESS) {
                 p.result.complete(value)
             } else {
-                p.result.completeExceptionally(BleException(operationFailure(status), "$op failed: status $status"))
+                p.result.completeExceptionally(BleException(BleFailure.Failed, "$op failed: status $status"))
             }
         }
 
@@ -437,8 +416,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
                     connected = true
                     connecting?.complete(Unit)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != GATT_SUCCESS) {
-                    val failure = disconnectFailure(status)
-                    end(if (connected) "disconnected: status $status" else "could not connect: status $status", failure)
+                    end(if (connected) "disconnected: status $status" else "could not connect: status $status")
                 }
             }
 

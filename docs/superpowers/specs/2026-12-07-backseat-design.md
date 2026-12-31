@@ -180,8 +180,11 @@ The first version is a **silent soft lock**, sized for a two-year-old
 - if the app is left anyway while locked (Recents, notification shade, another
   app), it brings itself back to the front within about a second. This needs a
   one-time "display over other apps" permission granted on the Android;
-- the power button is not blocked. If the screen is turned off, a playback
-  command from a remote turns it back on.
+- the power button is not blocked. If the screen is turned off, the video
+  pauses, and a playback command from a remote turns it back on. When the
+  screen comes back on by any other way, the video carries on if the phone is
+  locked (the child cannot press play) and stays paused if it is not. A pause
+  from a remote always wins **[decided 2026-12-25, issue #31]**.
 
 "The child can get out of lock mode" in section 4 is judged against this
 child: a two-year-old must not be able to end up outside the app or change
@@ -334,6 +337,10 @@ not assume Wi-Fi. B's own design is written only if the test calls for it.
 - No encryption or login on the link; the hotspot's password is the boundary.
 - Messages carry a version number, so a remote and an Android app that are out
   of step can say so instead of misbehaving.
+- The state also carries the player phone's battery (`batteryPercent`, null
+  when unknown, and `charging`, meaning plugged in), which the remote shows in
+  its header. Both fields have defaults, so they came without a version bump:
+  an older remote ignores them and a state from an older player has none.
 
 ## 9. Tools — approaches considered
 

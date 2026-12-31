@@ -3,17 +3,25 @@ package app.backseat.remote.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.backseat.remote.CodeNote
 import app.backseat.remote.ConnectionStatus
 import app.backseat.remote.PairingHint
 import app.backseat.remote.RemoteUiState
+import app.backseat.remote.SoundStatus
 import app.backseat.remote.Transport
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -34,10 +42,18 @@ import kotlin.test.Test
 class RenderScreens {
     private val out = System.getenv("BACKSEAT_RENDERS")?.takeIf { it.isNotBlank() }?.let(::File)
 
-    private fun render(name: String, w: Int, h: Int, waitFor: List<String> = emptyList(), content: @Composable () -> Unit) {
+    private fun render(
+        name: String,
+        w: Int,
+        h: Int,
+        waitFor: List<String> = emptyList(),
+        act: SkikoComposeUiTest.() -> Unit = {},
+        content: @Composable () -> Unit,
+    ) {
         val scale = 3f
         runSkikoComposeUiTest(Size(w * scale, h * scale), Density(scale)) {
             setContent { Box(Modifier.size(w.dp, h.dp)) { content() } }
+            act()
             for (tag in waitFor) {
                 waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             }
@@ -52,7 +68,7 @@ class RenderScreens {
         out!!.mkdirs()
         val scene = sceneJpeg(sky = 0xFF8FCBEA.toInt(), hill = 0xFF5FA455.toInt())
         val thumbs = Thumbs({ scene })
-        val locked = connected(playing(title = "Farm animals 03", playing = true, locked = true, volume = 4, brightness = 7, positionMs = 252_000, durationMs = 890_000))
+        val locked = connected(playing(title = "Farm animals 03", playing = true, locked = true, volume = 4, brightness = 7, positionMs = 252_000, durationMs = 890_000, batteryPercent = 82))
 
         for (dark in listOf(false, true)) {
             val theme = if (dark) "dark" else "light"
@@ -70,9 +86,27 @@ class RenderScreens {
             BackseatTheme(false) { MainScreen(locked, null, {}, {}, thumbs) }
         }
         val camera = sceneJpeg(sky = 0xFF6E7B8C.toInt(), hill = 0xFF3B4250.toInt(), width = 640, height = 480)
-        val withCamera = connected(playing(cameraOn = true, playing = true, sleeping = true, locked = true, volume = 9))
+        val withCamera = connected(playing(cameraOn = true, sleeping = true, locked = true, volume = 9, brightness = 2).copy(night = true, nightAvailable = true, soundAvailable = true))
         render("main-camera-375x647-light", 375, 647, listOf("camera_view")) {
-            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs) }
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.On) }
+        }
+        render("main-sound-landscape-dark", 667, 375, listOf("camera_view")) {
+            BackseatTheme(true) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Off) }
+        }
+        render("main-muted-375x647-light", 375, 647, listOf("camera_view")) {
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Muted) }
+        }
+        render("main-muted-320x568-light", 320, 568, listOf("camera_view")) {
+            BackseatTheme(false) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Muted) }
+        }
+        render("main-muted-landscape-dark", 667, 375, listOf("camera_view")) {
+            BackseatTheme(true) { MainScreen(withCamera, camera, {}, {}, thumbs, sound = SoundStatus.Muted) }
+        }
+        render("main-no-sound-375x647-dark", 375, 647) {
+            BackseatTheme(true) { MainScreen(RemoteUiState(ConnectionStatus.NotConnected), null, {}, {}, sound = SoundStatus.Lost) }
+        }
+        render("main-sound-camera-off-375x647-light", 375, 647, listOf("top_thumb")) {
+            BackseatTheme(false) { MainScreen(connected(playing().copy(soundAvailable = true)), null, {}, {}, thumbs, sound = SoundStatus.Off) }
         }
         render("main-not-connected-light", 393, 759) {
             BackseatTheme(false) { MainScreen(RemoteUiState(ConnectionStatus.Searching), null, {}, {}) }
@@ -91,17 +125,51 @@ class RenderScreens {
         }
         val overBluetooth = locked.copy(transport = Transport.Bluetooth)
         val pair = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.PairThisPhone)
-        val pairing = RemoteUiState(ConnectionStatus.Searching, pairing = PairingHint.Pairing)
+        val enter = RemoteUiState(ConnectionStatus.NotConnected, pairing = PairingHint.EnterCode)
+        val noMatch = enter.copy(codeNote = CodeNote.NoMatch)
+        fun SkikoComposeUiTest.tap(digits: String) { for (d in digits) onNodeWithTag("key_$d").performClick() }
         for (dark in listOf(false, true)) {
             val theme = if (dark) "dark" else "light"
             render("main-bluetooth-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
             render("main-pair-this-phone-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(pair, null, {}, {}) } }
-            render("main-pairing-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(pairing, null, {}, {}) } }
+            render("main-enter-code-$theme", 393, 759) { BackseatTheme(dark) { MainScreen(enter, null, {}, {}) } }
+            render("main-enter-code-3-digits-$theme", 393, 759, act = { tap("481") }) { BackseatTheme(dark) { MainScreen(enter, null, {}, {}) } }
+            // The sixth digit sent: the view model then says Pairing, and the places stay filled.
+            var tried by mutableStateOf(enter)
+            render("main-pairing-$theme", 393, 759, act = { tap("481926"); tried = enter.copy(pairing = PairingHint.Pairing) }) {
+                BackseatTheme(dark) { MainScreen(tried, null, {}, {}) }
+            }
+            // The code did not match: empty again, with the note.
+            var after by mutableStateOf(enter)
+            render("main-no-match-$theme", 393, 759, act = { tap("481926"); after = enter.copy(pairing = PairingHint.Pairing); waitForIdle(); after = noMatch }) {
+                BackseatTheme(dark) { MainScreen(after, null, {}, {}) }
+            }
         }
         render("main-bluetooth-light-375x647", 375, 647) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
         render("main-bluetooth-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(overBluetooth, null, {}, {}, thumbs) } }
         render("main-pair-this-phone-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
         render("main-pair-this-phone-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(pair, null, {}, {}) } }
+        render("main-enter-code-light-320x568", 320, 568) { BackseatTheme(false) { MainScreen(noMatch, null, {}, {}) } }
+        render("main-enter-code-dark-320x568", 320, 568) { BackseatTheme(true) { MainScreen(enter.copy(codeNote = CodeNote.NotFinished), null, {}, {}) } }
+        render("main-enter-code-landscape-light-667x375", 667, 375) { BackseatTheme(false) { MainScreen(noMatch, null, {}, {}) } }
+        // The player's battery: low (the warning), and charging at the same level (no warning).
+        for (dark in listOf(false, true)) {
+            val theme = if (dark) "dark" else "light"
+            for ((name, charging) in listOf("low" to false, "charging" to true)) {
+                val state = locked.copy(player = locked.player!!.copy(batteryPercent = 20, charging = charging))
+                render("main-battery-$name-portrait-$theme", 393, 759, listOf("top_thumb")) {
+                    BackseatTheme(dark) { MainScreen(state, null, {}, {}, thumbs) }
+                }
+                render("main-battery-$name-landscape-$theme-667x375", 667, 375, listOf("top_thumb")) {
+                    BackseatTheme(dark) { MainScreen(state, null, {}, {}, thumbs) }
+                }
+            }
+        }
+        val full = overBluetooth.copy(player = overBluetooth.player!!.copy(batteryPercent = 100, charging = true))
+        render("main-battery-100-bluetooth-light-320x700", 320, 700) { BackseatTheme(false) { MainScreen(full, null, {}, {}, thumbs) } }
+        render("main-battery-100-landscape-dark-734x372", 734, 372, listOf("top_thumb")) {
+            BackseatTheme(true) { MainScreen(full.copy(transport = Transport.WiFi), null, {}, {}, thumbs) }
+        }
         render("videos-bluetooth-light", 393, 759) {
             BackseatTheme(false) { VideosScreen(videosState().copy(transport = Transport.Bluetooth), { null }, {}, {}) }
         }

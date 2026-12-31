@@ -1,9 +1,10 @@
 package app.backseat.child.core
 
-import app.backseat.child.ble.BluetoothRemote
 import app.backseat.child.camera.CameraFeed
+import app.backseat.child.sound.SoundFeed
 import app.backseat.child.library.VideoFile
 import app.backseat.child.library.VideoSource
+import app.backseat.child.pairing.PairedRemote
 import app.backseat.protocol.BRIGHTNESS_MAX
 import java.io.IOException
 import kotlinx.coroutines.channels.BufferOverflow
@@ -102,6 +103,16 @@ class FakeDevice(volume: Int = 5, override val volumeMax: Int = 15) : DeviceCont
     }
 }
 
+/** A battery whose every status comes from [emit]. */
+class FakeBattery : Battery {
+    private val _status = MutableSharedFlow<BatteryStatus>(extraBufferCapacity = 64)
+    override val status: Flow<BatteryStatus> = _status
+
+    fun emit(percent: Int?, charging: Boolean = false) {
+        check(_status.tryEmit(BatteryStatus(percent, charging)))
+    }
+}
+
 class FakeStore : StateStore {
     private val positions = mutableMapOf<String, Long>()
 
@@ -136,10 +147,12 @@ class FakeStore : StateStore {
             pinWrites++
         }
     override var useBackCamera: Boolean = false
+    override var night: Boolean = false
     override var sideInsetDp: Int = 96
     override var brightness: Int = BRIGHTNESS_MAX
     override var setupCompletedOnce: Boolean = false
-    override var bluetoothRemotes: List<BluetoothRemote> = emptyList()
+    override var remotes: List<PairedRemote> = emptyList()
+    override val playerId: String = "a1b2c3d4e5f60718"
 }
 
 /** A camera that records what it was asked; [emitFrame] and [fail] act as the real feed would. */
@@ -163,13 +176,28 @@ class FakeCamera : CameraFeed {
     /** When set, the next [start] throws, as the real feed does without the camera permission. */
     @Volatile var failNextStart = false
 
-    /** Collectors of [frames] right now: the `/camera` sockets that are listening. */
+    /** Collectors of [frames] right now: the `/v3/camera` sockets that are listening. */
     val frameCollectors: Int get() = _frames.subscriptionCount.value
 
     /** When set, the next [start] throws it: a failure the feed did not expect (a bug, a CameraX surprise). */
     @Volatile var nextStartError: Exception? = null
 
-    override fun start(useBackCamera: Boolean) {
+    /** The night setting now; null while stopped. */
+    @Volatile var night: Boolean? = null
+        private set
+
+    /** Whether each camera can do night: the front one, the back one. */
+    var frontNight = true
+    var backNight = true
+
+    override fun nightAvailable(useBackCamera: Boolean): Boolean = if (useBackCamera) backNight else frontNight
+
+    override fun setNight(on: Boolean) {
+        check(running) { "setNight while stopped" }
+        night = on
+    }
+
+    override fun start(useBackCamera: Boolean, night: Boolean) {
         nextStartError?.let {
             nextStartError = null
             throw it
@@ -181,6 +209,7 @@ class FakeCamera : CameraFeed {
         starts++
         running = true
         backCamera = useBackCamera
+        this.night = night
     }
 
     override fun stop() {
@@ -196,6 +225,17 @@ class FakeCamera : CameraFeed {
     fun fail() {
         running = false
         check(_failures.tryEmit(Unit))
+    }
+}
+
+/** A microphone that hears what [emit] says; [listeners] is how many sockets listen right now. */
+class FakeSound : SoundFeed {
+    private val _chunks = MutableSharedFlow<ByteArray>(extraBufferCapacity = 25, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val chunks: Flow<ByteArray> = _chunks
+    val listeners: Int get() = _chunks.subscriptionCount.value
+
+    fun emit(chunk: ByteArray) {
+        check(_chunks.tryEmit(chunk))
     }
 }
 

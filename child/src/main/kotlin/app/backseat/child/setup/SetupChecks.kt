@@ -14,7 +14,7 @@ import androidx.core.content.edit
 import app.backseat.child.core.StateStore
 
 /** The setup rows, in the order shown. A new row is a new entry here, in [SetupStatus] and in the setup screen. */
-enum class SetupItem { Pin, Videos, Camera, Overlay, Home, Battery, Bluetooth }
+enum class SetupItem { Pin, Videos, Camera, Microphone, Overlay, Home, Battery, Bluetooth }
 
 /**
  * What setup has done so far. Until setup has been [complete] once, the app shows the setup screen
@@ -24,6 +24,7 @@ data class SetupStatus(
     val pinSet: Boolean,
     val videoPermission: Boolean,
     val cameraPermission: Boolean,
+    val microphonePermission: Boolean,
     val overlayPermission: Boolean,
     val isHomeApp: Boolean,
     val batteryUnrestricted: Boolean,
@@ -34,6 +35,7 @@ data class SetupStatus(
         SetupItem.Pin -> pinSet
         SetupItem.Videos -> videoPermission
         SetupItem.Camera -> cameraPermission
+        SetupItem.Microphone -> microphonePermission
         SetupItem.Overlay -> overlayPermission
         SetupItem.Home -> isHomeApp
         SetupItem.Battery -> batteryUnrestricted
@@ -49,8 +51,8 @@ data class SetupStatus(
     /**
      * Whether the setup screen must cover the library. Before setup has been completed once, until
      * every row is done. After that only without a PIN (the phone could not be unlocked) or without
-     * the video permission (there would be no videos): a camera, overlay, home, battery or Bluetooth item lost
-     * later must not take the videos away from the child, and setup is not behind the PIN.
+     * the video permission (there would be no videos): a camera, microphone, overlay, home, battery or Bluetooth
+     * item lost later must not take the videos away from the child, and setup is not behind the PIN.
      */
     fun needsSetup(completedOnce: Boolean): Boolean =
         if (completedOnce) !pinSet || !videoPermission else !complete
@@ -72,6 +74,7 @@ class SetupChecks(private val context: Context, private val store: StateStore) {
         pinSet = store.pin != null,
         videoPermission = granted(VIDEO_PERMISSION),
         cameraPermission = granted(CAMERA_PERMISSION),
+        microphonePermission = granted(MICROPHONE_PERMISSION),
         overlayPermission = Settings.canDrawOverlays(context),
         isHomeApp = isHomeApp(),
         batteryUnrestricted = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
@@ -140,6 +143,7 @@ class SetupChecks(private val context: Context, private val store: StateStore) {
                 Manifest.permission.READ_EXTERNAL_STORAGE
             }
         const val CAMERA_PERMISSION: String = Manifest.permission.CAMERA
+        const val MICROPHONE_PERMISSION: String = Manifest.permission.RECORD_AUDIO
 
         /**
          * Asked for together (one "Nearby devices" dialog). Whether the system still shows the request

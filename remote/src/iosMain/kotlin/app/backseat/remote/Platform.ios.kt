@@ -7,18 +7,20 @@ import platform.UIKit.UIImpactFeedbackStyle
 import platform.Foundation.NSLog
 
 private const val LAST_HOST_KEY = "lastHost"
-private const val PAIRED_PLAYER_KEY = "pairedPlayer"
+
+/** Where Bluetooth version 1 kept the system-paired player; pairing by code replaced it. */
+private const val OLD_PAIRED_PLAYER_KEY = "pairedPlayer"
 
 internal class UserDefaultsHostStore : HostStore {
     private val defaults = NSUserDefaults.standardUserDefaults
 
+    init {
+        if (defaults.objectForKey(OLD_PAIRED_PLAYER_KEY) != null) defaults.removeObjectForKey(OLD_PAIRED_PLAYER_KEY)
+    }
+
     override var lastHost: String?
         get() = defaults.stringForKey(LAST_HOST_KEY)
         set(value) = put(LAST_HOST_KEY, value)
-
-    override var pairedPlayer: String?
-        get() = defaults.stringForKey(PAIRED_PLAYER_KEY)
-        set(value) = put(PAIRED_PLAYER_KEY, value)
 
     private fun put(key: String, value: String?) {
         if (value == null) defaults.removeObjectForKey(key)

@@ -11,6 +11,7 @@ class SetupStatusTest {
         pinSet = true,
         videoPermission = true,
         cameraPermission = true,
+        microphonePermission = true,
         overlayPermission = true,
         isHomeApp = true,
         batteryUnrestricted = true,
@@ -27,6 +28,7 @@ class SetupStatusTest {
             all.copy(pinSet = false),
             all.copy(videoPermission = false),
             all.copy(cameraPermission = false),
+            all.copy(microphonePermission = false),
             all.copy(overlayPermission = false),
             all.copy(isHomeApp = false),
             all.copy(batteryUnrestricted = false),
@@ -40,7 +42,7 @@ class SetupStatusTest {
     }
 
     @Test fun noneDoneIsIncomplete() {
-        val none = SetupStatus(false, false, false, false, false, false, false)
+        val none = SetupStatus(false, false, false, false, false, false, false, false)
         assertFalse(none.complete)
         assertTrue(SetupItem.entries.none(none::isDone))
     }
@@ -60,6 +62,7 @@ class SetupStatusTest {
                 pinSet = item != SetupItem.Pin,
                 videoPermission = item != SetupItem.Videos,
                 cameraPermission = item != SetupItem.Camera,
+                microphonePermission = item != SetupItem.Microphone,
                 overlayPermission = item != SetupItem.Overlay,
                 isHomeApp = item != SetupItem.Home,
                 batteryUnrestricted = item != SetupItem.Battery,
@@ -74,6 +77,7 @@ class SetupStatusTest {
         assertTrue(all.copy(videoPermission = false).needsSetup(completedOnce = true))
         val lostTheRest = all.copy(
             cameraPermission = false,
+            microphonePermission = false,
             overlayPermission = false,
             isHomeApp = false,
             batteryUnrestricted = false,
@@ -98,8 +102,8 @@ class SetupStatusTest {
     @Test fun rowsAreInSetupOrder() {
         assertEquals(
             listOf(
-                SetupItem.Pin, SetupItem.Videos, SetupItem.Camera, SetupItem.Overlay, SetupItem.Home, SetupItem.Battery,
-                SetupItem.Bluetooth,
+                SetupItem.Pin, SetupItem.Videos, SetupItem.Camera, SetupItem.Microphone, SetupItem.Overlay, SetupItem.Home,
+                SetupItem.Battery, SetupItem.Bluetooth,
             ),
             SetupItem.entries,
         )

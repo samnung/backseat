@@ -194,6 +194,6 @@ class BleFramingTest {
 
     @Test fun limitsAreAsAgreed() {
         assertEquals(128 * 1024, BLE_MAX_MESSAGE_BYTES)
-        assertEquals(1, BLE_LINK_VERSION)
+        assertEquals(2, BLE_LINK_VERSION)
     }
 }

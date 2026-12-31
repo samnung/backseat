@@ -19,8 +19,10 @@ import org.jetbrains.compose.resources.decodeToImageBitmap
 
 /**
  * Thumbnails fetched through [fetch], decoded with Skia and kept (at most [capacity], least
- * recently used out first). One fetch per id at a time, and at most [maxConcurrentFetches] in all; the fetch survives its first caller going
- * away. A missing or undecodable thumbnail is `null` and is not cached, so a later request tries again.
+ * recently used out first). One fetch per id at a time, and at most [maxConcurrentFetches] in all; the
+ * fetch survives its first caller going away while another waits for it, and is cancelled once nobody
+ * does, so rows scrolled past leave the queue instead of being fetched one after another. A missing or
+ * undecodable thumbnail is `null` and is not cached, so a later request tries again.
  * Make a new instance when the connected host changes.
  */
 class Thumbs(
@@ -33,34 +35,43 @@ class Thumbs(
     private val scope = CoroutineScope(SupervisorJob() + serial)
     private val cache = LinkedHashMap<String, ImageBitmap>()
     private val fetchSlots = Semaphore(maxConcurrentFetches)
-    private val inFlight = HashMap<String, Deferred<ImageBitmap?>>()
+    private val inFlight = HashMap<String, Load>()
+
+    private class Load(val image: Deferred<ImageBitmap?>) {
+        var waiting = 0
+    }
 
     suspend fun get(id: String): ImageBitmap? = withContext(serial) {
         cache.remove(id)?.let { hit ->
             cache[id] = hit
             return@withContext hit
         }
-        val running = inFlight.getOrPut(id) { scope.async { load(id) } }
-        running.await()
+        val load = inFlight.getOrPut(id) { Load(scope.async { load(id) }) }
+        load.waiting++
+        try {
+            load.image.await()
+        } finally {
+            load.waiting--
+            if (inFlight[id] === load && (load.image.isCompleted || load.waiting == 0)) {
+                inFlight.remove(id)
+                load.image.cancel() // nobody waits for it any more; nothing when it is done
+            }
+        }
     }
 
     private suspend fun load(id: String): ImageBitmap? {
-        try {
-            val bytes = try {
-                fetchSlots.withPermit { fetch(id) }
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                null
-            }
-            val image = bytes?.let { decode(it) }
-            if (image != null) {
-                cache[id] = image
-                while (cache.size > capacity) cache.remove(cache.keys.first())
-            }
-            return image
-        } finally {
-            inFlight.remove(id)
+        val bytes = try {
+            fetchSlots.withPermit { fetch(id) }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
         }
+        val image = bytes?.let { decode(it) }
+        if (image != null) {
+            cache[id] = image
+            while (cache.size > capacity) cache.remove(cache.keys.first())
+        }
+        return image
     }
 
     private fun decode(bytes: ByteArray): ImageBitmap? = try {
