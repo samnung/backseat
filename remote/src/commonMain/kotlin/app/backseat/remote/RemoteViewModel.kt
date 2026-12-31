@@ -12,7 +12,9 @@ import app.backseat.remote.ble.BluetoothHint
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.Found
+import app.backseat.remote.nas.NasPanel
 import app.backseat.remote.net.Link
+import app.backseat.remote.net.NasLinkException
 import app.backseat.remote.net.NotPairedException
 import app.backseat.remote.net.PairOutcome
 import app.backseat.remote.pairing.PairingOffer
@@ -271,6 +273,9 @@ class RemoteViewModel(
         /** Wi-Fi's first, so a code goes to Wi-Fi's offer when both are open. */
         fun offers(): List<PairingOffer> = listOfNotNull(wifiOffer, bleOffer)
     }
+
+    /** The shows the player fetches from a NAS; asked over Wi-Fi only. */
+    val nas = NasPanel { _wifi.value?.let { connector.nas(it.host, it.pairing) } ?: throw NasLinkException("no Wi-Fi link") }
 
     fun start() {
         if (job != null) return

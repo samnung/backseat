@@ -18,6 +18,7 @@ enum class Channel(val label: String) {
     Camera("camera"),
     Audio("audio"),
     Files("files"),
+    Nas("nas"),
     Ble("ble"),
 }
 

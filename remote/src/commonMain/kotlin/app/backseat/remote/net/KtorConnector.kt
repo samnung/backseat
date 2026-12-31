@@ -11,6 +11,7 @@ import app.backseat.protocol.SoundFormat
 import app.backseat.protocol.secure.Channel
 import app.backseat.protocol.secure.Pairing
 import app.backseat.protocol.secure.PairingWire
+import app.backseat.protocol.secure.SecureSession
 import app.backseat.protocol.secure.SEAL_TAG_BYTES
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
@@ -167,15 +168,20 @@ class KtorConnector(
     /** As [camera], with a limit of one sealed [SoundFormat.MAX_CHUNK_BYTES]. */
     override fun audio(host: String, pairing: Pairing): Flow<ByteArray> = messages(audioClient, host, Paths.AUDIO, pairing, Channel.Audio)
 
-    override suspend fun files(host: String, pairing: Pairing): FileLink {
-        val pipe = pipe(filesClient, host, Paths.FILES)
+    override suspend fun files(host: String, pairing: Pairing): FileLink = sealed(Paths.FILES, host, pairing, Channel.Files, ::SealedFileLink)
+
+    // The same limit: a NAS may hold very many shows.
+    override suspend fun nas(host: String, pairing: Pairing): NasLink = sealed(Paths.NAS, host, pairing, Channel.Nas, ::SealedNasLink)
+
+    private suspend fun <T> sealed(path: String, host: String, pairing: Pairing, channel: Channel, link: (MessagePipe, SecureSession) -> T): T {
+        val pipe = pipe(filesClient, host, path)
         val session = try {
-            pipe.handshake(pairing, Channel.Files)
+            pipe.handshake(pairing, channel)
         } catch (e: Throwable) {
             pipe.close()
             throw e
         }
-        return SealedFileLink(pipe, session)
+        return link(pipe, session)
     }
 
     private fun messages(client: HttpClient, host: String, path: String, pairing: Pairing, channel: Channel): Flow<ByteArray> = flow {

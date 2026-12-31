@@ -9,6 +9,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -42,7 +45,20 @@ class Microphone(
         .buffer(BUFFERED_CHUNKS, BufferOverflow.DROP_OLDEST)
         .shareIn(scope, SharingStarted.WhileSubscribed())
 
+    private val _listenedTo = MutableStateFlow(false)
+    /** Whether somebody listens now. */
+    val listenedTo: StateFlow<Boolean> = _listenedTo.asStateFlow()
+
     private suspend fun FlowCollector<ByteArray>.record() {
+        _listenedTo.value = true
+        try {
+            recordForever()
+        } finally {
+            _listenedTo.value = false
+        }
+    }
+
+    private suspend fun FlowCollector<ByteArray>.recordForever() {
         while (true) {
             try {
                 open().use { recording ->

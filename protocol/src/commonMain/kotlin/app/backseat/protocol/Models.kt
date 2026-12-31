@@ -55,6 +55,8 @@ data class PlayerState(
     val filesAvailable: Boolean = false,
     /** Whether it also takes videos in there. */
     val takesFiles: Boolean = false,
+    /** Whether the player can fetch shows from a NAS (`/v3/nas`). */
+    val fetchesFromNas: Boolean = false,
     /** Whether the player knows [Command.SetEpisodeLimit]. */
     val limitsEpisodes: Boolean = false,
     /** How many episodes may still play, the current one included; null without a limit. */

@@ -38,4 +38,5 @@ object Paths {
     const val CAMERA = "/v3/camera"
     const val AUDIO = "/v3/audio"
     const val FILES = "/v3/files"
+    const val NAS = "/v3/nas"
 }

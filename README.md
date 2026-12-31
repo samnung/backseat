@@ -45,6 +45,7 @@ Backseat moves that help to the dashboard. The driver's phone sits in its mount 
 - **The player's battery.** How much charge the child's phone has left and whether it is plugged in, next to the connection's status; in the warning colour at 20 % or less while it is not charging.
 - **Video picker.** The player's whole library with thumbnails, and a draggable seek bar, for when the car is stopped.
 - **The same videos on both phones.** For when the player is not at hand: the iPhone keeps the player's videos too and plays them itself, without any connection. Videos are added on either phone, on the iPhone from Photos or Files, and copied to the other. It asks before the first copy, and from then on copies by itself while both phones are on the same Wi-Fi and the remote is open. It waits while a video plays, during Sleep, and while the camera or Sound is on; on the hotspot it waits until told to. Videos that would only fill up the iPhone can be left on the player, one by one or a whole folder at once, and one removed from the iPhone is not copied there again. Copying never deletes anything. (iPhone only so far.)
+- **Whole shows from a NAS.** Sign the player in to a NAS once and tick shows; it downloads them by itself, folders and all, and later their new episodes too. The remote is needed only for ticking. The player downloads on Wi-Fi that Android does not count as metered (a phone’s hotspot usually is), while nothing plays and the camera, Sound and Sleep are off, and only when it is charging or above 50 %. It goes on where it stopped, leaves 1 GB free, and never deletes a video; one deleted on the player is not downloaded again.
 - **Several remotes at once.** Both parents can connect; everyone sees the same state.
 - **Paired once, with a code.** A remote is paired with the player by a six-digit code. After that it works over Wi-Fi and over Bluetooth, and nobody else can control the player or see the camera.
 - **Bluetooth when there is no Wi-Fi.** A paired remote connects over Bluetooth by itself, and moves to Wi-Fi as soon as the phones share one. Over Bluetooth every key and the video picker work; the camera picture, the sound and thumbnails need Wi-Fi.
@@ -128,6 +129,8 @@ Restart the phone once after setup. The phone should have no lock-screen PIN or 
 
 Copy video files into the phone's `Movies` folder, over USB or with any file manager. Subfolders become sections. Backseat plays what Android's own decoders can play, which covers MP4, MKV and WebM with common codecs. Videos can also be added on an iPhone remote, which copies them here; an iPhone itself plays MP4 and MOV, not MKV or WebM.
 
+**From a NAS.** With a paired remote on Wi-Fi, open **Videos** and **From the NAS**. Pick the NAS or type its address, then the name of the shared folder, a user and the password. Open the folder that holds a folder for each show, tap **The shows are here**, and tick shows. The NAS has to offer SMB 2.1 or 3. Best make a user that can only read that folder; for a NAS open to everybody, leave the user and the password empty. While it downloads, one bar shows how much of all the ticked shows is on the player, and a thinner one the file on its way.
+
 ### 3. Install the remote
 
 **On an iPhone:**
@@ -207,6 +210,8 @@ xcodebuild -project iosApp.xcodeproj -scheme iosApp -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+`SmbNasTest` talks to a real SMB server and is skipped without one: set `BACKSEAT_TEST_NAS` to `host:port|share|user|password|folder`, where the folder is the shared one as this computer sees it. `BACKSEAT_TEST_NAS_GUEST` and `BACKSEAT_TEST_NAS_NAMELESS` (each `host:port`) add servers that share the same folder with everybody, as guests or only without a name.
+
 A new text has to be written in all eight languages: `TranslationsTest` fails when one lacks it, or has other placeholders or plural forms. `LanguagesTest` lays out the remote's screens in every language, and in a made-up one 40 % longer than English, and fails when a text is cut off or a key covers another. The texts are in `remote/src/commonMain/composeResources`, `child/src/main/res`, `remoteApp/src/main/res` and `iosApp/iosApp/*.lproj`.
 
 The player's state logic, the server, discovery and the remote's screens are all tested without phones. Hotspot behaviour can only be checked on real devices.
@@ -245,6 +250,7 @@ The player listens on port `8765`. The paths carry the protocol version, so a re
 | `WS /v3/control` | paired remotes | Sealed requests in (commands, library, thumbnails), sealed state and replies out |
 | `WS /v3/camera` | paired remotes | Sealed camera frames, one JPEG of at most 64 KiB per message, before sealing |
 | `WS /v3/files` | paired remotes | Sealed requests in and one sealed reply to each: the list of videos, a piece of a video of at most 256 KiB, or the SHA-256 of a whole one; and the other way, a video to take in, in pieces of at most 48 KiB |
+| `WS /v3/nas` | paired remotes | Sealed requests in and one sealed reply to each: how the NAS and its shows stand, signing in, folders, ticking a show, forgetting it all. The password goes in only and is never in a reply |
 | `WS /v3/audio` | paired remotes | Sealed sound: 16-bit little-endian samples, 16 kHz, mono, at most 8 KiB per message, before sealing. The microphone runs while this is open |
 
 Over Bluetooth, the same messages run on a service with one characteristic to read, one to write and one to be notified on. The only thing a device can read without being paired is the info characteristic, which holds the same three facts as `/v3/ping` plus the Bluetooth link version.
@@ -261,6 +267,7 @@ Backseat is made for a network you trust: your own hotspot or your home Wi-Fi. P
 - **Everything between a paired remote and the player is sealed**, on Wi-Fi and on Bluetooth: encrypted and checked, with a key from the pairing that is never sent. The code is not sent either. Someone who tries to guess it gets one try per code, and a failed try makes the code worthless.
 - **Pairing is built from the phones' own system libraries.** No other cryptography is added.
 - **The keys stay on the phones.** The player keeps its remotes' keys in the app's private storage, locked with a key in the Android Keystore; the iPhone remote keeps its pairing in the Keychain, on that device only.
+- **The NAS password stays on the player.** The remote sends it sealed and forgets it. The player keeps it encrypted with a key in the Android Keystore, never sends it back and never logs it, and signs in only to the same NAS as the first time. Signing in (NTLM) does not send the password itself, but NTLM is old: a device on the network posing as your NAS during the first sign-in could try to guess the password from what it saw. The videos themselves cross the network as the NAS sends them, signed, and also encrypted if it speaks SMB 3. From a NAS used without a password they come neither signed nor encrypted: a device on the network posing as it could hand the player other videos.
 - **What anyone in reach gets.** Over Wi-Fi only a device on the player's own network is answered; over Bluetooth, any device in range. Either way it learns only that a Backseat player is there, its id, whether pairing mode is open, and the version numbers (`/v3/ping`, or the Bluetooth info). Everything else needs a pairing. Nothing is sent to the internet.
 - **Nothing is stored.** The camera picture and the sound are neither recorded nor saved. Over Bluetooth they are never sent. Android shows its own indicator on the player while the camera or the microphone is in use.
 - **Pairing and new connections can be disturbed.** A device in range that keeps starting pairing attempts can make yours fail for as long as it keeps at it; it cannot pair itself. A device on the Wi-Fi can also hold the player's 8 places for connections in their handshake, and one in Bluetooth range the 4 places for phones without a session: for as long as it does, a remote that is already paired cannot connect anew over that link. A remote whose connection is up already is not affected.
@@ -278,6 +285,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 - The sound has been heard on a real iPhone. Its return after a phone call, the beep and the notifications are untested on a real one.
 - The player keeps the phone awake while it runs, so an unplugged phone will drain between trips.
 - Copying videos between the phones has run in the iOS Simulator against emulators, not yet on real phones.
+- Downloading from a NAS has run on an emulator against Samba, not yet on a real phone or with a NAS from a shop.
 - There is no child role on iOS: the iPhone plays the videos but does not lock. For that, iOS has Guided Access (Settings, Accessibility).
 
 The design, with the reasoning behind these choices, is in [`docs/superpowers/specs/2026-12-07-backseat-design.md`](docs/superpowers/specs/2026-12-07-backseat-design.md).
