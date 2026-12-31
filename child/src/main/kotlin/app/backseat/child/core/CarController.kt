@@ -62,6 +62,8 @@ class CarController(
     private val battery: Battery = Battery.Unknown,
     /** Whether remotes can copy the videos from this player. */
     filesAvailable: Boolean = false,
+    /** Whether remotes can put videos on this player. */
+    takesFiles: Boolean = false,
 ) {
     /** The `/v3/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
     val cameraWatchers = CameraWatchers(scope, cameraIdleMs, onWatched = { inbox.trySend(Input.Watched(it)) }) {
@@ -73,6 +75,7 @@ class CarController(
             volume = device.volume,
             volumeMax = device.volumeMax,
             filesAvailable = filesAvailable,
+            takesFiles = takesFiles,
             brightness = store.brightness.coerceIn(0, BRIGHTNESS_MAX),
             locked = startsLocked(),
             night = store.night,

@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -284,7 +285,7 @@ class RemoteViewModel(
         videoSync?.let { sync ->
             run.scope.launch { sync.phone.tryRefresh() }
             run.scope.launch {
-                inFront.collectLatest { if (it) sync.run(syncGates(sync)) }
+                inFront.collectLatest { if (it) sync.run(syncGates(sync), _ui.map { ui -> ui.player?.libraryRevision }) }
             }
         }
     }

@@ -92,8 +92,13 @@ private class DefaultsSyncChoice : SyncChoice {
         get() = if (defaults.objectForKey(KEY) == null) null else defaults.boolForKey(KEY)
         set(value) = if (value == null) defaults.removeObjectForKey(KEY) else defaults.setBool(value, forKey = KEY)
 
+    override var skipped: Set<String>
+        get() = defaults.stringArrayForKey(SKIPPED_KEY).orEmpty().filterIsInstance<String>().toSet()
+        set(value) = defaults.setObject(value.toList(), forKey = SKIPPED_KEY)
+
     private companion object {
         const val KEY = "copyVideos"
+        const val SKIPPED_KEY = "skippedVideos"
     }
 }
 

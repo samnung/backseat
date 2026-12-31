@@ -91,6 +91,24 @@ class PhoneVideosTest {
         assertContentEquals(film(1), f.read("a.mp4"))
     }
 
+    @Test fun aPickedVideoIsTakenInOnceUnderASafeName() = runTest {
+        val f = fixture()
+        fun picked(bytes: ByteArray): String = "/tmp/picked.mp4".also { path ->
+            f.fs.createDirectories("/tmp".toPath())
+            f.fs.write(path.toPath()) { write(bytes) }
+        }
+        assertTrue(f.phone.take(picked(film(1)), "../Beach / day.mp4"))
+        assertEquals(setOf("-Beach - day.mp4"), f.paths())
+        assertTrue(f.phone.take(picked(film(1)), "again.mp4")) // here already, whatever it is called
+        assertTrue(f.phone.take(picked(film(2)), "-Beach - day.mp4"))
+        assertEquals(setOf("-Beach - day.mp4", "-Beach - day (2).mp4"), f.paths())
+        assertFalse(f.phone.take(picked(ByteArray(0)), "empty.mp4"))
+        assertFalse(f.phone.take(picked(film(3)), "   "))
+        assertFalse(f.phone.take("/tmp/none.mp4", "none.mp4"))
+        assertFalse(f.fs.exists("/tmp/picked.mp4".toPath()))
+        assertEquals(2, f.phone.videos.value!!.size)
+    }
+
     @Test fun deletingAndDroppingOldCopies() = runTest {
         val f = fixture()
         f.put("a.mp4", film(1))
