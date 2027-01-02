@@ -529,6 +529,16 @@ class BluetoothFinderTest {
         }
     }
 
+    @Test fun aStrangersVersionDoesNotKeepThisRemoteFromItsOwnPlayer() = runTest {
+        val r = rig()
+        stranger(r).info = BleInfo(protocol = PROTOCOL_VERSION + 1, pairing = false, player = OTHER_PLAYER_ID)
+        advanceTimeBy(5_000)
+        assertTrue(r.handle.isCompleted)
+        assertEquals(listOf(STRANGER, MINE), r.central.connects)
+        assertTrue(r.hints.isEmpty(), "${r.hints}")
+        r.assertNoHelloToAnotherPlayer()
+    }
+
     @Test fun infoThisRemoteCannotReadIsAMismatchToo() = runTest {
         val r = rig()
         r.player().infoBytes = """{"link":2,"something":"else"}""".encodeToByteArray()
