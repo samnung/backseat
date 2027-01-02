@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -127,7 +128,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                CompositionLocalProvider(LocalSideInset provides sideInsetDp.dp) {
+                CompositionLocalProvider(
+                    LocalSideInset provides sideInsetDp.dp,
+                    LocalContentColor provides Color.White, // a press shows in this colour; the default is black, on black
+                ) {
                     Box(Modifier.fillMaxSize().background(Color.Black)) {
                         service?.let { Screens(it) }
                     }
