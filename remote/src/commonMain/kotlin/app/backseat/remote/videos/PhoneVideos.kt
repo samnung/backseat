@@ -192,7 +192,7 @@ class PhoneVideos(
 
     suspend fun discard(mark: String) = withContext(work) { files.delete(partOf(mark), mustExist = false) }
 
-    /** Drops every copy begun of a video that is not in [marks]: nobody has the rest of it any more. */
+    /** Drops every copy begun of a video that is not in [marks]: gone from the player, or not wanted here. */
     suspend fun discardOthers(marks: Set<String>) = withContext(work) {
         files.listOrNull(parts).orEmpty().filter { it.name.removeSuffix(PART) !in marks }.forEach { files.delete(it, mustExist = false) }
     }

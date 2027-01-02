@@ -69,6 +69,6 @@ sealed interface BleEvent {
     /** [device]'s fragment size changed (an MTU exchange); [BlePort.fragmentSize] already tells the new one. */
     data class FragmentSizeChanged(val device: String, val size: Int) : BleEvent
 
-    /** The server is gone (Bluetooth off, or the permission taken away): every connection with it. */
+    /** The server is gone (Bluetooth off, or the system refused the service), and every connection with it. */
     data object Stopped : BleEvent
 }

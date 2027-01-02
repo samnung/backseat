@@ -76,7 +76,10 @@ sealed interface SyncStatus {
     /** The next video would leave this phone, or the player, without room to work; [missing] bytes more are needed. */
     data class NoRoom(val missing: Long, val onPlayer: Boolean = false) : SyncStatus
 
-    /** Something went wrong; it is tried again soon. */
+    /**
+     * Something went wrong. A lost connection is tried again soon; videos that came out wrong twice or that
+     * the player refused are left alone until the gate opens anew.
+     */
     data object Trouble : SyncStatus
 }
 
@@ -275,7 +278,8 @@ class VideoSync(
             }
             val all = tasks.sumOf { it.bytes }
             var before = 0L
-            /** Set once a phone is full. The tasks go by size: nothing after that one fits there either, but the other phone may have room. */
+            // Set once a phone is full. The tasks go by size, so nothing more is sent to a full player; here,
+            // one partly copied before may still fit.
             var fullHere: SyncStatus.NoRoom? = null
             var fullThere: SyncStatus.NoRoom? = null
             tasks.forEachIndexed { index, task ->

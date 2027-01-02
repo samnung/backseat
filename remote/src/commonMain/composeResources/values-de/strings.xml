@@ -119,7 +119,7 @@
     <string name="notice_volume_off_detail">Sie hören weder das Auto noch den Alarm. Stellen Sie lauter.</string>
     <string name="notice_nothing_heard">Kein Ton aus dem Auto</string>
     <string name="notice_nothing_heard_detail">Backseat Remote versucht es weiter. Öffnen Sie die App für mehr.</string>
-    <string name="notice_stopped">Das Auto wird nicht mehr abgehört</string>
+    <string name="notice_stopped">Kein Ton mehr aus dem Auto</string>
     <string name="notice_stopped_detail">Öffnen Sie Backseat Remote und schalten Sie Ton wieder ein.</string>
     <plurals name="limit_after">
         <item quantity="one">Endet nach %1$d Folge</item>

@@ -129,7 +129,9 @@ class CameraWatchersTest {
     }
 
     @Test fun noIdleWhenCameraOff() = runTest {
-        watchers()
+        val watchers = watchers()
+        watchers.joined()
+        watchers.left()
         advance(60_000)
         assertEquals(0, fired)
     }

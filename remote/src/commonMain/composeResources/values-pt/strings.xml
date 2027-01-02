@@ -53,7 +53,7 @@
     <string name="phone_muted">Sem volume</string>
     <string name="no_sound">Sem som</string>
     <string name="limit">Limite</string>
-    <string name="limit_left">Faltam %1$d</string>
+    <string name="limit_left">Ainda %1$d</string>
     <string name="limit_none">Sem limite de episódios</string>
     <string name="limit_this">Para depois deste episódio</string>
     <string name="delete">Apagar</string>

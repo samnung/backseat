@@ -15,7 +15,7 @@
     <string name="code_not_finished">La vinculación no terminó.</string>
     <string name="code_again">Introduce el código que muestra ahora el reproductor.</string>
     <string name="nothing_playing">Nada en curso</string>
-    <string name="episodes_over">Episodios vistos</string>
+    <string name="episodes_over">Fin de los episodios</string>
     <string name="battery">Batería del reproductor: %1$d por ciento</string>
     <string name="battery_charging">Batería del reproductor: %1$d por ciento, cargando</string>
     <string name="back_10">Retroceder 10 segundos</string>
@@ -53,7 +53,7 @@
     <string name="phone_muted">Sin volumen</string>
     <string name="no_sound">Sin sonido</string>
     <string name="limit">Límite</string>
-    <string name="limit_left">Quedan %1$d</string>
+    <string name="limit_left">Aún %1$d</string>
     <string name="limit_none">Sin límite de episodios</string>
     <string name="limit_this">Termina tras este episodio</string>
     <string name="delete">Borrar</string>
