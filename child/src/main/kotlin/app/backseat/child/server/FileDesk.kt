@@ -31,6 +31,7 @@ internal class FileDesk(
     private val inbox: VideoInbox?,
     private val inboxTurn: InboxTurn,
     private val turnTimeout: Duration = 5.seconds,
+    private val log: (String) -> Unit = {},
 ) : Closeable {
     private var outId: String? = null
     private var out: OpenVideo? = null
@@ -50,6 +51,7 @@ internal class FileDesk(
             is FileRequest.End -> end(request.sha256)
         } ?: FileReply.Gone
     } catch (e: IOException) {
+        log("files: ${request::class.java.simpleName} ended on ${e::class.java.name}")
         closeOut() // a file that went away is looked for afresh
         closeComing()
         FileReply.Gone

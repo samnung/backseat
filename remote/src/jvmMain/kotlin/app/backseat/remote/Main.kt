@@ -37,7 +37,7 @@ fun main() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val vm = RemoteViewModel(
         connector, Discovery(connector, listOf(host), NoServiceBrowser), MemoryHostStore(),
-        PairingStore(FileSecretStore(pairingFile)), name = "Computer", scope,
+        PairingStore(FileSecretStore(pairingFile)), name = "Computer", scope, log = ::println,
     )
     application {
         val state = rememberWindowState(size = DpSize(390.dp, 844.dp))

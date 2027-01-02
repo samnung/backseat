@@ -46,8 +46,9 @@ class NasFetcherTest {
     private val turn = InboxTurn()
     private val gate = MutableStateFlow<NasWait?>(null)
     private val again = MutableSharedFlow<Unit>()
+    private val logged = mutableListOf<String>()
 
-    private fun TestScope.fetcher() = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler))
+    private fun TestScope.fetcher() = NasFetcher(nas, store, movies, movies, turn, gate, again, StandardTestDispatcher(testScheduler), log = { logged += it })
         .also { backgroundScope.launch { it.run() }; runCurrent() }
 
     private fun TestScope.pass(seconds: Int = 15) { advanceTimeBy(seconds.seconds); runCurrent() }
@@ -234,6 +235,12 @@ class NasFetcherTest {
         assertEquals(2, movies.videos.size)
         assertEquals(5L * MB + 5, movies.added)
         assertNull(fetcher.status.value.problem)
+    }
+
+    @Test fun theLogSaysWhatTheLibraryFailedOn() = runTest {
+        nas.onList = { throw NasException(NasProblem.Trouble, "Trouble null EOFException") }
+        fetcher()
+        assertEquals(listOf("nas: Trouble null EOFException"), logged)
     }
 
     @Test fun aRefusedSignInIsNotRepeatedByItself() = runTest {

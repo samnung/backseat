@@ -45,6 +45,7 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /** `/v3/files` on a real port, asked by the remote's own connector. */
@@ -120,9 +121,10 @@ class RemoteServerFilesTest {
     private val controller = CarController(FakeEngine(), FakeDevice(volume = 5, volumeMax = 15), store, FakeSource(), camera, scope)
     private val pairing: Pairing = registry.pairByHand()
     private val port = freePort()
+    private val logged = CopyOnWriteArrayList<String>()
     private val server = RemoteServer(
         controller, camera, controller.cameraWatchers, thumb = { null }, registry,
-        PairingDesk(registry, scope, clock = { System.nanoTime() / 1_000_000 }), files = files, inbox = inbox,
+        PairingDesk(registry, scope, clock = { System.nanoTime() / 1_000_000 }), log = { logged += it }, files = files, inbox = inbox,
     ).also { it.start(port) }
     private val connector = KtorConnector(CIO.create(), port)
 
@@ -267,6 +269,7 @@ class RemoteServerFilesTest {
         val link = link()
         assertThrows(FileLinkException::class.java) { runBlocking { link.give() } }
         link.close()
+        assertEquals(listOf("files: Put ended on java.io.IOException"), logged)
         inbox.failsFrom = Long.MAX_VALUE
         val again = link()
         assertEquals(Sent.Kept, again.give())

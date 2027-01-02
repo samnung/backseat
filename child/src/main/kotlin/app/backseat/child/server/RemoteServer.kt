@@ -143,7 +143,7 @@ class RemoteServer(
 
     /** Sockets of paired remotes, of every kind. */
     val sessions: StateFlow<Int> = _sessions.asStateFlow()
-    private val door = SessionDoor(registry, handshakeTimeout, maxHandshakes)
+    private val door = SessionDoor(registry, handshakeTimeout, maxHandshakes, log)
 
     /** Refused peer addresses already logged; bounded, so a flood cannot grow it. */
     private val refusedLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -340,7 +340,7 @@ class RemoteServer(
     private fun Route.files() {
         webSocket(Paths.FILES) {
             val link = door.open(this, SessionChannel.Files) ?: return@webSocket end()
-            FileDesk(files, inbox, inboxTurn).use { desk ->
+            FileDesk(files, inbox, inboxTurn, log = log).use { desk ->
                 runSession(link, onStart = {}, {
                     for (frame in incoming) {
                         val request = FileCodec.decodeRequest(link.open(frame) ?: break) ?: break
@@ -424,9 +424,6 @@ class RemoteServer(
         ended.await()
         coroutineContext.cancelChildren()
     }
-
-    private fun Exception.isConnectionEnd(): Boolean =
-        this is IOException || this is ClosedReceiveChannelException || this is ClosedSendChannelException
 
     /**
      * The socket's one read loop. A command goes to the controller; library and thumbnail requests wait
@@ -547,3 +544,7 @@ class RemoteServer(
         val OVER_POLL = 100.milliseconds
     }
 }
+
+/** What a socket throws when the other side went away. */
+internal fun Exception.isConnectionEnd(): Boolean =
+    this is IOException || this is ClosedReceiveChannelException || this is ClosedSendChannelException

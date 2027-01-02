@@ -30,7 +30,8 @@ class RemoteViewModelTest {
         }
         val store = FakeHostStore(lastHost)
         val pairings = pairingStore(pairingWith(PLAYER_ID))
-        val vm = RemoteViewModel(connector, Discovery(connector), store, pairings, "Test", scope.backgroundScope)
+        val logged = mutableListOf<String>()
+        val vm = RemoteViewModel(connector, Discovery(connector), store, pairings, "Test", scope.backgroundScope, log = { logged += it })
         val ui get() = vm.ui.value
         val link get() = connector.links.last()
 
@@ -61,6 +62,15 @@ class RemoteViewModelTest {
         assertEquals(7, h.ui.player?.volume)
         assertEquals(ANDROID, h.vm.host)
         assertEquals(ANDROID, h.store.lastHost)
+    }
+
+    @Test fun whatEndsAnAttemptIsLoggedWithoutItsMessage() = runTest {
+        val h = harness()
+        h.connector.pingError = IllegalStateException("what the player sent")
+        h.connector.openError = IllegalArgumentException("what the player sent")
+        h.vm.start()
+        advanceTimeBy(1_100)
+        assertEquals(listOf("wifi: an attempt ended on IllegalStateException", "wifi: no link: IllegalArgumentException"), h.logged)
     }
 
     @Test fun sendDoesNotChangeStateByItself() = runTest {

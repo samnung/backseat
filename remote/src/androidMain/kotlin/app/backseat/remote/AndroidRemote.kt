@@ -58,6 +58,7 @@ class AndroidRemote(context: Context, hostOverride: String?) {
         scope = scope,
         bluetooth = central?.let { BluetoothFinder(it, pairings, NAME, log = { Log.i(TAG, it) }) },
         soundOutput = AndroidSoundOutput(app),
+        log = { Log.i(TAG, it) },
     )
 
     init {

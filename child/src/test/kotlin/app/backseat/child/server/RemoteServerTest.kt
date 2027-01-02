@@ -7,6 +7,7 @@ import app.backseat.child.core.FakeEngine
 import app.backseat.child.core.FakeSource
 import app.backseat.child.core.FakeStore
 import app.backseat.child.core.video
+import app.backseat.child.pairing.PairedRemote
 import app.backseat.child.pairing.PairingDesk
 import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.protocol.Codec
@@ -109,9 +110,11 @@ class RemoteServerTest {
         pingTimeout: Duration = 10.seconds,
         heartbeat: Duration = 2.seconds,
         handshakeTimeout: Duration = 5.seconds,
+        registry: RemoteRegistry = this.registry,
+        log: (String) -> Unit = {},
     ) = RemoteServer(
         controller, camera, controller.cameraWatchers, thumb, registry, desk,
-        pingPeriod = pingPeriod, pingTimeout = pingTimeout, heartbeat = heartbeat, handshakeTimeout = handshakeTimeout,
+        pingPeriod = pingPeriod, pingTimeout = pingTimeout, heartbeat = heartbeat, handshakeTimeout = handshakeTimeout, log = log,
     )
 
     private val server = server()
@@ -186,6 +189,22 @@ class RemoteServerTest {
     }
 
     // --- The handshake ------------------------------------------------------------------------
+
+    @Test fun aHandshakeThatFailsOnThePlayerLeavesALine() {
+        val broken = FakeStore().apply {
+            remotes = object : AbstractList<PairedRemote>() {
+                override val size = 1
+                override fun get(index: Int): PairedRemote = error("cannot be read")
+            }
+        }
+        val logged = CopyOnWriteArrayList<String>()
+        runOn(server(registry = RemoteRegistry(broken), log = { logged += it })) { remote ->
+            val control = remote.socket(Paths.CONTROL)
+            control.sendBinary(RemoteHandshake(pairing, Channel.Control).hello())
+            control.awaitClosed(within = 2.seconds)
+        }
+        assertEquals(listOf("server: a handshake ended on java.lang.IllegalStateException"), logged)
+    }
 
     @Test fun aSocketWithoutHelloIsSentNothingAndClosedAfterFiveSeconds() = run { remote ->
         val control = remote.socket(Paths.CONTROL)

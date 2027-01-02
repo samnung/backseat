@@ -148,6 +148,7 @@ class RemoteViewModel(
     soundOutput: SoundOutput? = null,
     /** The videos on this phone and their copying from the player; without it there are none. */
     val videoSync: VideoSync? = null,
+    private val log: (String) -> Unit = {},
 ) {
     private val _ui = MutableStateFlow(RemoteUiState())
     val ui: StateFlow<RemoteUiState> = _ui.asStateFlow()
@@ -544,7 +545,10 @@ class RemoteViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                false // whatever went wrong, it is one more failed attempt, never the end of retrying
+                // Whatever went wrong, it is one more failed attempt, never the end of retrying. Its kind
+                // only: a message could carry what the player sent.
+                log("wifi: an attempt ended on ${e::class.simpleName}")
+                false
             } finally {
                 clearPaired(run, Transport.WiFi)
                 endOffer(run)
@@ -624,6 +628,7 @@ class RemoteViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            log("wifi: no link: ${e::class.simpleName}")
             return Opened.Failed
         }
         return link?.let { Opened.Up(it) } ?: Opened.Failed
@@ -708,7 +713,7 @@ class RemoteViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Never the end of Bluetooth: tried again below.
+                log("ble: the link ended on ${e::class.simpleName}") // never the end of Bluetooth: tried again below
             } finally {
                 clearPaired(run, Transport.Bluetooth) // a link that ended before its first state, say
             }
