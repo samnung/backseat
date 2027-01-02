@@ -108,7 +108,7 @@ class PhoneVideos(
                 .also { seen[key] = Seen(bytes, meta.lastModifiedAtMillis, it) }
         }
         seen.keys.retainAll(videos.mapTo(HashSet()) { it.path })
-        _videos.value = videos.sortedWith(compareBy<PhoneVideo> { it.folder }.thenBy(NaturalOrder) { it.title })
+        _videos.value = videos.sortedWith(compareBy<PhoneVideo, String>(NaturalOrder) { it.folder }.thenBy(NaturalOrder) { it.title })
     }
 
     private fun FileHandle.bytesAt(from: Long, max: Int = MARK_END_BYTES): ByteArray {
@@ -260,6 +260,7 @@ private object NaturalOrder : Comparator<String> {
             }
             if (byPart != 0) return byPart
         }
-        return (a.length - i) - (b.length - j)
+        val byLength = (a.length - i) - (b.length - j)
+        return if (byLength != 0) byLength else a.compareTo(b) // so two folders never mix
     }
 }
