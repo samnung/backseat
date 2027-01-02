@@ -288,7 +288,8 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
     // "insufficient authentication / encryption" codes it never makes a central start system pairing,
     // and unlike GATT_FAILURE (0x101) it is not cut to another code on its way into one byte.
     override fun answer(device: String, requestId: Int, ok: Boolean) {
-        respond(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
+        val target = devices[device] ?: return
+        respond(target, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_WRITE_NOT_PERMITTED)
     }
 
     override fun fragmentSize(device: String): Int =
@@ -307,11 +308,6 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
 
     private fun emit(event: BleEvent) {
         synchronized(lock) { onEvent }?.invoke(event)
-    }
-
-    private fun respond(device: String, requestId: Int, status: Int, offset: Int = 0, value: ByteArray? = null) {
-        val target = devices[device] ?: return
-        respond(target, requestId, status, offset, value)
     }
 
     private fun respond(device: BluetoothDevice, requestId: Int, status: Int, offset: Int = 0, value: ByteArray? = null) {
@@ -359,7 +355,6 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
             mtus[device.address] = mtu
-            emit(BleEvent.FragmentSizeChanged(device.address, fragmentSize(device.address)))
         }
 
         override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic) {

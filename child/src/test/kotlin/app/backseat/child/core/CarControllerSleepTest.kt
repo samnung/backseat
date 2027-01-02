@@ -1,6 +1,5 @@
 package app.backseat.child.core
 
-import app.backseat.protocol.BRIGHTNESS_MAX
 import app.backseat.protocol.Command
 import app.backseat.protocol.PlayerState
 import kotlinx.coroutines.ExperimentalCoroutinesApi

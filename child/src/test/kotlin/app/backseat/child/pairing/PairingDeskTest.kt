@@ -5,7 +5,6 @@ import app.backseat.protocol.secure.PairingFailure
 import app.backseat.protocol.secure.PairingWire
 import app.backseat.protocol.secure.RemotePairing
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -84,14 +83,10 @@ class PairingDeskTest {
 
     @Test fun theRightCodeAddsTheRemoteAndCloses() = runTest {
         val desk = desk()
-        val added = mutableListOf<PairedRemote>()
-        backgroundScope.launch { desk.added.collect { added += it } }
-        runCurrent()
         desk.open()
         val exchange = checkNotNull(desk.begin())
 
         val step = pair(exchange, desk.open.code)
-        runCurrent()
 
         val pairing = (step as RemotePairing.Step.Paired).pairing
         val remote = registry.remotes.value.single()
@@ -99,7 +94,6 @@ class PairingDeskTest {
         assertEquals(NAME, remote.name)
         assertArrayEquals(pairing.key, remote.key)
         assertEquals(registry.playerId, pairing.playerId)
-        assertEquals(listOf(remote.id), added.map { it.id })
         assertEquals(PairingMode.Closed, desk.mode.value)
         assertTrue(exchange.over)
         assertNull(desk.begin())

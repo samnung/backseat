@@ -49,7 +49,6 @@ import app.backseat.child.nas.NasFinder
 import app.backseat.child.nas.SmbNas
 import app.backseat.child.nas.nasGate
 import app.backseat.child.pairing.PairingDesk
-import app.backseat.child.pairing.PairingMode
 import app.backseat.child.pairing.RemoteRegistry
 import app.backseat.child.power.StayAwake
 import app.backseat.child.power.busy
@@ -62,7 +61,6 @@ import app.backseat.child.store.PrefsNasStore
 import app.backseat.child.store.PrefsStateStore
 import app.backseat.child.ui.Thumbnails
 import javax.net.SocketFactory
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -219,9 +217,6 @@ class PlayerService : Service() {
             onError = { Log.e(TAG, "player call failed", it) },
             // Collected in this service's scope: the receiver goes when the scope is cancelled in onDestroy.
             battery = AndroidBattery(this),
-            filesAvailable = true,
-            takesFiles = true,
-            fetchesFromNas = true,
         )
         thumbnails = Thumbnails(this, controller)
         val locked = controller.state.map { it.locked }.stateIn(scope, SharingStarted.Eagerly, controller.state.value.locked)
@@ -324,8 +319,6 @@ class PlayerService : Service() {
                     remote.start()
                     Log.i(TAG, "remote server listening")
                     return@launch
-                } catch (e: CancellationException) {
-                    throw e
                 } catch (e: Throwable) {
                     Log.e(TAG, "remote server cannot start, retrying", e)
                 }

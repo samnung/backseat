@@ -23,14 +23,6 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private val storedRemotes = StoredRemotes(vault) { Log.w(TAG, it) }
 
-    init {
-        // Earlier versions kept the videos the player failed on here, for good. They are kept for the
-        // process only now; a set left from before is dropped, so those videos can be played again.
-        if (prefs.contains(LEGACY_UNPLAYABLE)) write { remove(LEGACY_UNPLAYABLE) }
-        // The Bluetooth allow-list of earlier versions: remotes now pair with a code, on both links.
-        if (prefs.contains(LEGACY_BLUETOOTH_REMOTES)) write { remove(LEGACY_BLUETOOTH_REMOTES) }
-    }
-
     override fun position(id: String): Long = prefs.getLong(POSITION + id, 0L)
 
     override fun setPosition(id: String, ms: Long) = write { putLong(POSITION + id, ms) }
@@ -111,11 +103,9 @@ class PrefsStateStore(context: Context, vault: KeyVault = KeystoreVault()) : Sta
         const val PIN = "pin"
         const val BACK_CAMERA = "use_back_camera"
         const val NIGHT = "night"
-        const val LEGACY_UNPLAYABLE = "unplayable"
         const val BRIGHTNESS = "brightness"
         const val SETUP_DONE_ONCE = "setup_completed_once"
         const val SIDE_INSET = "side_inset_dp"
-        const val LEGACY_BLUETOOTH_REMOTES = "bluetooth_remotes"
         const val SAVE_BATTERY = "save_battery"
         const val REMOTES = "remotes"
         const val PLAYER_ID = "player_id"

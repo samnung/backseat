@@ -10,11 +10,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -64,11 +61,6 @@ class PairingDesk(
 
     private val _mode = MutableStateFlow<PairingMode>(PairingMode.Closed)
     val mode: StateFlow<PairingMode> = _mode.asStateFlow()
-
-    private val _added = MutableSharedFlow<PairedRemote>(extraBufferCapacity = 8)
-
-    /** Each remote as it pairs. */
-    val added: SharedFlow<PairedRemote> = _added.asSharedFlow()
 
     // Guarded by lock. A code's number changes with every new code and on closing: an exchange holds
     // the number it began under, and is over once it differs.
@@ -163,8 +155,8 @@ class PairingDesk(
                     is PlayerPairing.Step.Send -> step.messages
                     is PlayerPairing.Step.Paired -> {
                         finish()
-                        // The registry and the store never call back into the desk, and tryEmit does not wait.
-                        _added.tryEmit(registry.add(step.remoteId, step.name, step.key))
+                        // The registry and the store never call back into the desk.
+                        registry.add(step.remoteId, step.name, step.key)
                         closeLocked()
                         emptyList()
                     }
