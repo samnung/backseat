@@ -193,8 +193,7 @@ Hold a corner of the player's screen for 3 seconds and enter the PIN. From there
 | `remote/` | The remote: Compose Multiplatform for iOS and Android, plus a desktop build for development |
 | `iosApp/` | The XcodeGen project that wraps `remote` for the iPhone |
 | `remoteApp/` | The Android app (`:remote-android`) that wraps `remote`: one activity, the manifest and the icon |
-| `probe/` | A throwaway connection test from the start of the project, due to be removed |
-| `docs/superpowers/` | The design document, the implementation plan and the connection test results |
+| `docs/superpowers/` | The design documents and the connection test results |
 
 ### Tests
 
