@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /**
  * The single owner of all player state.
@@ -131,7 +132,7 @@ class CarController(
 
     private val inbox = Channel<Input>(Channel.UNLIMITED)
 
-    /** Replaced as a whole, so [library] and [uriOf] can read it from any thread. */
+    /** Replaced as a whole, so [library] and [fileOf] can read it from any thread. */
     @Volatile private var catalog = Catalog(emptyList())
 
     /**
@@ -200,13 +201,22 @@ class CarController(
         inbox.trySend(Input.Cmd(command, from))
     }
 
-    /** Rescans and returns once the result is in effect; bumps `libraryRevision` when it differs. */
-    suspend fun refreshLibrary() {
-        val files = source.scan()
+    /**
+     * Rescans and returns once the result is in effect; bumps `libraryRevision` when it differs. False when the
+     * videos cannot be read: the library stays as it was, as an empty one would take the thumbnails with it.
+     */
+    suspend fun refreshLibrary(): Boolean {
+        val files = try {
+            source.scan()
+        } catch (e: IOException) {
+            onError(e)
+            return false
+        }
         // A child of the processor, so it is cancelled (and this call ends) if the processor is gone.
         val applied = CompletableDeferred<Unit>(parent = processor)
         inbox.trySend(Input.Scanned(files, applied))
         applied.await()
+        return true
     }
 
     fun library(): LibraryResponse {
@@ -216,7 +226,7 @@ class CarController(
         return LibraryBuilder.build(catalog.files, store.positions(), unplayable, store.lastVideoId, revision)
     }
 
-    fun uriOf(videoId: String): String? = catalog.byId[videoId]?.uri
+    fun fileOf(videoId: String): VideoFile? = catalog.byId[videoId]
 
     /** A remote opened `/v3/control`. While sleeping it gets the camera picture back, if it went off. */
     fun onRemoteConnected() {

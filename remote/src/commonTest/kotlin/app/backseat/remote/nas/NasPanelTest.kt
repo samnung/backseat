@@ -9,6 +9,7 @@ import app.backseat.protocol.NasStatus
 import app.backseat.remote.net.NasLink
 import app.backseat.remote.net.NasLinkException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -27,12 +28,14 @@ class NasPanelTest {
         var status = NasStatus()
         val asked = mutableListOf<NasRequest>()
         var fails = false
+        var latencyMs = 0L
         var open = 0
 
         fun link() = object : NasLink {
             init { open++ }
             override suspend fun ask(request: NasRequest): NasReply {
                 if (fails) throw NasLinkException("gone")
+                delay(latencyMs)
                 asked += request
                 when (request) {
                     NasRequest.Status -> Unit
@@ -40,7 +43,7 @@ class NasPanelTest {
                     is NasRequest.SignIn -> if (request.password != "right") return NasReply.Failed(NasProblem.Refused) else status = NasStatus(request.address, request.share)
                     is NasRequest.Folders -> return NasReply.Inside(if (request.path.isEmpty()) listOf("TV") else listOf("Krtek"))
                     is NasRequest.Use -> status = status.copy(root = request.path, shows = listOf(NasShow("Krtek", 2, 10, 10)))
-                    is NasRequest.Want -> status = status.copy(shows = status.shows.map { it.copy(wanted = request.wanted) })
+                    is NasRequest.Want -> status = status.copy(shows = status.shows.map { if (it.name == request.show) it.copy(wanted = request.wanted) else it })
                     NasRequest.Forget -> status = NasStatus()
                 }
                 return NasReply.Now(status)
@@ -91,6 +94,19 @@ class NasPanelTest {
         val asked = player.asked.size
         advanceTimeBy(60_000)
         assertEquals(asked, player.asked.size)
+    }
+
+    @Test fun aSecondTickStaysWhileTheFirstIsAnswered() = runTest {
+        player.status = NasStatus("a", "s", "TV", listOf(NasShow("Krtek"), NasShow("Pingu")))
+        open()
+        player.latencyMs = 500
+        panel.want("Krtek", true)
+        panel.want("Pingu", true)
+        repeat(12) {
+            advanceTimeBy(100)
+            assertEquals(listOf(true, true), ui.status!!.shows.map { it.wanted }, "after ${(it + 1) * 100} ms")
+        }
+        assertEquals(listOf(true, true), player.status.shows.map { it.wanted })
     }
 
     @Test fun aLostPlayerIsAskedAgainAndGetsNoOldTicks() = runTest {

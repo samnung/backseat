@@ -5,16 +5,15 @@ import android.content.Context
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 class MediaStoreVideoSource(private val context: Context) : VideoSource {
 
     override suspend fun scan(): List<VideoFile> = withContext(Dispatchers.IO) {
         try {
             query()
-        } catch (e: SecurityException) {
-            emptyList()
-        } catch (e: RuntimeException) {
-            emptyList()
+        } catch (e: RuntimeException) { // no permission, or whatever the media database throws
+            throw IOException("cannot read the videos", e)
         }
     }
 
@@ -29,7 +28,7 @@ class MediaStoreVideoSource(private val context: Context) : VideoSource {
             MediaStore.Video.Media.DATE_MODIFIED,
         )
         val cursor = context.contentResolver.query(collection, projection, null, null, null)
-            ?: return emptyList()
+            ?: throw IOException("the media database does not answer")
         val files = mutableListOf<VideoFile>()
         cursor.use {
             val idCol = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)

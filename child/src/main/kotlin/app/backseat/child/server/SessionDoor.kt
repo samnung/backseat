@@ -29,6 +29,7 @@ internal class SessionDoor(
     private val registry: RemoteRegistry,
     private val timeout: Duration,
     private val limit: Int,
+    private val log: (String) -> Unit,
 ) {
     private val inHandshake = AtomicInteger()
 
@@ -43,7 +44,9 @@ internal class SessionDoor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            null // the remote went away mid-handshake
+            // Mostly the remote went away; anything else is worth a line, with its kind only.
+            if (!e.isConnectionEnd()) log("server: a handshake ended on ${e::class.java.name}")
+            null
         } finally {
             inHandshake.decrementAndGet()
         }

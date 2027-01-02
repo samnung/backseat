@@ -54,7 +54,7 @@ fun MainViewController(secrets: SecretStore, onWatching: (Boolean) -> Unit): UIV
         null
     }
     val videoSync = iosVideoSync(connector)
-    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth, soundOutput = IosSoundOutput(), videoSync = videoSync)
+    val vm = RemoteViewModel(connector, discovery, store, pairings, name = REMOTE_NAME, scope, bluetooth = bluetooth, soundOutput = IosSoundOutput(), videoSync = videoSync, log = { iosLog("backseat: $it") })
     val keepAwake = IdleTimerKeepAwake()
     val haptics = MediumHaptics()
 

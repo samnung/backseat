@@ -228,6 +228,7 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
             .addServiceUuid(ParcelUuid(SERVICE))
             .build()
         val callback = object : AdvertiseCallback() {
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = log("ble: advertising")
             override fun onStartFailure(errorCode: Int) = log("ble: advertising failed: $errorCode")
         }
         try {
@@ -334,7 +335,6 @@ class AndroidBlePort(private val context: Context, private val log: (String) -> 
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 synchronized(lock) { startAdvertising() }
-                log("ble: advertising")
             } else {
                 log("ble: the service was not added: $status")
                 close(report = true)

@@ -242,7 +242,10 @@ class FakeSound : SoundFeed {
 }
 
 class FakeSource(var files: List<VideoFile> = listOf(video("a"), video("b"), video("c"))) : VideoSource {
-    override suspend fun scan(): List<VideoFile> = files
+    /** The scan cannot be done, as when the phone's media database does not answer. */
+    var fails = false
+
+    override suspend fun scan(): List<VideoFile> = if (fails) throw IOException("no answer") else files
 }
 
 /** A 60 s video with id [id], title [id] and uri "[id]-uri" in [section] ("" is the Movies root). */

@@ -812,6 +812,20 @@ class CarControllerPlaybackTest {
         assertEquals(listOf("a", "b"), controller.library().sections.single().videos.map { it.id })
     }
 
+    @Test fun aScanThatFailsLeavesTheLibraryAsItWas() = runTest {
+        val source = FakeSource()
+        val controller = controller(source)
+        source.fails = true
+        assertFalse(controller.refreshLibrary())
+        assertEquals(1, controller.state.value.libraryRevision)
+        assertEquals(listOf("a", "b", "c"), controller.library().sections.single().videos.map { it.id })
+        assertTrue("$errors", errors.single() is IOException)
+        source.fails = false
+        source.files = listOf(video("a"))
+        assertTrue(controller.refreshLibrary())
+        assertEquals(listOf("a"), controller.library().sections.single().videos.map { it.id })
+    }
+
     @Test fun libraryCarriesPositionsAndContinue() = runTest {
         val controller = playing("b")
         engine.positionMs = 8_000
@@ -821,9 +835,9 @@ class CarControllerPlaybackTest {
         assertEquals(8_000L, library.sections.single().videos.single { it.id == "b" }.positionMs)
     }
 
-    @Test fun uriOfKnownAndUnknownVideos() = runTest {
+    @Test fun fileOfKnownAndUnknownVideos() = runTest {
         val controller = controller()
-        assertEquals("a-uri", controller.uriOf("a"))
-        assertNull(controller.uriOf("zzz"))
+        assertEquals(video("a"), controller.fileOf("a"))
+        assertNull(controller.fileOf("zzz"))
     }
 }

@@ -1,16 +1,15 @@
 package app.backseat.child.ui
 
-import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
-import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import app.backseat.child.core.CarController
+import app.backseat.child.library.VideoFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,7 +20,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Video thumbnails as JPEG bytes, [WIDTH] px wide. Used by the library grid and served to the
@@ -37,9 +35,11 @@ import java.util.concurrent.ConcurrentHashMap
 class Thumbnails(private val context: Context, private val controller: CarController) {
 
     /** A video to make a thumbnail of. */
-    private data class Video(val id: String, val uri: String) {
-        // The uri is part of the key: a file replaced under the same name gets a new uri.
-        val key: String get() = "$id|$uri"
+    private class Video(file: VideoFile) {
+        val uri = file.uri
+
+        /** Also the name of its file on disk. A file overwritten in place keeps its uri, but not its size and time. */
+        val key = ThumbnailFiles.name(file.id, file.bytes, file.changedS)
     }
 
     // At most two thumbnails are made at a time, so a full grid does not swamp the IO pool.
@@ -49,9 +49,6 @@ class Thumbnails(private val context: Context, private val controller: CarContro
 
     private val dir = File(context.cacheDir, "thumbnails")
 
-    /** The disk file worked out for a load in progress, so the result can be written there. */
-    private val diskFiles = ConcurrentHashMap<String, File>()
-
     private val loader = OnceLoader<Video>(
         scope = scope,
         maxBytes = CACHE_BYTES,
@@ -59,10 +56,8 @@ class Thumbnails(private val context: Context, private val controller: CarContro
         onLoaded = { key, stage, errors, bytes ->
             if (stage == 0) Log.d(TAG, "thumbnail for $key from disk") else writeToDisk(key, bytes)
             if (errors.isNotEmpty()) Log.i(TAG, "thumbnail for $key from ${STAGES[stage]} after: ${errors.joinToString()}")
-            diskFiles.remove(key)
         },
         onFailed = { key, errors ->
-            diskFiles.remove(key)
             Log.w(TAG, "no thumbnail for $key: ${errors.joinToString()}")
         },
     )
@@ -76,8 +71,7 @@ class Thumbnails(private val context: Context, private val controller: CarContro
 
     /** The thumbnail of [videoId], or null if the video is unknown or no picture can be made. Main-safe. */
     suspend fun jpeg(videoId: String): ByteArray? {
-        val uri = controller.uriOf(videoId) ?: return null
-        val video = Video(videoId, uri)
+        val video = Video(controller.fileOf(videoId) ?: return null)
         return loader.get(video.key, video)
     }
 
@@ -88,8 +82,7 @@ class Thumbnails(private val context: Context, private val controller: CarContro
 
     /** The cached picture, if there is a sound one; a damaged or empty file is deleted. */
     private fun fromDisk(video: Video): ByteArray? {
-        val file = diskFileOf(video) ?: return null
-        diskFiles[video.key] = file
+        val file = File(dir, video.key)
         if (!file.exists()) return null
         val bytes = try {
             file.readBytes()
@@ -106,7 +99,7 @@ class Thumbnails(private val context: Context, private val controller: CarContro
 
     /** Written to a temporary file and renamed, so a reader never sees half a picture. */
     private fun writeToDisk(key: String, bytes: ByteArray) {
-        val file = diskFiles[key] ?: return
+        val file = File(dir, key)
         try {
             dir.mkdirs()
             val temp = File(dir, "${file.name}.${System.nanoTime()}.tmp")
@@ -125,29 +118,6 @@ class Thumbnails(private val context: Context, private val controller: CarContro
         val names = dir.list()?.toList() ?: return
         val ids = controller.library().sections.flatMapTo(HashSet()) { section -> section.videos.map { it.id } }
         ThumbnailFiles.toPrune(names, ids).forEach { File(dir, it).delete() }
-    }
-
-    /** The disk file for [video], named after its id, size and modified time; null if those cannot be read. */
-    private fun diskFileOf(video: Video): File? {
-        val uri = video.uri.toUri()
-        val (size, modifiedSeconds) = when (uri.scheme) {
-            ContentResolver.SCHEME_FILE -> {
-                val file = File(uri.path ?: return null)
-                if (!file.exists()) return null
-                file.length() to file.lastModified() / 1000
-            }
-            else -> try {
-                context.contentResolver.query(
-                    uri, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED), null, null, null,
-                )?.use { cursor ->
-                    if (!cursor.moveToFirst() || cursor.isNull(0)) return null
-                    cursor.getLong(0) to cursor.getLong(1)
-                } ?: return null
-            } catch (e: Exception) {
-                return null
-            }
-        }
-        return File(dir, ThumbnailFiles.name(video.id, size, modifiedSeconds))
     }
 
     private fun isPicture(bytes: ByteArray): Boolean {

@@ -93,7 +93,8 @@ class NasFetcher(
                     throw e
                 } catch (e: Exception) {
                     val problem = (e as? NasException)?.problem ?: NasProblem.Trouble
-                    log("nas: ${problem.name} (${e.javaClass.simpleName})")
+                    // The message of a NasException never names the user; of anything else, only the kind is logged.
+                    log("nas: ${if (e is NasException) e.message else e.javaClass.simpleName}")
                     _status.update { it.copy(problem = problem, looking = false, fetching = null, wait = null) }
                     // A sign-in that was refused is not repeated by itself: a NAS may lock its user out.
                     if (problem == NasProblem.Refused || problem == NasProblem.Another) return@collectLatest

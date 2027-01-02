@@ -59,6 +59,11 @@ class LibraryBuilderTest {
         assertEquals(listOf("1", "3", "20", "100"), lib.sections[0].videos.map { it.title })
     }
 
+    @Test fun sectionsAreInNaturalOrderToo() {
+        val lib = build(file("Movies/Krtek/Season 10/", "a.mp4"), file("Movies/Krtek/Season 2/", "a.mp4"), file("Movies/krtek/Season 2/", "a.mp4"))
+        assertEquals(listOf("Krtek/Season 2", "krtek/Season 2", "Krtek/Season 10"), lib.sections.map { it.name })
+    }
+
     @Test fun sortingIgnoresCase() {
         val lib = build(file("Movies/", "banana.mp4"), file("Movies/", "Apple.mp4"), file("Movies/", "cherry.mp4"))
         assertEquals(listOf("Apple", "banana", "cherry"), lib.sections[0].videos.map { it.title })

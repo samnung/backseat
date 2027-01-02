@@ -42,7 +42,8 @@ class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
  * Finds the player over Bluetooth and opens a session with it, one connection at a time:
  *
  * 1. Scan for the service, connect, and read the info characteristic. A link or protocol version this
- *    remote does not know: [BluetoothHint.VersionMismatch], and the info is read again every 5 s.
+ *    remote does not know: [BluetoothHint.VersionMismatch], and the info is read again every 5 s. Not
+ *    for a player left as another one's by 2, which comes first.
  * 2. With a pairing stored, a player whose id is not the pairing's is remembered as another player for
  *    a minute, left, and the next one seen is taken. When only such players are in reach, the first is
  *    stayed with and offered for pairing. No Hello ever goes to a player whose id is not the pairing's.
@@ -323,26 +324,26 @@ class BluetoothFinder(
                             readInfo(connection) ?: return leave(Outcome.Retry)
                         }
                         wokeFor = null
-                        val known = (got as? Info.Known)?.info?.takeIf { it.link == BLE_LINK_VERSION && it.protocol == PROTOCOL_VERSION }
-                        if (known == null) {
-                            offer(null)
-                            show(BluetoothHint.VersionMismatch)
-                            delay(MISMATCH_POLL_MS)
-                            continue
-                        }
-                        show(null)
-                        info = known
-                        read[peripheral] = known.player
+                        info = (got as? Info.Known)?.info
+                        info?.let { read[peripheral] = it.player }
                     }
                     straight = false
-                    val current = checkNotNull(info)
-                    val player = current.player
+                    val current = info
                     val stored = pairings.pairing
-                    if (stored != null && stored.playerId != player && !stay) {
-                        log("ble: $peripheral is another player, $player")
-                        remember(peripheral, player)
+                    // Whose player it is comes before its version: another one's is no concern of this remote's.
+                    if (current != null && stored != null && stored.playerId != current.player && !stay) {
+                        log("ble: $peripheral is another player, ${current.player}")
+                        remember(peripheral, current.player)
                         return leave(Outcome.Next)
                     }
+                    if (current == null || current.link != BLE_LINK_VERSION || current.protocol != PROTOCOL_VERSION) {
+                        offer(null)
+                        show(BluetoothHint.VersionMismatch)
+                        delay(MISMATCH_POLL_MS)
+                        continue
+                    }
+                    show(null)
+                    val player = current.player
                     if (!subscribed) {
                         if (!turn.withLock { subscribe(connection) }) return leave(Outcome.Retry)
                         subscribed = true

@@ -33,6 +33,14 @@ class PhoneVideosTest {
         assertEquals(listOf(true, true, true, false), videos.map { it.playable })
     }
 
+    @Test fun foldersAreInNaturalOrderToo() = runTest {
+        val f = fixture()
+        f.put("Season 10/a.mp4", film(1))
+        f.put("Season 2/a.mp4", film(2))
+        f.phone.refresh()
+        assertEquals(listOf("Season 2", "Season 10"), f.phone.videos.value!!.map { it.folder })
+    }
+
     @Test fun looksAtAFileAgainOnlyWhenItChanged() = runTest {
         val f = fixture()
         f.put("a.mp4", film(1))

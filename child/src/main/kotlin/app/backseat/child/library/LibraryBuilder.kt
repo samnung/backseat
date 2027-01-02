@@ -30,7 +30,7 @@ object LibraryBuilder {
     ): LibraryResponse {
         val sections = files
             .groupBy { sectionOf(it.relativePath) }
-            .toSortedMap()
+            .toSortedMap(NaturalOrder)
             .map { (name, sectionFiles) ->
                 LibrarySection(
                     name = name,
@@ -52,7 +52,7 @@ object LibraryBuilder {
         return LibraryResponse(revision, continueId, sections)
     }
 
-    /** Case-insensitive comparison where digit runs compare as numbers. */
+    /** Case-insensitive comparison where digit runs compare as numbers; 0 only for the same text, as a map's keys need. */
     private object NaturalOrder : Comparator<String> {
         override fun compare(a: String, b: String): Int {
             var i = 0

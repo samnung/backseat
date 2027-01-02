@@ -230,7 +230,7 @@ class PlayerService : Service() {
         scope.launch { controller.wakeRequests.collect { wakeScreen() } }
         contentResolver.registerContentObserver(VIDEOS, true, mediaObserver)
         scope.launch {
-            controller.refreshLibrary()
+            if (!controller.refreshLibrary()) rescan()
             libraryLoaded.value = true
         }
         saveBattery.value = store.saveBattery
@@ -424,12 +424,15 @@ class PlayerService : Service() {
         controller.onScreenChanged(on)
     }
 
-    /** Rescans after changes settle; a burst of MediaStore changes (a folder being copied) gives one scan. */
+    /**
+     * Rescans after changes settle; a burst of MediaStore changes (a folder being copied) gives one scan.
+     * Tried again while the videos cannot be read, as when the phone has just started.
+     */
     private fun rescan() {
         rescanJob?.cancel()
         rescanJob = scope.launch {
             delay(RESCAN_DELAY_MS)
-            controller.refreshLibrary()
+            while (!controller.refreshLibrary()) delay(RESCAN_RETRY_MS)
         }
     }
 
@@ -489,6 +492,7 @@ class PlayerService : Service() {
         const val CHANNEL = "playback"
         const val NOTIFICATION_ID = 1
         const val RESCAN_DELAY_MS = 500L
+        const val RESCAN_RETRY_MS = 5_000L
         const val SERVER_RETRY_MS = 5_000L
         const val WAKE_MS = 3_000L
         val NO_BLUETOOTH: StateFlow<Boolean> = MutableStateFlow(false)

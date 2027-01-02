@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Log
 import app.backseat.protocol.NasPlace
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +35,8 @@ class NasFinder(context: Context) {
             withTimeoutOrNull(LOOKING) {
                 for (info in seen) resolve(info)?.let { places += NasPlace(info.serviceName, it) }
             }
+        } catch (e: CancellationException) {
+            throw e // it is a RuntimeException too
         } catch (e: RuntimeException) {
             Log.w(TAG, "nas: cannot look around: ${e.javaClass.simpleName}")
         } finally {
