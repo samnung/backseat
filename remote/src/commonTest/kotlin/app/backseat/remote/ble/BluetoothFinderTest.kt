@@ -44,10 +44,10 @@ class BluetoothFinderTest {
         val central = FakeBleCentral()
         val pairings: PairingStore = pairingStore(stored)
         val finder = BluetoothFinder(central, pairings, "Test phone")
-        val hints = mutableListOf<BluetoothHint?>()
+        val mismatches = mutableListOf<Boolean>()
         val offers = mutableListOf<PairingOffer?>()
         val handle: Deferred<BluetoothLinkHandle> =
-            scope.backgroundScope.async { finder.open(onHint = { hints += it }, onOffer = { offers += it }) }
+            scope.backgroundScope.async { finder.open(onMismatch = { mismatches += it }, onOffer = { offers += it }) }
 
         fun player(id: String = MINE) = central.players.getValue(id)
 
@@ -96,11 +96,11 @@ class BluetoothFinderTest {
         return other
     }
 
-    @Test fun aPairedPlayerGivesALinkWithoutAnyHint() = runTest {
+    @Test fun aPairedPlayerGivesALinkWithoutAMismatch() = runTest {
         val r = rig()
         advanceTimeBy(200)
         assertTrue(r.handle.isCompleted)
-        assertTrue(r.hints.isEmpty(), "${r.hints}")
+        assertTrue(r.mismatches.isEmpty(), "${r.mismatches}")
         assertTrue(r.offers.isEmpty(), "${r.offers}")
         assertEquals(1, r.player().reads) // the info is still read first: the versions and the id
         assertEquals(listOf("0123456789abcdef"), r.player().hellos)
@@ -124,7 +124,7 @@ class BluetoothFinderTest {
         advanceTimeBy(100)
         assertEquals(1, r.offers.size)
         assertFalse(r.offer!!.open)
-        assertTrue(r.hints.isEmpty())
+        assertTrue(r.mismatches.isEmpty())
         advanceTimeBy(5_000)
         assertEquals(1, r.offers.size) // the same, as long as nothing changes
         assertTrue(r.player().reads >= 5, "the info is watched every second: ${r.player().reads}")
@@ -467,7 +467,7 @@ class BluetoothFinderTest {
         var offered = false
         lateinit var caller: Job
         caller = backgroundScope.launch {
-            finder.open(onHint = {}, onOffer = { offer ->
+            finder.open(onMismatch = {}, onOffer = { offer ->
                 if (offer != null) {
                     offered = true
                 } else if (offered && player.connection.inSession) {
@@ -527,7 +527,7 @@ class BluetoothFinderTest {
             val r = rig()
             r.player().info = info
             advanceTimeBy(20_000)
-            assertEquals(listOf<BluetoothHint?>(BluetoothHint.VersionMismatch), r.hints, "$info")
+            assertEquals(listOf(true), r.mismatches, "$info")
             assertTrue(r.offers.isEmpty())
             assertEquals(0, r.player().subscribes)
             assertTrue(r.player().reads in 4..5, "watched every 5 s: ${r.player().reads}")
@@ -541,7 +541,7 @@ class BluetoothFinderTest {
         advanceTimeBy(5_000)
         assertTrue(r.handle.isCompleted)
         assertEquals(listOf(STRANGER, MINE), r.central.connects)
-        assertTrue(r.hints.isEmpty(), "${r.hints}")
+        assertTrue(r.mismatches.isEmpty(), "${r.mismatches}")
         r.assertNoHelloToAnotherPlayer()
     }
 
@@ -549,7 +549,7 @@ class BluetoothFinderTest {
         val r = rig()
         r.player().infoBytes = """{"link":2,"something":"else"}""".encodeToByteArray()
         advanceTimeBy(1_000)
-        assertEquals(listOf<BluetoothHint?>(BluetoothHint.VersionMismatch), r.hints)
+        assertEquals(listOf(true), r.mismatches)
         assertEquals(0, r.player().subscribes)
     }
 
@@ -560,7 +560,7 @@ class BluetoothFinderTest {
             advanceTimeBy(30_000)
             assertEquals(1, r.central.starts)
             assertEquals(0, r.central.scans, "$radio")
-            assertTrue(r.hints.isEmpty(), "$radio: ${r.hints}")
+            assertTrue(r.mismatches.isEmpty(), "$radio: ${r.mismatches}")
             assertTrue(r.offers.isEmpty(), "$radio: ${r.offers}")
             r.central.radio.value = BleRadio.On
             advanceTimeBy(1_000)
@@ -612,7 +612,7 @@ class BluetoothFinderTest {
         advanceTimeBy(60_000)
         assertEquals(1, r.central.scanning)
         assertTrue(r.central.connects.isEmpty())
-        assertTrue(r.hints.isEmpty() && r.offers.isEmpty())
+        assertTrue(r.mismatches.isEmpty() && r.offers.isEmpty())
         r.central.visible.value = listOf(MINE)
         advanceTimeBy(100)
         assertEquals(listOf(MINE), r.central.connects)

@@ -159,7 +159,7 @@ class FakeBleCentral : BleCentral {
     override suspend fun connect(peripheral: String): BleConnection {
         connects += peripheral
         if (connectHangs) awaitCancellation()
-        if (connectFails) throw BleException(BleFailure.Failed, "connect failed")
+        if (connectFails) throw BleException("connect failed")
         val player = players.getValue(peripheral)
         return FakeBleConnection(player).also {
             connections += it
@@ -170,7 +170,6 @@ class FakeBleCentral : BleCentral {
 
 /** One connection to a [FakePlayer]; the player's side of it runs inside [write]. */
 class FakeBleConnection(val player: FakePlayer) : BleConnection {
-    override val peripheral: String get() = player.id
     override val maxFragment: Int get() = player.maxFragment
     private val toRemote = Queue<ByteArray>(Queue.UNLIMITED)
     override val notifications: ReceiveChannel<ByteArray> = toRemote
@@ -210,7 +209,7 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
             overlapped = true
             throw AssertionError("two GATT operations at once on one connection")
         }
-        if (disconnected) throw BleException(BleFailure.Failed, "not connected")
+        if (disconnected) throw BleException("not connected")
         busy = true
         try {
             return block()
@@ -222,7 +221,7 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
     override suspend fun readInfo(): ByteArray = op {
         player.reads++
         delay(10)
-        if (player.readFails) throw BleException(BleFailure.Failed, "read failed")
+        if (player.readFails) throw BleException("read failed")
         player.infoBytes ?: BleCodec.encode(player.info)
     }
 
@@ -230,7 +229,7 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
         player.subscribes++
         if (player.subscribeHangs) awaitCancellation()
         delay(10)
-        if (player.subscribeFails) throw BleException(BleFailure.Failed, "subscribe failed")
+        if (player.subscribeFails) throw BleException("subscribe failed")
         subscribed = true
     }
 
@@ -240,9 +239,9 @@ class FakeBleConnection(val player: FakePlayer) : BleConnection {
         delay(5)
         if (player.writeFailures > 0) {
             player.writeFailures--
-            throw BleException(BleFailure.Failed, "write failed")
+            throw BleException("write failed")
         }
-        if (player.refusesWrites) throw BleException(BleFailure.Failed, "write not permitted")
+        if (player.refusesWrites) throw BleException("write not permitted")
         written += fragment
         if (!subscribed) {
             player.writesBeforeSubscription++

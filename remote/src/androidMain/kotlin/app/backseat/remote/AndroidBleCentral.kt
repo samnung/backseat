@@ -32,7 +32,6 @@ import app.backseat.protocol.BLE_TO_PLAYER_UUID
 import app.backseat.remote.ble.BleCentral
 import app.backseat.remote.ble.BleConnection
 import app.backseat.remote.ble.BleException
-import app.backseat.remote.ble.BleFailure
 import app.backseat.remote.ble.BleRadio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -253,10 +252,10 @@ class AndroidBleCentral(context: Context) : BleCentral {
     }
 
     override suspend fun connect(peripheral: String): BleConnection {
-        if (_radio.value != BleRadio.On) throw BleException(BleFailure.Failed, "Bluetooth is not on")
+        if (_radio.value != BleRadio.On) throw BleException("Bluetooth is not on")
         val device = devices[peripheral]
             ?: peripheral.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }?.let { adapter?.getRemoteDevice(it) }
-            ?: throw BleException(BleFailure.Failed, "unknown peripheral")
+            ?: throw BleException("unknown peripheral")
         connections.remove(peripheral)?.disconnect("replaced")
         val connection = Connection(peripheral, device)
         connections[peripheral] = connection
@@ -266,7 +265,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
         } catch (e: Throwable) {
             connection.disconnect("connect failed")
             if (e is CancellationException || e is BleException) throw e
-            throw BleException(BleFailure.Failed, e.message ?: "connect failed")
+            throw BleException(e.message ?: "connect failed")
         }
     }
 
@@ -279,7 +278,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
     private class Pending(val op: Op, val result: CompletableDeferred<ByteArray?>)
 
     /** One connection; its own callback turns the GATT callbacks into the one pending operation's result. */
-    private inner class Connection(override val peripheral: String, private val device: BluetoothDevice) : BleConnection {
+    private inner class Connection(private val peripheral: String, private val device: BluetoothDevice) : BleConnection {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         override val notifications: ReceiveChannel<ByteArray> = incoming
 
@@ -306,7 +305,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
                 device.connectGatt(app, false, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main)
             } catch (e: SecurityException) {
                 null
-            } ?: throw BleException(BleFailure.Failed, "connectGatt refused")
+            } ?: throw BleException("connectGatt refused")
             gatt = g
             ready.await() // never times out by itself: the finder's timeout cancels it
             // A refused MTU request is no failure: the default (20-byte fragments) still works.
@@ -316,18 +315,18 @@ class AndroidBleCentral(context: Context) : BleCentral {
                 if (ended) throw e
             }
             operation(Op.Discover) { g.discoverServices() }
-            val service = g.getService(SERVICE) ?: throw BleException(BleFailure.Failed, "no Backseat service")
+            val service = g.getService(SERVICE) ?: throw BleException("no Backseat service")
             info = service.getCharacteristic(INFO)
             toPlayer = service.getCharacteristic(TO_PLAYER)
             fromPlayer = service.getCharacteristic(FROM_PLAYER)
             if (info == null || toPlayer == null || fromPlayer == null) {
-                throw BleException(BleFailure.Failed, "characteristics missing")
+                throw BleException("characteristics missing")
             }
-            Log.i(TAG, "ble $peripheral open, mtu $mtu, bond ${device.bondState}")
+            Log.i(TAG, "ble $peripheral open, mtu $mtu")
         }
 
         override suspend fun readInfo(): ByteArray {
-            val c = info ?: throw BleException(BleFailure.Failed, "not open")
+            val c = info ?: throw BleException("not open")
             return operation(Op.Read) { gatt?.readCharacteristic(c) == true } ?: ByteArray(0)
         }
 
@@ -337,17 +336,17 @@ class AndroidBleCentral(context: Context) : BleCentral {
          * needs no encryption: no pairing prompt.
          */
         override suspend fun subscribe() {
-            val g = gatt ?: throw BleException(BleFailure.Failed, "not open")
-            val c = fromPlayer ?: throw BleException(BleFailure.Failed, "not open")
-            val cccd = c.getDescriptor(CCCD) ?: throw BleException(BleFailure.Failed, "no notification descriptor")
-            if (!g.setCharacteristicNotification(c, true)) throw BleException(BleFailure.Failed, "cannot enable notifications")
+            val g = gatt ?: throw BleException("not open")
+            val c = fromPlayer ?: throw BleException("not open")
+            val cccd = c.getDescriptor(CCCD) ?: throw BleException("no notification descriptor")
+            if (!g.setCharacteristicNotification(c, true)) throw BleException("cannot enable notifications")
             operation(Op.Subscribe) { writeDescriptor(g, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) }
-            Log.i(TAG, "ble $peripheral subscribed, bond ${device.bondState}")
+            Log.i(TAG, "ble $peripheral subscribed")
         }
 
         override suspend fun write(fragment: ByteArray) {
-            val g = gatt ?: throw BleException(BleFailure.Failed, "not open")
-            val c = toPlayer ?: throw BleException(BleFailure.Failed, "not open")
+            val g = gatt ?: throw BleException("not open")
+            val c = toPlayer ?: throw BleException("not open")
             operation(Op.Write) { writeCharacteristic(g, c, fragment) }
         }
 
@@ -375,7 +374,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
                 // nothing more to release
             }
             gatt = null
-            val gone = BleException(BleFailure.Failed, why)
+            val gone = BleException(why)
             connecting?.completeExceptionally(gone)
             pending?.result?.completeExceptionally(gone)
             incoming.close()
@@ -383,7 +382,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
 
         /** Starts one operation and waits for its callback; the common code runs one at a time. */
         private suspend fun operation(op: Op, start: () -> Boolean): ByteArray? {
-            if (ended) throw BleException(BleFailure.Failed, "not connected")
+            if (ended) throw BleException("not connected")
             val result = CompletableDeferred<ByteArray?>()
             val mine = Pending(op, result)
             pending = mine
@@ -393,7 +392,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
                 false
             }
             try {
-                if (!began) throw BleException(BleFailure.Failed, "$op not started")
+                if (!began) throw BleException("$op not started")
                 return result.await()
             } finally {
                 if (pending === mine) pending = null
@@ -405,7 +404,7 @@ class AndroidBleCentral(context: Context) : BleCentral {
             if (status == GATT_SUCCESS) {
                 p.result.complete(value)
             } else {
-                p.result.completeExceptionally(BleException(BleFailure.Failed, "$op failed: status $status"))
+                p.result.completeExceptionally(BleException("$op failed: status $status"))
             }
         }
 

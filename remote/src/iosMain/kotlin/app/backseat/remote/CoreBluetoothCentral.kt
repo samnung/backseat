@@ -7,7 +7,6 @@ import app.backseat.protocol.BLE_TO_PLAYER_UUID
 import app.backseat.remote.ble.BleCentral
 import app.backseat.remote.ble.BleConnection
 import app.backseat.remote.ble.BleException
-import app.backseat.remote.ble.BleFailure
 import app.backseat.remote.ble.BleRadio
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -125,11 +124,11 @@ internal class CoreBluetoothCentral : BleCentral {
     }
 
     override suspend fun connect(peripheral: String): BleConnection {
-        val m = manager ?: throw BleException(BleFailure.Failed, "Bluetooth not started")
-        if (_radio.value != BleRadio.On) throw BleException(BleFailure.Failed, "Bluetooth is not on")
+        val m = manager ?: throw BleException("Bluetooth not started")
+        if (_radio.value != BleRadio.On) throw BleException("Bluetooth is not on")
         val p = peripherals[peripheral]
             ?: NSUUID(uUIDString = peripheral).let { m.retrievePeripheralsWithIdentifiers(listOf(it)).firstOrNull() as? CBPeripheral }
-            ?: throw BleException(BleFailure.Failed, "unknown peripheral")
+            ?: throw BleException("unknown peripheral")
         peripherals[peripheral] = p
         connections.remove(peripheral)?.end("replaced")
         val connection = Connection(peripheral, p)
@@ -140,7 +139,7 @@ internal class CoreBluetoothCentral : BleCentral {
         } catch (e: Throwable) {
             connection.disconnect()
             if (e is CancellationException || e is BleException) throw e
-            throw BleException(BleFailure.Failed, e.message ?: "connect failed")
+            throw BleException(e.message ?: "connect failed")
         }
     }
 
@@ -165,7 +164,6 @@ internal class CoreBluetoothCentral : BleCentral {
         updateScan()
     }
 
-    @OptIn(ExperimentalForeignApi::class)
     private inner class CentralDelegate : NSObject(), CBCentralManagerDelegateProtocol {
         override fun centralManagerDidUpdateState(central: CBCentralManager) {
             radioChanged(central.state)
@@ -203,8 +201,7 @@ internal class CoreBluetoothCentral : BleCentral {
     }
 
     /** One connection; its delegate turns the peripheral's callbacks into the one pending operation's result. */
-    @OptIn(ExperimentalForeignApi::class)
-    private inner class Connection(override val peripheral: String, private val p: CBPeripheral) : BleConnection {
+    private inner class Connection(private val peripheral: String, private val p: CBPeripheral) : BleConnection {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         override val notifications: ReceiveChannel<ByteArray> = incoming
 
@@ -233,13 +230,13 @@ internal class CoreBluetoothCentral : BleCentral {
             connected.await()
             operation { p.discoverServices(listOf(serviceUuid)) }
             val service = p.services?.firstOrNull { (it as CBService).UUID == serviceUuid } as CBService?
-                ?: throw BleException(BleFailure.Failed, "no Backseat service")
+                ?: throw BleException("no Backseat service")
             operation { p.discoverCharacteristics(listOf(infoUuid, toPlayerUuid, fromPlayerUuid), service) }
             val characteristics = service.characteristics.orEmpty().map { it as CBCharacteristic }
             info = characteristics.firstOrNull { it.UUID == infoUuid }
             toPlayer = characteristics.firstOrNull { it.UUID == toPlayerUuid }
             fromPlayer = characteristics.firstOrNull { it.UUID == fromPlayerUuid }
-            if (info == null || toPlayer == null || fromPlayer == null) throw BleException(BleFailure.Failed, "characteristics missing")
+            if (info == null || toPlayer == null || fromPlayer == null) throw BleException("characteristics missing")
         }
 
         fun connected() {
@@ -252,17 +249,17 @@ internal class CoreBluetoothCentral : BleCentral {
         }
 
         override suspend fun readInfo(): ByteArray {
-            val c = info ?: throw BleException(BleFailure.Failed, "not open")
+            val c = info ?: throw BleException("not open")
             return operation { p.readValueForCharacteristic(c) }?.toByteArray() ?: ByteArray(0)
         }
 
         override suspend fun subscribe() {
-            val c = fromPlayer ?: throw BleException(BleFailure.Failed, "not open")
+            val c = fromPlayer ?: throw BleException("not open")
             operation { p.setNotifyValue(true, c) }
         }
 
         override suspend fun write(fragment: ByteArray) {
-            val c = toPlayer ?: throw BleException(BleFailure.Failed, "not open")
+            val c = toPlayer ?: throw BleException("not open")
             val data = fragment.toNSData()
             operation { p.writeValue(data, c, CBCharacteristicWriteWithResponse) }
         }
@@ -279,7 +276,7 @@ internal class CoreBluetoothCentral : BleCentral {
             if (ended) return
             ended = true
             iosLog("backseat: ble $peripheral ended: $why")
-            val gone = BleException(BleFailure.Failed, why)
+            val gone = BleException(why)
             connecting?.completeExceptionally(gone)
             pending?.completeExceptionally(gone)
             incoming.close()
@@ -287,7 +284,7 @@ internal class CoreBluetoothCentral : BleCentral {
 
         /** Starts one operation and waits for its delegate callback; the common code runs one at a time. */
         private suspend fun operation(start: () -> Unit): NSData? {
-            if (ended) throw BleException(BleFailure.Failed, "not connected")
+            if (ended) throw BleException("not connected")
             val result = CompletableDeferred<NSData?>()
             pending = result
             start()
@@ -339,8 +336,8 @@ internal class CoreBluetoothCentral : BleCentral {
 /** An operation's error: every one is a plain failure; the domain and code go into the message, for the log. */
 @OptIn(ExperimentalForeignApi::class)
 private fun failure(error: NSError?, what: String): BleException {
-    if (error == null) return BleException(BleFailure.Failed, what)
-    return BleException(BleFailure.Failed, "$what: ${error.domain} ${error.code} ${error.localizedDescription}")
+    if (error == null) return BleException(what)
+    return BleException("$what: ${error.domain} ${error.code} ${error.localizedDescription}")
 }
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)

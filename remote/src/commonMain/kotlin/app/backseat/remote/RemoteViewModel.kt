@@ -8,7 +8,6 @@ import app.backseat.protocol.Reply
 import app.backseat.protocol.secure.Pairing
 import app.backseat.protocol.secure.PairingWire
 import app.backseat.remote.ble.BluetoothFinder
-import app.backseat.remote.ble.BluetoothHint
 import app.backseat.remote.net.Connector
 import app.backseat.remote.net.Discovery
 import app.backseat.remote.net.Found
@@ -230,7 +229,9 @@ class RemoteViewModel(
 
         /** The last player found over Wi-Fi speaks another version. */
         var wifiMismatch = false
-        var hint: BluetoothHint? = null
+
+        /** The player found over Bluetooth speaks another link or protocol version. */
+        var bleMismatch = false
 
         /** Each link's offer while it has one. */
         var wifiOffer: PairingOffer? = null
@@ -467,7 +468,7 @@ class RemoteViewModel(
         _ui.update { old ->
             when {
                 use != null -> RemoteUiState(ConnectionStatus.Connected, use.player, old.library, use.transport, codeTries = codeTries)
-                run.wifiMismatch || run.wifi.mismatch || run.ble.mismatch || run.hint == BluetoothHint.VersionMismatch ->
+                run.wifiMismatch || run.wifi.mismatch || run.ble.mismatch || run.bleMismatch ->
                     RemoteUiState(ConnectionStatus.VersionMismatch, null, old.library, codeTries = codeTries)
                 else -> {
                     val pairing = pairingHint(run)
@@ -692,7 +693,7 @@ class RemoteViewModel(
         try {
             bluetoothLinks(run, finder)
         } finally {
-            run.hint = null
+            run.bleMismatch = false
             run.bleOffer = null
             publish(run)
         }
@@ -702,8 +703,8 @@ class RemoteViewModel(
         while (true) {
             try {
                 val opened = finder.open(
-                    onHint = { hint ->
-                        run.hint = hint
+                    onMismatch = { mismatch ->
+                        run.bleMismatch = mismatch
                         publish(run)
                     },
                     onOffer = { showBleOffer(run, it) },

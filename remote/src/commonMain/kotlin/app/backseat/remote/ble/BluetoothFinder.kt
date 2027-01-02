@@ -29,12 +29,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import app.backseat.protocol.secure.Channel as SessionChannel
 
-/** What to tell the parent about Bluetooth while there is no link. Pairing is told through the offer. */
-enum class BluetoothHint {
-    /** The player speaks another link or protocol version. */
-    VersionMismatch,
-}
-
 /** A link [BluetoothFinder] opened (a session on channel `ble`), and a tick per fragment received on it. */
 class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
 
@@ -42,7 +36,7 @@ class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
  * Finds the player over Bluetooth and opens a session with it, one connection at a time:
  *
  * 1. Scan for the service, connect, and read the info characteristic. A link or protocol version this
- *    remote does not know: [BluetoothHint.VersionMismatch], and the info is read again every 5 s. Not
+ *    remote does not know: a mismatch, and the info is read again every 5 s. Not
  *    for a player left as another one's by 2, which comes first.
  * 2. With a pairing stored, a player whose id is not the pairing's is remembered as another player for
  *    a minute, left, and the next one seen is taken. When only such players are in reach, the first is
@@ -73,7 +67,7 @@ class BluetoothLinkHandle(val link: Link, val activity: Flow<Unit>)
  * Info reads, the pairing exchange and the handshake share the connection and take turns: one at a time,
  * so a central never has two operations under way, and nothing is written between a Hello and its Ready.
  *
- * While the radio is not on, it waits quietly: no hint, no offer.
+ * While the radio is not on, it waits quietly: no mismatch, no offer.
  */
 class BluetoothFinder(
     private val central: BleCentral,
@@ -83,21 +77,21 @@ class BluetoothFinder(
 ) {
     /**
      * Returns the next link, trying until there is one. Throws nothing but cancellation. Call on the view
-     * model's thread; [onHint] and [onOffer] are called there too.
+     * model's thread; [onMismatch] and [onOffer] are called there too.
      *
-     * [onHint] hears every change of hint (null: nothing to tell). [onOffer] hears every change of offer:
-     * an offer while this phone may pair with the player connected to; null once a pairing for that player
-     * is stored, before a link is returned, and whenever a connection ends. At the end of a connection it
-     * hears null even when no offer was shown: whoever waits for that connection (a view model, after a
-     * code paired) learns that it is gone.
+     * [onMismatch] hears true when the player speaks another link or protocol version, and false when that
+     * is over. [onOffer] hears every change of offer: an offer while this phone may pair with the player
+     * connected to; null once a pairing for that player is stored, before a link is returned, and whenever
+     * a connection ends. At the end of a connection it hears null even when no offer was shown: whoever
+     * waits for that connection (a view model, after a code paired) learns that it is gone.
      */
-    suspend fun open(onHint: (BluetoothHint?) -> Unit, onOffer: (PairingOffer?) -> Unit): BluetoothLinkHandle {
+    suspend fun open(onMismatch: (Boolean) -> Unit, onOffer: (PairingOffer?) -> Unit): BluetoothLinkHandle {
         central.start()
         var handed: Handed? = null
         try {
             return coroutineScope {
                 try {
-                    Search(this, onHint, onOffer).run().also { handed = it }
+                    Search(this, onMismatch, onOffer).run().also { handed = it }
                 } finally {
                     coroutineContext.cancelChildren() // the timers
                 }
@@ -146,10 +140,10 @@ class BluetoothFinder(
     /** What one [open] knows: what is shown, the other players seen, a refused pairing. Timers run in [scope]. */
     private inner class Search(
         private val scope: CoroutineScope,
-        private val onHint: (BluetoothHint?) -> Unit,
+        private val onMismatch: (Boolean) -> Unit,
         private val onOffer: (PairingOffer?) -> Unit,
     ) {
-        private var hint: BluetoothHint? = null
+        private var mismatch = false
         private var offer: Offer? = null
 
         /** Players found to be another than the stored pairing's: Bluetooth identifier to the id they told. */
@@ -183,10 +177,10 @@ class BluetoothFinder(
             }
         }
 
-        private fun show(next: BluetoothHint?) {
-            if (next == hint) return
-            hint = next
-            onHint(next)
+        private fun mismatch(next: Boolean) {
+            if (next == mismatch) return
+            mismatch = next
+            onMismatch(next)
         }
 
         private fun offer(next: Offer?) {
@@ -230,7 +224,7 @@ class BluetoothFinder(
                 return outcome
             } finally {
                 talk.over = true
-                show(null)
+                mismatch(false)
                 if (outcome is Outcome.Up) {
                     offer(null)
                 } else {
@@ -338,11 +332,11 @@ class BluetoothFinder(
                     }
                     if (current == null || current.link != BLE_LINK_VERSION || current.protocol != PROTOCOL_VERSION) {
                         offer(null)
-                        show(BluetoothHint.VersionMismatch)
+                        mismatch(true)
                         delay(MISMATCH_POLL_MS)
                         continue
                     }
-                    show(null)
+                    mismatch(false)
                     val player = current.player
                     if (!subscribed) {
                         if (!turn.withLock { subscribe(connection) }) return leave(Outcome.Retry)

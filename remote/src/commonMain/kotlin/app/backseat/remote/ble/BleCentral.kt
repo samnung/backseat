@@ -2,10 +2,7 @@ package app.backseat.remote.ble
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 
 /*
  * The remote's side of the Bluetooth LE link (see `app.backseat.protocol.Ble.kt`) is a central: it
@@ -31,20 +28,16 @@ enum class BleRadio {
     /** The user (or a policy) did not allow this app to use Bluetooth. */
     Unauthorized,
 
-    /** No Bluetooth LE on this device, or on this platform at all (the desktop build). */
+    /** No Bluetooth LE on this device. */
     Unsupported,
 }
 
 /**
- * Why an operation failed. Whether this phone may talk to the player is settled by the messages (a
- * pairing, a session), never by the radio, so every failure is the same to the code above.
+ * An operation failed: not connected, disconnected, an ATT error, or anything else. Whether this phone
+ * may talk to the player is settled by the messages (a pairing, a session), never by the radio, so every
+ * failure is the same to the code above.
  */
-enum class BleFailure {
-    /** Not connected, disconnected, an ATT error, or anything else. */
-    Failed,
-}
-
-class BleException(val failure: BleFailure, message: String) : Exception(message)
+class BleException(message: String) : Exception(message)
 
 interface BleCentral {
     /** The radio's state, as it changes. */
@@ -77,8 +70,6 @@ interface BleCentral {
 
 /** One connection to a player, from [BleCentral.connect] until [disconnect] or the link drops. */
 interface BleConnection {
-    val peripheral: String
-
     /**
      * The largest fragment that fits one write now, in bytes: ATT_MTU - 3 (on iOS
      * `maximumWriteValueLength(for: .withoutResponse)`, also for the writes with response this link
@@ -118,14 +109,4 @@ interface BleConnection {
 
     /** Ends the connection; closes [notifications]. Calling it again does nothing. */
     fun disconnect()
-}
-
-/** No Bluetooth: the desktop build, and tests that are not about Bluetooth. */
-object NoBleCentral : BleCentral {
-    private val unsupported = MutableStateFlow(BleRadio.Unsupported)
-    override val radio: StateFlow<BleRadio> = unsupported.asStateFlow()
-    override fun start() = Unit
-    override fun scan(): Flow<String> = emptyFlow()
-    override suspend fun connect(peripheral: String): BleConnection =
-        throw BleException(BleFailure.Failed, "no Bluetooth")
 }
