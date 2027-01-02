@@ -408,15 +408,21 @@ class BluetoothFinderTest {
         advanceTimeBy(200_000)
         r.assertNoHelloToAnotherPlayer()
         assertTrue(other.connections.size >= 2)
-        // A pairing for the one it is offering is stored meanwhile through the other link... for another player.
+        // The pairing is replaced meanwhile, still one for this remote's own player.
         r.pairings.pairing = pairingWith(PLAYER_ID, key = 9)
         advanceTimeBy(60_000)
         r.assertNoHelloToAnotherPlayer()
-        // And a player whose info changes its id under the same identifier is read again before any Hello.
-        val shifty = FakePlayer(MINE, OTHER_PLAYER_ID).apply { info = BleInfo(pairing = true, player = OTHER_PLAYER_ID) }
-        r.central.add(shifty)
+        assertFalse(r.handle.isCompleted)
+    }
+
+    @Test fun aPlayerWhoseIdChangesGetsNoMoreHellos() = runTest {
+        // It refuses the pairing, which would be tried again on the same connection 10 s later.
+        val r = rig(knows = false)
+        advanceTimeBy(200)
+        assertEquals(1, r.player().hellos.size)
+        r.player().info = BleInfo(pairing = true, player = OTHER_PLAYER_ID)
         advanceTimeBy(60_000)
-        r.assertNoHelloToAnotherPlayer()
+        assertEquals(1, r.player().hellos.size)
         assertFalse(r.handle.isCompleted)
     }
 

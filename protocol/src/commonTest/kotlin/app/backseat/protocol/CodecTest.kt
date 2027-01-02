@@ -28,8 +28,7 @@ class CodecTest {
     }
 
     @Test fun versionIsThree() {
-        // 3 since the pairing and the encrypted link. Once an app with 3 is out, bump it with every new command,
-        // and with a state field an older build cannot do without; the battery's have defaults and need no bump.
+        // Another number cuts off every app already installed: see when to bump it at the constant.
         assertEquals(3, PROTOCOL_VERSION)
     }
 

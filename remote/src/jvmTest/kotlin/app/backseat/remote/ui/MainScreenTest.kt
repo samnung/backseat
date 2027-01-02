@@ -576,8 +576,15 @@ class MainScreenTest {
     @Test fun aFrameIsIgnoredUnlessConnectedWithTheCameraOn() = runComposeUiTest {
         // A frame the view model has not cleared yet must not change the screen.
         val overBluetooth = connected(playing(cameraOn = true)).copy(transport = Transport.Bluetooth)
+        val watching = connected(playing(cameraOn = true))
+        val frame = jpegBytes()
+        var shown by mutableStateOf(watching)
+        setContent { Box(Modifier.size(393.dp, 759.dp)) { MainScreen(shown, frame, {}, {}) } }
         for (ui in listOf(connected(playing(cameraOn = false)), overBluetooth) + statuses.map { it.ui }) {
-            setContent { Box(Modifier.size(393.dp, 759.dp)) { MainScreen(ui, jpegBytes(), {}, {}) } }
+            shown = watching // the same frame, seen: what comes next is not a picture still being decoded
+            waitUntil(timeoutMillis = 5_000) { pictureShown() }
+            shown = ui
+            waitForIdle()
             if (ui.status == ConnectionStatus.Connected) onNodeWithText("Farm animals 03").assertExists()
             onNodeWithTag("btn_back10").assertHeightIsAtLeast(88.dp) // the layout without a picture
             assertTrue(!pictureShown(), "picture shown for $ui")
