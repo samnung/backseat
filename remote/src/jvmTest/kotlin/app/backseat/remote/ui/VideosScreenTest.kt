@@ -83,6 +83,14 @@ class VideosScreenTest {
         onNodeWithTag("empty_library").assertDoesNotExist()
     }
 
+    @Test fun videosOfNoFolderHaveNoEmptyHeader() = runComposeUiTest {
+        val l = library("" to listOf(video("r")), "Animals" to listOf(video("a")))
+        setContent { Box(size) { VideosScreen(connected(library = l), { null }, {}, {}) } }
+        onNodeWithTag("video_row_r").assertExists()
+        onNodeWithText("Animals").assertExists()
+        onNodeWithText("").assertDoesNotExist()
+    }
+
     @Test fun partlyWatchedOnlyWhenPositionIsAboveZero() = runComposeUiTest {
         setContent { Box(size) { VideosScreen(connected(library = lib), { null }, {}, {}) } }
         onNodeWithTag("video_row_b").assertTextContains("partly watched", substring = true)

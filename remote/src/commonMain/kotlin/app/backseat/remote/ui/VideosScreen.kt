@@ -116,7 +116,7 @@ fun VideosScreen(
         } else {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 sections.forEachIndexed { sectionIndex, section ->
-                    item(key = "header_$sectionIndex") {
+                    if (section.name.isNotEmpty()) item(key = "header_$sectionIndex") { // the videos in no folder have none
                         BasicText(
                             section.name, Modifier.fillMaxWidth().padding(top = if (sectionIndex == 0) 0.dp else 8.dp),
                             style = textStyle(17f, FontWeight.SemiBold, c.muted),

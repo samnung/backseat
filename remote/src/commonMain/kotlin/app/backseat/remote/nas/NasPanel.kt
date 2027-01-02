@@ -112,7 +112,7 @@ class NasPanel(private val open: suspend () -> NasLink) {
             when (reply) {
                 is NasReply.Now -> when {
                     // Something asked for meanwhile would flicker back to what it was.
-                    request == NasRequest.Status && !todo.isEmpty -> ui.copy(lost = false)
+                    (request == NasRequest.Status || request is NasRequest.Want) && !todo.isEmpty -> ui.copy(lost = false)
                     else -> ui.copy(status = reply.status, lost = false, signingIn = ui.signingIn && request !is NasRequest.SignIn)
                 }
                 is NasReply.Places -> ui.copy(places = reply.places)
