@@ -119,7 +119,7 @@
     <string name="notice_volume_off_detail">Non sente né l’auto né l’allarme. Alzi il volume.</string>
     <string name="notice_nothing_heard">Nessun suono dall’auto</string>
     <string name="notice_nothing_heard_detail">Backseat Remote continua a provare. Lo apra per saperne di più.</string>
-    <string name="notice_stopped">L’auto non è più in ascolto</string>
+    <string name="notice_stopped">L’ascolto dell’auto è terminato</string>
     <string name="notice_stopped_detail">Apra Backseat Remote e riattivi Audio.</string>
     <plurals name="limit_after">
         <item quantity="one">Si ferma dopo %1$d episodio</item>

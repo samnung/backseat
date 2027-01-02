@@ -39,7 +39,7 @@
     <string name="setup_microphone">Micrófono</string>
     <string name="setup_microphone_why">Permite oír al niño desde el mando. Elige «Mientras se usa la aplicación»</string>
     <string name="setup_overlay">Mostrar sobre otras aplicaciones</string>
-    <string name="setup_overlay_why">Vuelve a la app si el niño sale de ella</string>
+    <string name="setup_overlay_why">La app vuelve a la pantalla si el niño sale de ella</string>
     <string name="setup_home">Aplicación de página principal</string>
     <string name="setup_home_why">Abre esta app al encender el teléfono</string>
     <string name="setup_battery">Batería</string>
