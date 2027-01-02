@@ -5,7 +5,6 @@ import app.backseat.child.ble.FakeBlePort
 import app.backseat.remote.ble.BleCentral
 import app.backseat.remote.ble.BleConnection
 import app.backseat.remote.ble.BleException
-import app.backseat.remote.ble.BleFailure
 import app.backseat.remote.ble.BleRadio
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -68,7 +67,6 @@ class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : 
     }
 
     inner class Connection : BleConnection {
-        override val peripheral: String = PLAYER
         override val maxFragment: Int = fragment
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         override val notifications: ReceiveChannel<ByteArray> = incoming
@@ -114,11 +112,11 @@ class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : 
                 overlapped = true
                 throw AssertionError("two GATT operations at once on one connection")
             }
-            if (ended) throw BleException(BleFailure.Failed, "not connected")
+            if (ended) throw BleException("not connected")
             busy = true
             try {
                 delay(OPERATION_MS)
-                if (ended) throw BleException(BleFailure.Failed, "disconnected")
+                if (ended) throw BleException("disconnected")
                 return block()
             } finally {
                 busy = false
@@ -130,13 +128,13 @@ class BridgeCentral(private val port: FakeBlePort, private val fragment: Int) : 
             val ok = withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
                 while (true) {
                     port.answerTo(id)?.let { return@withTimeoutOrNull it }
-                    if (ended) throw BleException(BleFailure.Failed, "disconnected")
+                    if (ended) throw BleException("disconnected")
                     delay(1)
                 }
                 @Suppress("UNREACHABLE_CODE")
                 false
-            } ?: throw BleException(BleFailure.Failed, "no answer")
-            if (!ok) throw BleException(BleFailure.Failed, "write not permitted")
+            } ?: throw BleException("no answer")
+            if (!ok) throw BleException("write not permitted")
         }
     }
 
