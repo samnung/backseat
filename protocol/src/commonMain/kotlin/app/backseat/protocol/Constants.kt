@@ -1,9 +1,10 @@
 package app.backseat.protocol
 
 /**
- * Bumped with every new command, and with a state field an older build cannot do without: 3 since pairing
- * with a code and the encrypted link. A state field with a default (the battery's) needs no bump: unknown
- * keys are ignored, and a missing one takes its default.
+ * Both sides must have the same one, so it is bumped only for a change that an older build cannot work with:
+ * 3 since pairing with a code and the encrypted link. A new state field gets a default instead (unknown keys
+ * are ignored, and a missing one takes its default), and a new command gets a field that says the player
+ * knows it, as [PlayerState.limitsEpisodes] does.
  */
 const val PROTOCOL_VERSION = 3
 const val DEFAULT_PORT = 8765

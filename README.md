@@ -180,6 +180,8 @@ Hold a corner of the player's screen for 3 seconds and enter the PIN. From there
 - choose the front or back camera;
 - set the side margin, which keeps the controls clear of a holder's straps or clips;
 - add a remote, see the remotes and remove one, or forget them all;
+- turn on Bluetooth, when it is off;
+- let the phone sleep while nothing goes on, or keep it awake (**Save battery when parked**);
 - run setup again, change the home app, or open Android's settings.
 
 ## Development
