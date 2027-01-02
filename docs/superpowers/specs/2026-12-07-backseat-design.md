@@ -96,7 +96,7 @@ The app has failed, even if it technically works, if:
   trip.
 - **The phones.** Child: Samsung Galaxy Note 20 (SM-N980F) on Android 13
   (One UI 5.1), read from the phone itself on 2026-12-07. The owner had said
-  "Note 10"; the rest of this document and the plan still call it that.
+  "Note 10"; the rest of this document still calls it that.
   Samsung's battery management is known for
   stopping apps in the background, which bears on staying reachable with the
   screen off. Parents: two iPhones, the second an iPhone 15. A paid Apple
