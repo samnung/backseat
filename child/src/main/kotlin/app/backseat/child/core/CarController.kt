@@ -66,12 +66,6 @@ class CarController(
     cameraIdleMs: Long = CameraWatchers.IDLE_MS,
     /** The phone's battery; unknown (and never reported) without one. */
     private val battery: Battery = Battery.Unknown,
-    /** Whether remotes can copy the videos from this player. */
-    filesAvailable: Boolean = false,
-    /** Whether remotes can put videos on this player. */
-    takesFiles: Boolean = false,
-    /** Whether remotes can have shows fetched from a NAS. */
-    fetchesFromNas: Boolean = false,
 ) {
     /** The `/v3/camera` sockets join and leave here; nobody watching for [cameraIdleMs] turns the camera off. */
     val cameraWatchers = CameraWatchers(scope, cameraIdleMs, onWatched = { inbox.trySend(Input.Watched(it)) }) {
@@ -82,9 +76,9 @@ class CarController(
         PlayerState(
             volume = device.volume,
             volumeMax = device.volumeMax,
-            filesAvailable = filesAvailable,
-            takesFiles = takesFiles,
-            fetchesFromNas = fetchesFromNas,
+            filesAvailable = true,
+            takesFiles = true,
+            fetchesFromNas = true,
             limitsEpisodes = true,
             brightness = store.brightness.coerceIn(0, BRIGHTNESS_MAX),
             locked = startsLocked(),
@@ -394,8 +388,8 @@ class CarController(
     }
 
     private fun answerPin(request: PinRequest, pin: String): Boolean = when (request) {
-        PinRequest.Check -> pinMatches(store.pin, pin)
-        PinRequest.Unlock -> pinMatches(store.pin, pin).also {
+        PinRequest.Check -> store.pin == pin
+        PinRequest.Unlock -> (store.pin == pin).also {
             if (it) {
                 leaveSleep()
                 leaveTheNote(locked = false)
@@ -561,8 +555,6 @@ class CarController(
                 camera.start(back, _state.value.night)
             } catch (e: SecurityException) {
                 return
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
                 onError(e)
                 reportingErrors { camera.stop() }

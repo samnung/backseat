@@ -6,7 +6,6 @@ import android.os.ParcelFileDescriptor
 import app.backseat.protocol.FileEntry
 import app.backseat.protocol.MARK_END_BYTES
 import app.backseat.protocol.videoMark
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,8 +43,6 @@ class MediaStoreVideoFiles(private val context: Context, private val source: Vid
                 val tail = it.read(maxOf(0, file.bytes - MARK_END_BYTES), MARK_END_BYTES)
                 videoMark(file.bytes, head, tail)
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             null // gone since the scan, or unreadable: left out this time
         } ?: return null

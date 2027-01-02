@@ -66,9 +66,6 @@ sealed interface BleEvent {
     /** The notification last handed to [BlePort.notify] for [device] went out ([ok]) or failed. */
     data class NotificationSent(val device: String, val ok: Boolean) : BleEvent
 
-    /** [device]'s fragment size changed (an MTU exchange); [BlePort.fragmentSize] already tells the new one. */
-    data class FragmentSizeChanged(val device: String, val size: Int) : BleEvent
-
     /** The server is gone (Bluetooth off, or the system refused the service), and every connection with it. */
     data object Stopped : BleEvent
 }

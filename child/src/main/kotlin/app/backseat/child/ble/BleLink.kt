@@ -22,7 +22,6 @@ import app.backseat.protocol.secure.SEAL_TAG_BYTES
 import app.backseat.protocol.secure.SecureSession
 import app.backseat.protocol.secure.constantTimeEquals
 import app.backseat.protocol.thumbReply
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -120,8 +119,6 @@ class BleLink(
             for (input in inbox) {
                 try {
                     process(input)
-                } catch (e: CancellationException) {
-                    throw e
                 } catch (e: Exception) {
                     // Its kind only: a message could carry what a phone sent.
                     log("ble: ${e.javaClass.simpleName} on $input")
@@ -164,7 +161,6 @@ class BleLink(
             is BleEvent.Written -> onWritten(event)
             is BleEvent.Subscribed -> onSubscribed(event)
             is BleEvent.NotificationSent -> phones[event.device]?.sent?.trySend(event.ok)
-            is BleEvent.FragmentSizeChanged -> Unit // read from the port for every message
             BleEvent.Stopped -> dropAll()
         }
     }

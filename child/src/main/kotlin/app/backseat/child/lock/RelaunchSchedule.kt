@@ -1,6 +1,5 @@
 package app.backseat.child.lock
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -100,8 +99,6 @@ class RelaunchSchedule(
     private fun tryRelaunch() {
         try {
             relaunch()
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             onError(e)
         }
