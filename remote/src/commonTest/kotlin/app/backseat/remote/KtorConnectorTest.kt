@@ -17,6 +17,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.currentTime
@@ -25,6 +26,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 class KtorConnectorTest {
@@ -51,6 +53,12 @@ class KtorConnectorTest {
     private val info = PingInfo(player = PLAYER_ID, pairing = true)
 
     private fun MockRequestHandleScope.json(info: PingInfo) = respond(Codec.encode(info), headers = headersOf(HttpHeaders.ContentType, "application/json"))
+
+    @Test fun closingReleasesTheEngine() {
+        val engine = MockEngine { respond("") }
+        KtorConnector(engine).close()
+        assertFalse(engine.isActive)
+    }
 
     @Test fun pingGivesThePingInfoOfA200WithTheJson() = answered {
         val c = connector { json(info) }

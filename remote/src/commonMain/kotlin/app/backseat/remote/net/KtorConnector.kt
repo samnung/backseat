@@ -52,7 +52,7 @@ import kotlin.concurrent.Volatile
  * sealed messages, on `/v3/control`, `/v3/camera`, `/v3/audio` and `/v3/files`.
  */
 class KtorConnector(
-    engine: HttpClientEngine,
+    private val engine: HttpClientEngine,
     private val port: Int = DEFAULT_PORT, // only tests use another port
 ) : Connector {
 
@@ -232,6 +232,7 @@ class KtorConnector(
         cameraClient.close()
         audioClient.close()
         filesClient.close()
+        engine.close() // the clients leave an engine they were given open
     }
 
     private fun http(host: String, path: String) = "http://${authority(host, port)}$path"
