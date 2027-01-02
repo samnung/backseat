@@ -280,7 +280,7 @@ This is version 1 of a family tool, built for one family's phones and shared in 
 
 - The connection between an iPhone hotspot and a joined Android phone is confirmed on real devices. The full apps are still being tested on a real drive.
 - A second iPhone joined to the same hotspot is untested.
-- Pairing and the sealed links are tested without phones. The Bluetooth link has not run on real phones yet; the iOS Simulator has no Bluetooth.
+- Pairing and the Bluetooth link work on real phones, an iPhone with an Android player. The automated tests use a simulated Bluetooth link, as the iOS Simulator has none.
 - The Android remote has run on emulators only.
 - The sound has been heard on a real iPhone. Its return after a phone call, the beep and the notifications are untested on a real one.
 - The player lets the phone sleep ten minutes after the last thing that went on, and a remote wakes it by connecting. On the one phone this was tried on (Galaxy Note 20, Android 13, with an early version) that took 2 to 5 seconds after an hour in a parked car. It then used 17 % of the battery in 24 hours, against about 60 % before. If another phone does not wake, turn off **Save battery when parked** in parent settings.
